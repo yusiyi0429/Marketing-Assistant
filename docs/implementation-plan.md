@@ -2,7 +2,7 @@
 
 2026-12-28 · 这是开发依据。为什么这样定、各项实测数据，见[落地方案](landing-plan.md)。两份文档有出入时以本文为准，并回头改方案。
 
-状态：选型和范围都已定，正式代码还没有开始写。`docs/spike/` 里是验证用的实验文件，不进正式代码。
+状态：选型和范围都已定，M0 已完成（第 20 节），M1 起的代码还没有写。`docs/spike/` 里是验证用的实验文件，不进正式代码。
 
 ## 1. 目标和范围
 
@@ -36,7 +36,7 @@
 | 坐席页面 | React + Vite | 安装时定 | M3 |
 | 运行环境 | Java | 21 | 只用来跑 Fuseki 和 Ontop，不写 Java 代码 |
 
-拟用的库：Zod 4（规则结构和工具参数）、OpenAI 的 Node SDK（调 DeepSeek）、Hono（HTTP 服务）、pg（PostgreSQL 客户端）、Vitest（测试）。这几个库只核对过版本号，没有试用，用之前先查当时的官方文档。
+拟用的库：Zod 4（规则结构和工具参数）、OpenAI 的 Node SDK（调 DeepSeek）、Hono（HTTP 服务）、pg（PostgreSQL 客户端）、Vitest（测试）。pg 和 Vitest 已在 M0 用上；其余几个只核对过版本号，没有试用，用之前先查当时的官方文档。
 
 本机已经用 mise 装好：Node 24.24.0、pnpm 12.29.0、Java zulu-21、PostgreSQL 18.7。项目里建 `mise.toml`，按主版本固定这四样。
 
@@ -50,7 +50,7 @@
 | API 服务（Node） | 工具、对话循环、起草流水线 | 8787 | 无状态 |
 | 坐席页面（Vite） | 界面 | 5173 | 无状态 |
 
-所有进程只监听 `127.0.0.1`。端口和目录是约定，可以改，改了要回写本文。
+所有进程只监听 `127.0.0.1`。端口和目录是约定，可以改，改了要回写本文。前三个进程用 `pnpm stack:up` 和 `pnpm stack:down` 起停，下面几节是脚本实际用的命令和参数。
 
 数据的走向：
 
@@ -91,7 +91,7 @@ java -Xmx512m -jar <fuseki 目录>/fuseki-server.jar --file=<绝对路径>/ontol
 ```
 
 - 它会在启动目录下建一个 `run/` 目录，所以在 `.local/run/fuseki/` 里启动。
-- 文件加载成只读的内存数据集。实测：给两个 `--file` 时两个文件都加载了，更新请求返回 405，进程约占 240 MB。四个文件没有试。
+- 文件加载成只读的内存数据集。实测：给两个 `--file` 时两个文件都加载了，更新请求返回 405，进程约占 240 MB。M0 里四个文件一起加载也正常，约占 254 MB，启动 0.7 秒。
 - 查询端点是 `http://127.0.0.1:33030/ont/sparql`，探活地址是 `/$/ping`。
 - 换本体就是换文件、重启。
 
@@ -101,10 +101,10 @@ java -Xmx512m -jar <fuseki 目录>/fuseki-server.jar --file=<绝对路径>/ontol
 ONTOP_LOG_LEVEL=info java -Xmx1g -Dfile.encoding=UTF-8 -Dlogback.configurationFile=<ontop 目录>/log/logback.xml -Dlogging.config=<ontop 目录>/log/logback.xml -Dserver.address=127.0.0.1 -cp '<ontop 目录>/lib/*:<JDBC 驱动目录>/*' it.unibz.inf.ontop.cli.Ontop endpoint -t <合并后的本体文件> -m <mapping.ttl> -p .local/run/ontop.properties --sparql-rules <rules.toml> --port 38080
 ```
 
-- `-t` 给的是 `bank.ttl` 和 `campaigns.ttl` 拼成的一个文件，构建时生成。实测用的就是合在一起的一个文件；分开的文件怎么给没有试。
+- `-t` 给的是 `bank.ttl` 和 `campaigns.ttl` 拼成的一个文件，启动前生成，放在 `build/ontology.ttl`。实测用的就是合在一起的一个文件；分开的文件怎么给没有试。
 - 本体、绑定和规则文件都在当前发布展开后的目录下（第 9.1 节）。
 - `ontop.properties` 四行：`jdbc.url=jdbc:postgresql://127.0.0.1:55432/postgres`、`jdbc.driver=org.postgresql.Driver`、`jdbc.user=dev`、`jdbc.password=`（留空）。
-- 探活：`GET /` 返回 200。实测从发出启动命令到可查询约 3.2–3.5 秒，装 100 条规则时也一样。
+- 探活：`GET /` 返回 200。实测从发出启动命令到可查询约 3.2–3.5 秒，装 100 条规则时也一样。M0 里不带规则时是 1.5–1.6 秒。
 - 查询：`POST /sparql`，`content-type: application/sparql-query`。实测取结果用的是 `accept: text/csv`。
 - 规则文件只在启动时读。规则变了或基准日变了，重新生成文件、重启。
 - 加 `--dev` 会多出 `/ontop/reformulate`，用 GET 把查询放在 `query` 参数里，返回改写出的 SQL。不加时这个地址返回 404。只在开发和排查时加。
@@ -126,7 +126,9 @@ src/llm/           模型适配层
 src/agents/        口径起草流水线、坐席助手的对话循环
 src/tools/         类型化工具
 src/server/        HTTP 服务
-src/synth/         合成数据生成器、黄金客户
+src/synth/         业务表、合成数据生成器、黄金客户
+src/quality/       数据质量检查：把 shapes.ttl 的约束转成 SQL
+src/db/            数据库连接、运行数据的建表语句
 scripts/           下载组件、起停本地进程
 web/               坐席页面
 test/              单元测试和黄金用例
@@ -161,6 +163,8 @@ docs/              方案、实施计划、实验文件
 - 黄金客户是手工构造的，放在单独的文件里，客户号从 900000001 起，和随机生成的客户不重号。
 
 参考：实验里用 `generate_series` 和 `setseed` 在库内生成 100 万客户、250 万持有、300 万触达，连建索引 5–9 秒。库内随机数的序列是否随 PostgreSQL 大版本变化，没有核对，所以可重复性按同一个大版本验收。建表语句可以从 [spike/model/schema.sql](spike/model/schema.sql) 起步。
+
+M0 实际的做法：随机数由种子和主键哈希得到，不用 `setseed`，所以结果与行的先后、执行计划都无关。哈希函数是否随大版本变化同样没有核对。100 万客户连建索引用 31 到 32 秒，得到 263 万持有、296 万触达、650 万交易、589 万月资产；10 万客户约 3 秒。
 
 ### 5.2 运行数据（schema `app`）
 
@@ -199,7 +203,7 @@ Fuseki 加载这四个文件。Ontop 的 `-m` 给 `mapping.ttl`，`-t` 给 `bank
 | `Product` 及子类 | 类名取自 `product_class` | `product` |
 | `Holding` | `heldBy`、`ofProduct`、`amount`、`maturityDate` | `holding` |
 | `Contact` | `contactOf`、`channel`、`contactDate` | `contact` |
-| `Transaction` | `transactionOf`、`txnDate`、`amount`、`kind` | `txn` |
+| `Transaction` | `transactionOf`、`txnDate`、`txnAmount`、`kind` | `txn` |
 | `MonthlyAsset` | `assetOf`、`month`、`avgAum` | `asset_monthly` |
 | `Campaign` 及子类 | `minRiskLevel`、`mandatoryDisclosure`、`benefit`、`priority`、`exclusiveGroup`、`validFrom`、`validTo` | 无，写在 `campaigns.ttl` |
 | `Policy` | `appliesTo` | 无，写在 `campaigns.ttl` |
@@ -210,8 +214,10 @@ Fuseki 加载这四个文件。Ontop 的 `-m` 给 `mapping.ttl`，`-t` 给 `bank
 
 - 词汇的命名空间是 `https://example.org/bank-marketing#`。实例的 IRI 是 `https://example.org/bank-marketing/<类>/<主键>`，例如 `…/customer/{customer_id}`。
 - 类用大驼峰，属性用小驼峰。口径文件里直接用这些名字，不另起一套。
+- 一个属性只写一个定义域，所以持有金额是 `amount`，交易金额是 `txnAmount`。实测让两者共用 `amount`、写两个定义域，Ontop 数出的交易从 653,576 条变成 916,723 条，正好多出全部持有记录：两个定义域在 OWL 里是“同时属于两个类”。
+- 枚举值在数据里存英文编码，中文标签和同义词写在 `bank.ttl`，用 `valueOf` 和 `code` 对到属性和取值；允许哪些取值以 `shapes.ttl` 为准。
 - 绑定只写一个方向（`heldBy`、`contactOf`、`transactionOf`、`assetOf`）。从客户出发的方向在本体里用 `owl:inverseOf` 声明：`holds`、`hasContact`、`hasTransaction`、`hasMonthlyAsset`。口径文件里写的是从客户出发的这一组。
-- 由规则推出的类和属性（具名客群的类、`suitableFor`）在本体里也要声明并配中文标签，语义层才查得到，回读和起草都要用。实测不声明 Ontop 也能推出，给 `suitableFor` 加上定义域和值域结果也不变。
+- 由规则推出的类和属性（具名客群的类、`suitableFor`）在本体里也要声明并配中文标签，语义层才查得到，回读和起草都要用。实测不声明 Ontop 也能推出，给 `suitableFor` 加上定义域和值域结果也不变。具名客群声明成 `Customer` 的子类，实测结果和生成的 SQL 都不变。
 
 派生属性是本体里的属性，带注解写明从哪个基础属性、按哪种方式推导。它们没有绑定，由规则生成器按基准日折成对基础属性的条件（第 8.3 节）。先支持四种：
 
@@ -232,7 +238,7 @@ Fuseki 加载这四个文件。Ontop 的 `-m` 给 `mapping.ttl`，`-t` 给 `bank
 
 ### 6.4 约束和数据质量
 
-`shapes.ttl` 里先写三种约束：必填、枚举、取值范围。程序按绑定把它们转成对业务表的 SQL 检查，结果写进 `app.dq_result`。这个转换还没有写过；M0 里如果它占的时间超出预期，先手写这几条 SQL 检查，约束文件照写。
+`shapes.ttl` 里先写三种约束：必填、枚举、取值范围。程序按绑定把它们转成对业务表的 SQL 检查，结果写进 `app.dq_result`。这个转换在 [src/quality/check.ts](../src/quality/check.ts)，另加一条“产品类名必须是本体里 `Product` 的下级类”。命令是 `pnpm data:check`，有不合格时退出码为 1。
 
 ### 6.5 第一批 20 个活动（建议清单）
 
@@ -458,7 +464,7 @@ WHERE {
 }
 ```
 
-实测：第二条规则原样测过，配的客群规则是连接写法，圈出 9,656 人，与手写 SQL 一致（`rules_forms.toml`）。第一条这种“`?c a :Customer` 加 `FILTER EXISTS`”的规则体也测过，一致（`rules_exists.toml`）。把整条口径写成一条不引用客群的规则，同样是 9,656 人。上面这两条放在同一个文件里没有测过，M1 的对账测试第一个测它。
+实测：第二条规则原样测过，配的客群规则是连接写法，圈出 9,656 人，与手写 SQL 一致（`rules_forms.toml`）。第一条这种“`?c a :Customer` 加 `FILTER EXISTS`”的规则体也测过，一致（`rules_exists.toml`）。把整条口径写成一条不引用客群的规则，同样是 9,656 人。上面这两条放在同一个文件里，M0 用手写的规则测过一次：10 万客户圈出 552 人，与手写 SQL 逐个比对，差集为 0。M1 换成生成的规则，对账测试仍然第一个测它。
 
 `rules.toml` 的格式是一个 `rules` 数组，每个元素是一条带前缀声明的 `INSERT ... WHERE`，照 [spike/model/rules_forms.toml](spike/model/rules_forms.toml) 写。
 
@@ -874,19 +880,18 @@ Jena 加 Openllet 的对照已经做完，结果在方案第 7.5 节。只有当
 **未验证**：
 
 - 生成器、引擎、工具、页面都还没有代码。今天的规则和查询都是手写的。
-- `txn`、`asset_monthly` 两张表，月份窗口，两层嵌套的 `exists`。
+- 两层嵌套的 `exists`。（`txn`、`asset_monthly` 两张表和月份窗口已在 M0 对账通过。）
 - 绑定里带 schema 前缀；用 SQL 定义属性的逃生口。
 - 基准日折算只在 2026-12-28 这一天对过数据。
 - 并发。所有耗时都是单线程、逐条测的。
 - DeepSeek 一次都没有调用过：起草质量、工具调用的正确率、延迟、费用都不知道。
-- Zod、OpenAI 的 Node SDK、Hono、pg、Vitest、React、Vite 只核对过版本号或没有核对，没有试用。
-- `shapes.ttl` 到 SQL 检查的转换。
+- Zod、OpenAI 的 Node SDK、Hono、React、Vite 只核对过版本号或没有核对，没有试用。（pg 8.23、Vitest 5.1 已在 M0 用上。）
 
 ## 19. 给开发会话的交接
 
 先读：第 1 到 6 节，第 16 节里要做的那个里程碑，再读它引用的章节。方案文档只在想知道“为什么这样定”时读。
 
-第一件事：建 `CLAUDE.md`，内容可以从这里起步，命令在脚本建好后补上。
+`CLAUDE.md` 已在 M0 建好，以仓库里的为准。下面是当时的起步内容。
 
 ```markdown
 # Marketing-Assistant
@@ -917,7 +922,7 @@ Jena 加 Openllet 的对照已经做完，结果在方案第 7.5 节。只有当
 
 约定：
 
-- 这个目录现在不是 git 仓库。要不要 `git init`、什么时候提交，由用户定，开发会话不自己做。
+- 这个目录已经是 git 仓库。什么时候提交由用户定，开发会话不自己做。
 - `.env.local` 由用户创建。没有它时 M0、M1 照常做；M2 起需要它，缺了就停下来问。
 - 工具链用 mise，包管理用 pnpm，只有一个锁文件。
 - 端口、目录、表结构、工具名这些标了“约定”“拟定”的地方可以改，改了回写本文。
@@ -930,4 +935,14 @@ Jena 加 Openllet 的对照已经做完，结果在方案第 7.5 节。只有当
 
 | 日期 | 里程碑 | 结果 | 实测数字和与本文不符之处 |
 |---|---|---|---|
-| | | | |
+| 2026-12-28 | M0 语义层与合成数据 | 第 16 节的六条验收全部通过。起停在 10 万客户上验，其余在 10 万和 100 万上各跑一遍 | 见下 |
+
+M0 的记录：
+
+- **起停**：组件已下载、还没有数据库时，`pnpm stack:up` 到三个进程探活通过 5.0 秒，含初始化数据库和生成 10 万客户；库已存在时 1.9 秒。
+- **对账**：13 个类、18 个属性全部相同，“持有记录经产品归类”的 8 个类也相同；属性除了条数还比最小值和最大值。另有 8 种时间窗和聚合写法，圈出的客户与手写 SQL 差集为 0，其中包括交易流水、月资产和月份窗口。
+- **黄金客户**：20 个活动各三位，加 13 位边界客户，共 73 位。预期与手写 SQL 在四个基准日上都一致，包括 2 月 28 日、2 月 29 日和 3 月 1 日。
+- **命中量**：100 万客户上，按手写 SQL 算，每个活动最终适合的人数在 4,287（`WealthMaturityRenewal`）到 445,429（`SeniorDepositCare`）之间。
+- **可重复**：同一个种子生成两次，六张表的行数和校验和都相同。
+- **与本文不符**：交易金额改名 `txnAmount`（第 6.2 节）；随机数改用哈希（第 5.1 节）。两处都已改正文。
+- **还没有的**：`campaigns.ttl` 里 `definedIn` 指向的口径文件要到 M1 才写。

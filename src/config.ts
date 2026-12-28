@@ -1,0 +1,26 @@
+// 端口、路径、命名空间。这些约定见 docs/implementation-plan.md 第 3 节和第 6.2 节。
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = fileURLToPath(new URL('..', import.meta.url));
+export const ONTOLOGY_DIR = join(ROOT, 'ontology');
+export const BUILD_DIR = join(ROOT, 'build');
+export const LOCAL_DIR = join(ROOT, '.local');
+export const TOOLS_DIR = join(LOCAL_DIR, 'tools');
+export const RUN_DIR = join(LOCAL_DIR, 'run');
+export const PG_DIR = join(LOCAL_DIR, 'pg');
+
+export const FUSEKI_DIR = join(TOOLS_DIR, 'apache-jena-fuseki-6.4.0');
+export const ONTOP_DIR = join(TOOLS_DIR, 'ontop-cli-5.5.0');
+export const JDBC_DIR = join(TOOLS_DIR, 'jdbc');
+
+export const PG = { host: '127.0.0.1', port: 55432, user: 'dev', database: 'postgres' };
+export const FUSEKI_PORT = 33030;
+export const ONTOP_PORT = 38080;
+export const FUSEKI_SPARQL = `http://127.0.0.1:${FUSEKI_PORT}/ont/sparql`;
+export const ONTOP_SPARQL = `http://127.0.0.1:${ONTOP_PORT}/sparql`;
+
+/** 词汇的命名空间。口径文件里的名字就是它后面的那一段。 */
+export const NS = 'https://example.org/bank-marketing#';
+/** 实例 IRI 的前缀，后面接 <类>/<主键>。 */
+export const DATA_NS = 'https://example.org/bank-marketing/';

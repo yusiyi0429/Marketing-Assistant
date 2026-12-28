@@ -1,0 +1,35 @@
+// 绑定：每个类对应哪张表，属性对应哪一列。只读 mapping.ttl 里实际用到的几种 R2RML 写法。
+import { FUSEKI_SPARQL, NS } from '../config.ts';
+import { select, shorten } from '../sparql.ts';
+
+export type TableBinding = {
+  class: string;
+  table: string;
+  /** 数据属性 → 列名。 */
+  columns: Map<string, string>;
+  /** 对象属性 → 目标 IRI 的模板。 */
+  links: Map<string, string>;
+  /** 具体类名取自哪一列；没有这种写法的表为空。 */
+  classColumn: string | null;
+};
+
+export async function loadBindings(): Promise<TableBinding[]> {
+  const [maps, columns, templates] = await Promise.all([
+    select(FUSEKI_SPARQL, 'SELECT ?map ?class ?table WHERE { ?map rr:logicalTable/rr:tableName ?table ; rr:subjectMap/rr:class ?class } ORDER BY ?table'),
+    select(FUSEKI_SPARQL, 'SELECT ?map ?property ?column WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:column ?column ] } ORDER BY ?property'),
+    select(FUSEKI_SPARQL, 'SELECT ?map ?property ?template WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:template ?template ] } ORDER BY ?property'),
+  ]);
+  return maps.map(({ map, class: cls, table }) => {
+    const own = templates.filter((t) => t.map === map).map((t) => ({ property: shorten(t.property!), template: t.template! }));
+    const type = own.find((t) => t.property === 'rdf:type');
+    const classColumn = type ? /^\{(\w+)\}$/.exec(type.template.replace(NS, ''))?.[1] : null;
+    if (classColumn === undefined) throw new Error(`${table} 的类名模板不认识：${type!.template}`);
+    return {
+      class: shorten(cls!),
+      table: table!,
+      columns: new Map(columns.filter((c) => c.map === map).map((c) => [shorten(c.property!), c.column!])),
+      links: new Map(own.filter((t) => t !== type).map((t) => [t.property, t.template])),
+      classColumn,
+    };
+  });
+}

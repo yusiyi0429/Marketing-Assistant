@@ -1,0 +1,28 @@
+# 对业务数据的约束：必填（sh:minCount 1）、枚举（sh:in）、取值范围。只用 SHACL 核心里的这几样。
+# 程序按 mapping.ttl 把它们转成对业务表的 SQL 检查，见 src/quality/check.ts。
+# 没写 sh:minCount 的属性可以为空，检查时只报空值比例。
+@prefix :   <https://example.org/bank-marketing#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+:CustomerShape a sh:NodeShape ; sh:targetClass :Customer ;
+    sh:property [ sh:path :birthDate ;       sh:minCount 1 ] ;
+    sh:property [ sh:path :openDate ;        sh:minCount 1 ] ;
+    sh:property [ sh:path :riskLevel ;       sh:minInclusive 1 ; sh:maxInclusive 5 ] ;
+    sh:property [ sh:path :marketingOptOut ; sh:minCount 1 ] .
+
+:HoldingShape a sh:NodeShape ; sh:targetClass :Holding ;
+    sh:property [ sh:path :amount ;       sh:minCount 1 ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path :maturityDate ] .
+
+:ContactShape a sh:NodeShape ; sh:targetClass :Contact ;
+    sh:property [ sh:path :channel ;     sh:minCount 1 ; sh:in ( "phone" "sms" "app" ) ] ;
+    sh:property [ sh:path :contactDate ; sh:minCount 1 ] .
+
+:TransactionShape a sh:NodeShape ; sh:targetClass :Transaction ;
+    sh:property [ sh:path :txnDate ;   sh:minCount 1 ] ;
+    sh:property [ sh:path :txnAmount ; sh:minCount 1 ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path :kind ;      sh:minCount 1 ; sh:in ( "payroll" "card_spend" "fund_purchase" "transfer" ) ] .
+
+:MonthlyAssetShape a sh:NodeShape ; sh:targetClass :MonthlyAsset ;
+    sh:property [ sh:path :month ;  sh:minCount 1 ] ;
+    sh:property [ sh:path :avgAum ; sh:minCount 1 ; sh:minInclusive 0 ] .

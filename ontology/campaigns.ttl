@@ -1,0 +1,167 @@
+# 活动知识：20 个活动的事实，挂在活动类上的策略。概念的声明在 bank.ttl。
+# 内容都是合成的。权益和必须披露语与 campaign_docs/ 里的文档逐字一致。
+# definedIn 指向的口径文件在 M1 写。文件名去掉目录和扩展名，就是活动文档的文件名。
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# ---------- 策略 ----------
+
+:MarketingOptOutPolicy a :Policy ; rdfs:label "谢绝营销的客户不触达"@zh ;
+    :appliesTo :Campaign ;        :definedIn "rules/policies/campaign.yaml" .
+:WealthContactPolicy   a :Policy ; rdfs:label "理财类适当性和频控"@zh ;
+    :appliesTo :WealthCampaign ;  :definedIn "rules/policies/wealth_campaign.yaml" .
+:DepositContactPolicy  a :Policy ; rdfs:label "存款类频控"@zh ;
+    :appliesTo :DepositCampaign ; :definedIn "rules/policies/deposit_campaign.yaml" .
+:CardContactPolicy     a :Policy ; rdfs:label "信用卡类年龄限制和频控"@zh ;
+    :appliesTo :CardCampaign ;    :definedIn "rules/policies/card_campaign.yaml" .
+
+# ---------- 理财类（WealthCampaign，含养老、基金） ----------
+
+:PensionWeek a :PensionCampaign ; rdfs:label "养老理财体验周"@zh ;
+    :minRiskLevel 2 ;
+    :benefit "认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询"@zh ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
+    :priority 90 ; :exclusiveGroup "maturing_deposit" ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-01-31"^^xsd:date ;
+    :definedIn "rules/campaigns/pension_week.yaml" .
+
+:PensionAccountGift a :PensionCampaign ; rdfs:label "个人养老金开户礼"@zh ;
+    :minRiskLevel 2 ;
+    :benefit "首次开立个人养老金资金账户并缴存满 1,000 元，赠送 50 元立减金"@zh ;
+    :mandatoryDisclosure "个人养老金资金账户封闭运行，达到国家规定的领取条件前不能提前支取；投资产品不保证本金和收益。"@zh ;
+    :priority 75 ;
+    :validFrom "2026-11-01"^^xsd:date ; :validTo "2027-03-31"^^xsd:date ;
+    :definedIn "rules/campaigns/pension_account_gift.yaml" .
+
+:IdleCashToWealth a :WealthCampaign ; rdfs:label "活期闲钱理财"@zh ;
+    :minRiskLevel 2 ;
+    :benefit "首次购买指定现金管理类理财产品满 1 万元，赠送 30 元立减金"@zh ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
+    :priority 70 ; :exclusiveGroup "idle_cash" ;
+    :validFrom "2026-12-15"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
+    :definedIn "rules/campaigns/idle_cash_to_wealth.yaml" .
+
+:WealthMaturityRenewal a :WealthCampaign ; rdfs:label "理财到期续接"@zh ;
+    :minRiskLevel 2 ;
+    :benefit "到期后 7 天内续购指定理财产品，认购费五折"@zh ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
+    :priority 85 ;
+    :validFrom "2026-10-01"^^xsd:date ; :validTo "2027-03-31"^^xsd:date ;
+    :definedIn "rules/campaigns/wealth_maturity_renewal.yaml" .
+
+:AffluentWealthInvite a :WealthCampaign ; rdfs:label "财富客户专属理财"@zh ;
+    :minRiskLevel 3 ;
+    :benefit "开放财富客户专属理财产品的认购额度，并配备专属客户经理"@zh ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
+    :priority 88 ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
+    :definedIn "rules/campaigns/affluent_wealth_invite.yaml" .
+
+:FundAutoInvest a :FundCampaign ; rdfs:label "基金定投启航"@zh ;
+    :minRiskLevel 3 ;
+    :benefit "新开基金定投计划，前 3 期申购费一折"@zh ;
+    :mandatoryDisclosure "基金有风险，投资须谨慎；定投不能规避基金投资固有的风险，也不保证获得收益。"@zh ;
+    :priority 50 ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-06-30"^^xsd:date ;
+    :definedIn "rules/campaigns/fund_auto_invest.yaml" .
+
+:FundTopUp a :FundCampaign ; rdfs:label "基金加仓季"@zh ;
+    :minRiskLevel 3 ;
+    :benefit "再次申购指定基金，申购费一折"@zh ;
+    :mandatoryDisclosure "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。"@zh ;
+    :priority 55 ;
+    :validFrom "2026-12-20"^^xsd:date ; :validTo "2027-03-20"^^xsd:date ;
+    :definedIn "rules/campaigns/fund_top_up.yaml" .
+
+# ---------- 存款类（DepositCampaign） ----------
+
+:LargeCertificate a :DepositCampaign ; rdfs:label "大额存单专享"@zh ;
+    :benefit "优先预约本期大额存单额度，20 万元起购"@zh ;
+    :mandatoryDisclosure "大额存单额度有限，利率以购买当日公示为准。"@zh ;
+    :priority 78 ; :exclusiveGroup "idle_cash" ;
+    :validFrom "2026-12-10"^^xsd:date ; :validTo "2027-01-20"^^xsd:date ;
+    :definedIn "rules/campaigns/large_certificate.yaml" .
+
+:TimeDepositRenewal a :DepositCampaign ; rdfs:label "定期到期续存礼"@zh ;
+    :benefit "到期后续存一年及以上定期存款，每满 1 万元赠送 500 积分"@zh ;
+    :mandatoryDisclosure "定期存款提前支取的部分，按支取日活期存款利率计息。"@zh ;
+    :priority 80 ; :exclusiveGroup "maturing_deposit" ;
+    :validFrom "2026-10-01"^^xsd:date ; :validTo "2027-09-30"^^xsd:date ;
+    :definedIn "rules/campaigns/time_deposit_renewal.yaml" .
+
+:PayrollTimeDeposit a :DepositCampaign ; rdfs:label "代发客户定存加息"@zh ;
+    :benefit "新存一年期定期存款，利率在挂牌利率基础上加 0.10 个百分点"@zh ;
+    :mandatoryDisclosure "定期存款提前支取的部分，按支取日活期存款利率计息。"@zh ;
+    :priority 65 ; :exclusiveGroup "first_time_deposit" ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-03-31"^^xsd:date ;
+    :definedIn "rules/campaigns/payroll_time_deposit.yaml" .
+
+:NewCustomerDeposit a :DepositCampaign ; rdfs:label "新客存款礼"@zh ;
+    :benefit "首次存入定期存款满 5 万元，赠送 100 元立减金"@zh ;
+    :priority 60 ; :exclusiveGroup "first_time_deposit" ;
+    :validFrom "2026-07-01"^^xsd:date ; :validTo "2027-06-30"^^xsd:date ;
+    :definedIn "rules/campaigns/new_customer_deposit.yaml" .
+
+:SeniorDepositCare a :DepositCampaign ; rdfs:label "长辈存款关怀"@zh ;
+    :benefit "到网点办理存取款优先叫号，并赠送一次防诈骗知识讲座名额"@zh ;
+    :priority 58 ;
+    :validFrom "2026-10-15"^^xsd:date ; :validTo "2027-01-31"^^xsd:date ;
+    :definedIn "rules/campaigns/senior_deposit_care.yaml" .
+
+# ---------- 信用卡类（CardCampaign） ----------
+
+:FirstCardOffer a :CardCampaign ; rdfs:label "首卡礼遇"@zh ;
+    :benefit "首次申办信用卡，核卡后 30 天内消费一笔，赠送 100 元刷卡金"@zh ;
+    :mandatoryDisclosure "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。"@zh ;
+    :priority 62 ;
+    :validFrom "2026-09-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
+    :definedIn "rules/campaigns/first_card_offer.yaml" .
+
+:CardInstallment a :CardCampaign ; rdfs:label "账单分期优惠"@zh ;
+    :benefit "账单分期 6 期及以上，分期利息七折"@zh ;
+    :mandatoryDisclosure "分期会产生利息，折算的年化利率以办理页面展示为准，请理性消费、按时还款。"@zh ;
+    :priority 45 ; :exclusiveGroup "card_spending" ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-01-31"^^xsd:date ;
+    :definedIn "rules/campaigns/card_installment.yaml" .
+
+:CardReactivation a :CardCampaign ; rdfs:label "信用卡消费唤醒"@zh ;
+    :benefit "活动期内消费满 3 笔，赠送 20 元刷卡金"@zh ;
+    :mandatoryDisclosure "请理性消费、按时还款。"@zh ;
+    :priority 40 ;
+    :validFrom "2026-11-15"^^xsd:date ; :validTo "2027-02-15"^^xsd:date ;
+    :definedIn "rules/campaigns/card_reactivation.yaml" .
+
+:PlatinumUpgrade a :CardCampaign ; rdfs:label "白金卡升级"@zh ;
+    :benefit "免费升级白金信用卡，首年免年费，并享 6 次机场贵宾厅"@zh ;
+    :mandatoryDisclosure "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。"@zh ;
+    :priority 68 ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-05-31"^^xsd:date ;
+    :definedIn "rules/campaigns/platinum_upgrade.yaml" .
+
+:FrequentSpenderCashback a :CardCampaign ; rdfs:label "高频消费返现"@zh ;
+    :benefit "当月信用卡消费每满 10 笔返现 10 元，每月最高 50 元"@zh ;
+    :mandatoryDisclosure "请理性消费、按时还款。"@zh ;
+    :priority 45 ; :exclusiveGroup "card_spending" ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2026-12-31"^^xsd:date ;
+    :definedIn "rules/campaigns/frequent_spender_cashback.yaml" .
+
+# ---------- 服务类（ServiceCampaign） ----------
+
+:PayrollBenefits a :ServiceCampaign ; rdfs:label "代发客户权益包"@zh ;
+    :benefit "每月 3 笔跨行转账免手续费，每季度领取一张观影券"@zh ;
+    :priority 35 ;
+    :validFrom "2026-01-01"^^xsd:date ; :validTo "2026-12-31"^^xsd:date ;
+    :definedIn "rules/campaigns/payroll_benefits.yaml" .
+
+:WealthCheckup a :ServiceCampaign ; rdfs:label "财富体检"@zh ;
+    :benefit "由理财经理提供一次免费的资产配置分析"@zh ;
+    :priority 52 ;
+    :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
+    :definedIn "rules/campaigns/wealth_checkup.yaml" .
+
+:DormantWakeup a :ServiceCampaign ; rdfs:label "睡眠客户唤醒"@zh ;
+    :benefit "重新登录手机银行并完成一笔转账，赠送 10 元话费"@zh ;
+    :priority 30 ;
+    :validFrom "2026-11-01"^^xsd:date ; :validTo "2027-04-30"^^xsd:date ;
+    :definedIn "rules/campaigns/dormant_wakeup.yaml" .

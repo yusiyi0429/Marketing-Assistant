@@ -1,0 +1,25 @@
+{
+  "name": "marketing-assistant",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tools:fetch": "node scripts/fetch-tools.ts",
+    "stack:up": "node scripts/stack.ts up",
+    "stack:down": "node scripts/stack.ts down",
+    "stack:status": "node scripts/stack.ts status",
+    "data:generate": "node scripts/generate-data.ts",
+    "data:check": "node scripts/check-data.ts",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,54 @@
+# R2RML 绑定：概念对应哪张表、哪一列。每张业务表一个 TriplesMap，各有一个 rr:class。
+# 产品的具体类名取自 product.product_class 列；这一列有哪些取值，Ontop 只在启动时看一次。
+@prefix :    <https://example.org/bank-marketing#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rr:  <http://www.w3.org/ns/r2rml#> .
+
+<#CustomerMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "customer" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:class :Customer ] ;
+    rr:predicateObjectMap [ rr:predicate :birthDate ;       rr:objectMap [ rr:column "birth_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :openDate ;        rr:objectMap [ rr:column "open_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :riskLevel ;       rr:objectMap [ rr:column "risk_level" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :marketingOptOut ; rr:objectMap [ rr:column "marketing_opt_out" ] ] .
+
+<#ProductMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "product" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/product/{product_id}" ; rr:class :Product ] ;
+    rr:predicateObjectMap [ rr:predicate rdf:type ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{product_class}" ; rr:termType rr:IRI ] ] .
+
+<#HoldingMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "holding" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/holding/{holding_id}" ; rr:class :Holding ] ;
+    rr:predicateObjectMap [ rr:predicate :amount ;       rr:objectMap [ rr:column "amount" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :maturityDate ; rr:objectMap [ rr:column "maturity_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :heldBy ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :ofProduct ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/product/{product_id}" ; rr:termType rr:IRI ] ] .
+
+<#ContactMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "contact" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/contact/{contact_id}" ; rr:class :Contact ] ;
+    rr:predicateObjectMap [ rr:predicate :channel ;     rr:objectMap [ rr:column "channel" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :contactDate ; rr:objectMap [ rr:column "contact_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :contactOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .
+
+<#TransactionMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "txn" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/transaction/{txn_id}" ; rr:class :Transaction ] ;
+    rr:predicateObjectMap [ rr:predicate :txnDate ;   rr:objectMap [ rr:column "txn_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :txnAmount ; rr:objectMap [ rr:column "amount" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :kind ;      rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :transactionOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .
+
+<#MonthlyAssetMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "asset_monthly" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/monthlyAsset/{customer_id}/{month}" ; rr:class :MonthlyAsset ] ;
+    rr:predicateObjectMap [ rr:predicate :month ;  rr:objectMap [ rr:column "month" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :avgAum ; rr:objectMap [ rr:column "avg_aum" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :assetOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .

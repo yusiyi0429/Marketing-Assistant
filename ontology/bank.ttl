@@ -1,0 +1,155 @@
+# 概念：类、属性、类层次、标签和同义词、派生属性的注解、枚举值的标签。
+# Fuseki 直接加载；和 campaigns.ttl 拼成一个文件后给 Ontop 当 -t。
+# 约定：一个属性只写一个 rdfs:domain。写两个在 OWL 里是“同时属于两个类”，Ontop 会照此推理。
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<https://example.org/bank-marketing> a owl:Ontology ; rdfs:label "银行营销本体"@zh .
+
+# ---------- 注解 ----------
+
+:definedIn   a owl:AnnotationProperty ; rdfs:label "定义文件"@zh ;
+    rdfs:comment "口径文件在仓库里的路径。活动、具名客群、策略都用它指向自己的口径文件。"@zh .
+:derivedFrom a owl:AnnotationProperty ; rdfs:label "派生自"@zh ;
+    rdfs:comment "派生属性从哪个基础属性推导。"@zh .
+:derivation  a owl:AnnotationProperty ; rdfs:label "推导方式"@zh ;
+    rdfs:comment "yearsSince 周岁；daysUntil 距将来某天的天数；daysSince 距过去某天的天数；monthsSince 距某月的整月数。都相对基准日。"@zh .
+:valueOf     a owl:AnnotationProperty ; rdfs:label "枚举值所属属性"@zh .
+:code        a owl:AnnotationProperty ; rdfs:label "枚举值的编码"@zh ;
+    rdfs:comment "数据列里实际存的值。可以取哪些值以 shapes.ttl 的 sh:in 为准，这里只给每个值配标签。"@zh .
+
+# ---------- 类：客户和业务记录 ----------
+
+:Customer     a owl:Class ; rdfs:label "客户"@zh .
+:Holding      a owl:Class ; rdfs:label "持有记录"@zh ;
+    rdfs:comment "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。"@zh .
+:Contact      a owl:Class ; rdfs:label "触达记录"@zh ; skos:altLabel "营销触达"@zh .
+:Transaction  a owl:Class ; rdfs:label "交易流水"@zh ; skos:altLabel "交易"@zh , "流水"@zh .
+:MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh .
+
+# ---------- 类：产品 ----------
+
+:Product            a owl:Class ; rdfs:label "产品"@zh .
+:DemandDeposit      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "活期存款"@zh ; skos:altLabel "活期"@zh .
+:TimeDeposit        a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "定期存款"@zh ; skos:altLabel "定期"@zh , "定存"@zh ;
+    rdfs:comment "大额存单直接归在这一类，不属于下面两个子类。"@zh .
+:LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "整存整取"@zh .
+:InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "零存整取"@zh .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "理财产品"@zh ; skos:altLabel "理财"@zh .
+:Fund               a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "基金"@zh ;     skos:altLabel "公募基金"@zh .
+:CreditCard         a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "信用卡"@zh ;   skos:altLabel "贷记卡"@zh .
+
+# ---------- 类：活动和策略 ----------
+
+:Campaign        a owl:Class ; rdfs:label "营销活动"@zh ; skos:altLabel "活动"@zh .
+:WealthCampaign  a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "理财类活动"@zh .
+:PensionCampaign a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "养老类活动"@zh .
+:FundCampaign    a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "基金类活动"@zh .
+:DepositCampaign a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "存款类活动"@zh .
+:CardCampaign    a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "信用卡类活动"@zh .
+:ServiceCampaign a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "服务类活动"@zh .
+:Policy          a owl:Class ; rdfs:label "类级策略"@zh ; skos:altLabel "策略"@zh ;
+    rdfs:comment "挂在活动类上的排除条件，对这个类和它的子类下的所有活动生效。"@zh .
+
+# ---------- 类：具名客群（由规则推出，这里只做声明） ----------
+
+:NearMaturityTimeDepositCustomer a owl:Class ; rdfs:subClassOf :Customer ;
+    rdfs:label "临期定存客户"@zh ; skos:altLabel "定期存款即将到期的客户"@zh ;
+    rdfs:comment "持有 30 天内到期的定期存款。"@zh ;
+    :definedIn "rules/segments/near_maturity_time_deposit.yaml" .
+:PayrollCustomer a owl:Class ; rdfs:subClassOf :Customer ;
+    rdfs:label "代发工资客户"@zh ; skos:altLabel "代发客户"@zh ;
+    rdfs:comment "近 60 天有代发工资入账。"@zh ;
+    :definedIn "rules/segments/payroll.yaml" .
+:AffluentCustomer a owl:Class ; rdfs:subClassOf :Customer ;
+    rdfs:label "财富客户"@zh ; skos:altLabel "财富级客户"@zh ;
+    rdfs:comment "近 3 个整月的月日均资产，平均不低于 50 万元。"@zh ;
+    :definedIn "rules/segments/affluent.yaml" .
+
+# ---------- 属性：客户 ----------
+
+:birthDate       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "出生日期"@zh .
+:openDate        a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "开户日期"@zh .
+:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "风险等级"@zh ;
+    skos:altLabel "风险承受能力"@zh , "风险测评等级"@zh ; rdfs:comment "1 级最保守，5 级最激进。没有做过测评的客户为空。"@zh .
+:marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean ; rdfs:label "谢绝营销"@zh ;
+    skos:altLabel "拒绝营销"@zh , "营销免打扰"@zh .
+
+# ---------- 属性：持有记录 ----------
+
+:heldBy       a owl:ObjectProperty ;   rdfs:domain :Holding ; rdfs:range :Customer ;   rdfs:label "持有人"@zh .
+:ofProduct    a owl:ObjectProperty ;   rdfs:domain :Holding ; rdfs:range :Product ;    rdfs:label "所持产品"@zh .
+:amount       a owl:DatatypeProperty ; rdfs:domain :Holding ; rdfs:range xsd:decimal ; rdfs:label "持有金额"@zh ;
+    skos:altLabel "余额"@zh ; rdfs:comment "单位元。存款是余额，理财和基金是持有金额，信用卡是授信额度。"@zh .
+:maturityDate a owl:DatatypeProperty ; rdfs:domain :Holding ; rdfs:range xsd:date ;    rdfs:label "到期日"@zh ;
+    rdfs:comment "活期、基金、信用卡没有到期日，为空。"@zh .
+
+# ---------- 属性：触达记录 ----------
+
+:contactOf   a owl:ObjectProperty ;   rdfs:domain :Contact ; rdfs:range :Customer ;  rdfs:label "触达对象"@zh .
+:channel     a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:string ; rdfs:label "触达渠道"@zh ; skos:altLabel "渠道"@zh .
+:contactDate a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:date ;   rdfs:label "触达日期"@zh .
+
+# ---------- 属性：交易流水 ----------
+
+:transactionOf a owl:ObjectProperty ;   rdfs:domain :Transaction ; rdfs:range :Customer ;   rdfs:label "交易客户"@zh .
+:txnDate       a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:date ;    rdfs:label "交易日期"@zh .
+:txnAmount     a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:decimal ; rdfs:label "交易金额"@zh ; rdfs:comment "单位元。"@zh .
+:kind          a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:string ;  rdfs:label "交易种类"@zh .
+
+# ---------- 属性：月资产记录 ----------
+
+:assetOf a owl:ObjectProperty ;   rdfs:domain :MonthlyAsset ; rdfs:range :Customer ;   rdfs:label "资产所属客户"@zh .
+:month   a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:date ;    rdfs:label "月份"@zh ; rdfs:comment "记为当月 1 日。"@zh .
+:avgAum  a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:decimal ; rdfs:label "月日均资产"@zh ;
+    skos:altLabel "日均资产"@zh ; rdfs:comment "单位元。当月日均资产，信用卡额度不算在内。"@zh .
+
+# ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
+
+:holds           a owl:ObjectProperty ; owl:inverseOf :heldBy ;        rdfs:domain :Customer ; rdfs:range :Holding ;      rdfs:label "持有"@zh ; skos:altLabel "名下有"@zh .
+:hasContact      a owl:ObjectProperty ; owl:inverseOf :contactOf ;     rdfs:domain :Customer ; rdfs:range :Contact ;      rdfs:label "有触达记录"@zh .
+:hasTransaction  a owl:ObjectProperty ; owl:inverseOf :transactionOf ; rdfs:domain :Customer ; rdfs:range :Transaction ;  rdfs:label "有交易"@zh .
+:hasMonthlyAsset a owl:ObjectProperty ; owl:inverseOf :assetOf ;       rdfs:domain :Customer ; rdfs:range :MonthlyAsset ; rdfs:label "有月资产记录"@zh .
+
+# ---------- 派生属性。没有绑定，由规则生成器按基准日折成对基础属性的条件 ----------
+
+:age              a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "年龄"@zh ; skos:altLabel "周岁"@zh ;
+    :derivedFrom :birthDate ;    :derivation "yearsSince" .
+:daysSinceOpen    a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "开户天数"@zh ;
+    :derivedFrom :openDate ;     :derivation "daysSince" .
+:daysToMaturity   a owl:DatatypeProperty ; rdfs:domain :Holding ;      rdfs:range xsd:integer ; rdfs:label "距到期天数"@zh ;
+    :derivedFrom :maturityDate ; :derivation "daysUntil" .
+:daysSinceContact a owl:DatatypeProperty ; rdfs:domain :Contact ;      rdfs:range xsd:integer ; rdfs:label "距触达天数"@zh ;
+    :derivedFrom :contactDate ;  :derivation "daysSince" .
+:daysSinceTxn     a owl:DatatypeProperty ; rdfs:domain :Transaction ;  rdfs:range xsd:integer ; rdfs:label "距交易天数"@zh ;
+    :derivedFrom :txnDate ;      :derivation "daysSince" .
+:monthsAgo        a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:integer ; rdfs:label "距今整月数"@zh ;
+    rdfs:comment "上个月是 1。"@zh ;
+    :derivedFrom :month ;        :derivation "monthsSince" .
+
+# ---------- 属性：活动和策略 ----------
+
+:minRiskLevel        a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:integer ; rdfs:label "最低风险等级"@zh .
+:mandatoryDisclosure a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:label "必须披露语"@zh .
+:benefit             a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:label "活动权益"@zh ; skos:altLabel "权益"@zh .
+:priority            a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:integer ; rdfs:label "优先级"@zh ; rdfs:comment "数字大的排前面。"@zh .
+:exclusiveGroup      a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:string ;  rdfs:label "互斥组"@zh ; rdfs:comment "同一组的活动，一次只推荐排在最前的一个。"@zh .
+:validFrom           a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:date ;    rdfs:label "开始日期"@zh .
+:validTo             a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:date ;    rdfs:label "结束日期"@zh ; rdfs:comment "含当天。"@zh .
+# 宾语是活动类本身。不写 rdfs:range：写成 :Campaign 会把活动类推成活动个体
+:appliesTo           a owl:ObjectProperty ;   rdfs:domain :Policy ;   rdfs:label "适用的活动类"@zh .
+:suitableFor         a owl:ObjectProperty ;   rdfs:domain :Customer ; rdfs:range :Campaign ;   rdfs:label "适合的活动"@zh ;
+    rdfs:comment "由规则推出，这里只做声明。"@zh .
+
+# ---------- 枚举值的标签 ----------
+
+:PhoneChannel    :valueOf :channel ; :code "phone" ;         rdfs:label "电话"@zh ;         skos:altLabel "电话外呼"@zh , "外呼"@zh .
+:SmsChannel      :valueOf :channel ; :code "sms" ;           rdfs:label "短信"@zh .
+:AppChannel      :valueOf :channel ; :code "app" ;           rdfs:label "手机银行推送"@zh .
+:PayrollTxn      :valueOf :kind ;    :code "payroll" ;       rdfs:label "代发工资入账"@zh ; skos:altLabel "代发工资"@zh , "工资入账"@zh .
+:CardSpendTxn    :valueOf :kind ;    :code "card_spend" ;    rdfs:label "信用卡消费"@zh ;   skos:altLabel "刷卡消费"@zh .
+:FundPurchaseTxn :valueOf :kind ;    :code "fund_purchase" ; rdfs:label "基金申购"@zh ;     skos:altLabel "申购基金"@zh .
+:TransferTxn     :valueOf :kind ;    :code "transfer" ;      rdfs:label "转账"@zh .
