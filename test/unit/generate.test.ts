@@ -83,6 +83,11 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
   `));
 });
 
+test('名称里有换行，规则文件的注释还是一行', () => {
+  const renamed = { ...compiled, campaigns: compiled.campaigns.map((c) => ({ ...c, campaign: { ...c.campaign, label: '养老\n体验周' } })) };
+  expect(generate(renamed, semantics.vocabulary.enumValues, '2026-12-28').files['rules.toml']).toContain('\n# R-12 第 1 版 养老 体验周\nPREFIX');
+});
+
 test('不在生效期的活动没有规则，独立查询和证据查询仍然有', () => {
   const { files, campaigns } = at('2027-01-01'); // 高频消费返现到 2026-12-31 为止
   const cashback = campaigns.find((c) => c.campaign === 'FrequentSpenderCashback')!;

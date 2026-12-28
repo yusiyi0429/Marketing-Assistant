@@ -1,0 +1,76 @@
+// 起草用的提示词：prompts/draft/ 里的文字，填上词汇表、策略和两个示例。
+// 系统提示词在同一个发布下每次都一样，又放在对话最前面，这样前缀缓存才能命中。
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PROMPTS_DIR, ROOT } from '../config.ts';
+import { TYPES } from '../rules/compile.ts';
+import type { RuleSet } from '../rules/load.ts';
+import { boundNames, hasData } from '../semantic/bindings.ts';
+import type { Semantics } from '../semantic/semantics.ts';
+import type { ClassTerm, PropertyTerm, Term, Vocabulary } from '../semantic/vocabulary.ts';
+
+/** 做示例的两个活动，写的是文档的文件名。答案就在提示词里，评测时不计分。 */
+export const EXAMPLES = ['pension_week', 'wealth_checkup'];
+
+const read = (name: string) => readFileSync(join(PROMPTS_DIR, 'draft', name), 'utf8');
+const fill = (template: string, values: Record<string, string>) => template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]!);
+
+export const retryPrompt = (problems: string[]): string => fill(read('retry.md'), { problems: problems.join('\n') });
+
+export function systemPrompt(semantics: Semantics, rules: RuleSet): string {
+  return fill(read('system.md'), {
+    vocabulary: describeVocabulary(semantics, rules), policies: describePolicies(semantics, rules),
+    examples: EXAMPLES.map((name) =>
+      `### ${name}\n\n活动文档：\n\n${quoteBlock(readFileSync(join(ROOT, 'campaign_docs', `${name}.md`), 'utf8'))}\n\n输出：\n\n\`\`\`json\n${read(`${name}.json`)}\`\`\``).join('\n\n'),
+  });
+}
+
+/** 文档自己也有标题，加上引用符号，免得和外面的标题混在一起。 */
+export const quoteBlock = (text: string) => text.trimEnd().split('\n').map((line) => `> ${line}`.trimEnd()).join('\n');
+
+const named = ({ name, label, synonyms }: Term) => `${name} ${label}${synonyms.length === 0 ? '' : `（也叫${synonyms.join('、')}）`}`;
+/** 名字，后面跟着说明。没有的说明不写。 */
+const item = (term: Term, ...details: (string | null)[]) => {
+  const said = [...details, term.comment].filter((d) => d !== null).map((d) => d.replace(/。$/, ''));
+  return `- ${named(term)}${said.length === 0 ? '' : `：${said.join('。')}`}`;
+};
+
+function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, rules: RuleSet): string {
+  const { classes, properties, enumValues } = vocabulary;
+  const bound = boundNames(bindings);
+
+  const describe = (p: PropertyTerm): string => {
+    if (p.kind === 'object') {
+      const target = classes.get(p.range!)!;
+      return item(p, p.inverseOf === null ? `用 is_a 限定是哪种${target.label}` : `关联，指向 ${named(target)}`);
+    }
+    const codes = constraints.find((k) => k.class === p.domain && k.property === p.name)?.oneOf;
+    if (codes) return item(p, `取值是 ${codes.map((code) => { const e = enumValues.find((v) => v.property === p.name && v.code === code)!; return named({ ...e, name: code }); }).join('、')}`);
+    return item(p, `${TYPES[p.range!]!.name}${p.unit === null ? '' : `，单位${p.unit}`}`);
+  };
+  // 指回客户的属性（heldBy）不能写进条件，不列
+  const own = (cls: string) => [...properties.values()].filter((p) => p.domain === cls && p.range !== 'Customer' && hasData(p, bound));
+  const records = [classes.get('Customer')!, ...own('Customer').filter((p) => p.kind === 'object').map((p) => classes.get(p.range!)!)];
+
+  return [
+    ...records.map((c) => `### ${named(c)}的属性\n\n${own(c.name).map(describe).join('\n')}`),
+    `### 产品类\n\n${tree(vocabulary, 'Product')}`,
+    `### 具名客群\n\n${rules.segments.map((f) => item(classes.get(f.rule.segment)!, `定义是 ${JSON.stringify(f.rule.when)}`)).join('\n')}`,
+    `### 活动类\n\n${tree(vocabulary, 'Campaign')}`,
+  ].join('\n\n');
+}
+
+const describePolicies = ({ vocabulary, policies }: Semantics, rules: RuleSet): string =>
+  policies.map((p) => {
+    const { unless } = rules.policies.find((f) => f.rule.policy === p.name)!.rule;
+    return `- ${p.label}：挂在 ${p.appliesTo}（${vocabulary.classes.get(p.appliesTo)!.label}）上，对它和下级类的活动生效。排除 ${JSON.stringify(unless)}`;
+  }).join('\n');
+
+/** 一个类的全部下级，每低一级缩进一层。 */
+function tree({ classes }: Vocabulary, root: string): string {
+  const depth = (name: string) => classes.get(name)!.ancestors.length;
+  const path = (c: ClassTerm) => c.ancestors.toSorted((a, b) => depth(a) - depth(b)).join('/');
+  return classes.get(root)!.descendants.filter((name) => name !== root).map((name) => classes.get(name)!)
+    .sort((a, b) => (path(a) < path(b) ? -1 : 1))
+    .map((c) => `${'  '.repeat(depth(c.name) - depth(root) - 1)}${item(c)}`).join('\n');
+}

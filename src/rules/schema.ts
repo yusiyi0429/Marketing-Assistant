@@ -33,7 +33,7 @@ export type Condition = { quote?: string } & (
 );
 
 const name = z.string().regex(/^[A-Za-z]\w*$/, '应当是本体里的名字');
-const quote = z.string().min(1).optional();
+const quote = z.string().regex(/\S/, '不能是空白').optional();
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const comparison = {
   op: z.enum(OPS),

@@ -1,7 +1,9 @@
 // 第 8.1 节的检查，顺带把口径编译成条件树：查到一个名字，就换成本体里的条目。
 // 有一处不对就不给结果，而是把全部问题一起抛出（RuleProblems）。
 import { assertDate } from '../dates.ts';
+import { boundNames, hasData } from '../semantic/bindings.ts';
 import type { Campaign, Policy } from '../semantic/campaigns.ts';
+import type { Constraint } from '../semantic/constraints.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm } from '../semantic/vocabulary.ts';
 import { RuleProblems, showPath, type Problem, type RuleFile, type RuleSet } from './load.ts';
@@ -37,7 +39,7 @@ const isDate = (v: Scalar) => {
     return false;
   }
 };
-const TYPES: Record<string, { name: string; accepts: (v: Scalar) => boolean; ordered: boolean }> = {
+export const TYPES: Record<string, { name: string; accepts: (v: Scalar) => boolean; ordered: boolean }> = {
   'xsd:integer': { name: '整数', accepts: (v) => Number.isInteger(v), ordered: true },
   'xsd:decimal': { name: '数字', accepts: (v) => typeof v === 'number', ordered: true },
   'xsd:date': { name: 'YYYY-MM-DD 格式的日期', accepts: isDate, ordered: true },
@@ -45,7 +47,14 @@ const TYPES: Record<string, { name: string; accepts: (v: Scalar) => boolean; ord
   'xsd:string': { name: '字符串', accepts: (v) => typeof v === 'string', ordered: false },
 };
 
-const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** 一个属性能取哪些值：枚举，或者上下限。 */
+type Allowed = Pick<Constraint, 'oneOf' | 'min' | 'max'>;
+
+/** 按基准日折算的属性，往前往后最多推一千年。再远就算不出合法的日期，数据库会报错。 */
+const FARTHEST = { yearsSince: 1000, monthsSince: 12_000, daysSince: 365_000, daysUntil: 365_000 };
+
+/** 比较引文之前把连续的空白压成一个空格。 */
+export const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
  * docs 是活动文档的路径到全文，给了才核对出处和引文。
@@ -53,7 +62,7 @@ const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
  */
 export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record<string, string>): Compiled {
   const { classes, properties } = semantics.vocabulary;
-  const bound = new Set(semantics.bindings.flatMap((b) => [...b.columns.keys(), ...b.links.keys()]));
+  const bound = boundNames(semantics.bindings);
   const problems = new Map<string, Problem>();
   // 有问题时占个位置，好接着查后面的。最后只要有一处问题就不会交出结果
   const broken: Node = { kind: 'all', items: [] };
@@ -73,14 +82,20 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     else if (property.domain === null || !scope.object.ancestors.includes(property.domain)) {
       const owner = classes.get(property.domain ?? '')?.label ?? '别的对象';
       report(scope.file, path, `${name}（${property.label}）是${owner}的属性，这里的对象是${scope.object.label}`);
-    } else if (![property.name, property.inverseOf, property.derived?.from].some((n) => n && bound.has(n))) {
+    } else if (!hasData(property, bound)) {
       report(scope.file, path, `${name}（${property.label}）没有绑定到数据，不能写进条件`);
     } else return property;
     return null;
   }
 
-  /** op 配不配这个类型，常量的类型和取值对不对。codes 是枚举允许的取值。 */
-  function compared(c: Comparison, range: string, codes: string[] | null, path: Path, scope: Scope): Compared {
+  function allowedValues(property: PropertyTerm): Allowed {
+    const found = semantics.constraints.find((k) => k.class === property.domain && k.property === property.name);
+    const far = property.derived && FARTHEST[property.derived.by];
+    return { oneOf: found?.oneOf ?? null, min: found?.min ?? (far && -far), max: found?.max ?? far };
+  }
+
+  /** op 配不配这个类型，常量的类型和取值对不对。 */
+  function compared(c: Comparison, range: string, allowed: Allowed | null, path: Path, scope: Scope): Compared {
     const fail = (key: string, message: string): Compared => {
       report(scope.file, [...path, key], message);
       return { op: '=', value: '', missing: 'fail' };
@@ -100,8 +115,11 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     if (!type.ordered && !['=', '!=', 'in'].includes(c.op)) return fail('op', `取值是${type.name}，只能用 =、!=、in`);
     const wrong = values.find((v) => !type.accepts(v));
     if (wrong !== undefined) return fail('value', `${JSON.stringify(wrong)} 不对，要写${type.name}`);
-    const unknown = values.find((v) => codes && !codes.includes(v as string));
-    if (unknown !== undefined) return fail('value', `没有 ${unknown} 这个取值，可以写 ${codes!.join('、')}`);
+    const { oneOf, min, max } = allowed ?? { oneOf: null, min: null, max: null };
+    const unknown = values.find((v) => oneOf && !oneOf.includes(v as string));
+    if (unknown !== undefined) return fail('value', `没有 ${unknown} 这个取值，可以写 ${oneOf!.join('、')}`);
+    const outside = values.find((v) => (min !== null && Number(v) < min) || (max !== null && Number(v) > max));
+    if (outside !== undefined) return fail('value', `${outside} 超出了范围${min === null ? '' : `，最小是 ${min}`}${max === null ? '' : `，最大是 ${max}`}`);
     if (values.length === 0) return fail('value', '列表是空的');
     if (c.op === 'between' && (values.length !== 2 || values[0]! > values[1]!)) return fail('value', 'between 要写成 [小, 大] 两个值');
     // 布尔值只有两个，!= 换成 = 的另一个
@@ -137,7 +155,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
       report(scope.file, [...path, 'path'], `${property.name}（${property.label}）不能用在 ${fn} 里`);
       return broken;
     }
-    return { kind: 'aggregate', fn, property, ...records, ...compared(c, additive ? 'xsd:decimal' : property.range!, null, path, scope) };
+    return { kind: 'aggregate', fn, property, ...records, ...compared(c, additive ? 'xsd:decimal' : property.range!, additive ? null : allowedValues(property), path, scope) };
   }
 
   function member(name: string, path: Path, scope: Scope): Node {
@@ -168,10 +186,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         report(scope.file, [...path, 'is_a'], `${property.name}（${property.label}）指向的对象不会是 ${c.is_a}`);
         return broken;
       }
-      if (property.kind === 'data') {
-        const codes = semantics.constraints.find((k) => k.class === property.domain && k.property === property.name)?.oneOf ?? null;
-        return { kind: 'compare', property, ...compared(c, property.range!, codes, path, scope) };
-      }
+      if (property.kind === 'data') return { kind: 'compare', property, ...compared(c, property.range!, allowedValues(property), path, scope) };
       report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
       return broken;
     }
@@ -290,7 +305,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
 }
 
 /** 一组条件里的全部引文，连同位置。 */
-function* quotes(g: Group, path: Path): Generator<{ path: Path; quote: string }> {
+export function* quotes(g: Group, path: Path): Generator<{ path: Path; quote: string }> {
   const kind = 'all' in g ? 'all' : 'any';
   for (const [i, c] of ('all' in g ? g.all : g.any).entries()) {
     const at = [...path, kind, i];

@@ -11,6 +11,7 @@ const docs = readTree('campaign_docs');
 const PENSION = 'rules/campaigns/pension_week.yaml';
 const INSTALLMENT = 'rules/campaigns/card_installment.yaml';
 const IDLE_CASH = 'rules/campaigns/idle_cash_to_wealth.yaml';
+const SENIOR = 'rules/campaigns/senior_deposit_care.yaml';
 const PAYROLL = 'rules/segments/payroll.yaml';
 const WEALTH_POLICY = 'rules/policies/wealth_campaign.yaml';
 const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
@@ -61,6 +62,8 @@ describe('名字、类型和本体对不上', () => {
     ['单值比较给了列表', PENSION, 'value: 55', 'value: [55, 60]', '8 when.all[0].op between 和 in 要配一个列表，其余的配单个值'],
     ['区间写反', PENSION, 'op: ">=", value: 55', 'op: between, value: [60, 55]', '8 when.all[0].value between 要写成 [小, 大] 两个值'],
     ['枚举里没有的取值', PAYROLL, 'value: payroll', 'value: salary', '10 when.all[0].exists.where.all[0].value 没有 salary 这个取值，可以写 card_spend、fund_purchase、payroll、transfer'],
+    ['超出数据的取值范围', SENIOR, 'value: 1,', 'value: 9,', '9 when.any[1].value 9 超出了范围，最小是 1，最大是 5'],
+    ['折算出的日期太远', PENSION, 'op: ">=", value: 55', 'op: between, value: [55, 9999]', '8 when.all[0].value 9999 超出了范围，最小是 -1000，最大是 1000'],
     ['给枚举比大小', PAYROLL, 'op: "=", value: payroll', 'op: ">", value: payroll', '10 when.all[0].exists.where.all[0].op 取值是字符串，只能用 =、!=、in'],
     ['没有这个客群', PENSION, 'NearMaturityTimeDepositCustomer', 'NearMaturity', '9 when.all[1].is_a 本体里没有类 NearMaturity'],
     ['把产品类当客群', PENSION, 'NearMaturityTimeDepositCustomer', 'TimeDeposit', '9 when.all[1].is_a TimeDeposit（定期存款）不是具名客群。限定产品要写 {path: ofProduct, is_a: …}'],
@@ -94,6 +97,7 @@ describe('和本体、活动文档互相对照', () => {
     ['本体里没有这个活动', PENSION, 'campaign: PensionWeek', 'campaign: PensionMonth',
       '2 campaign 本体里没有活动 PensionMonth', '缺活动 PensionWeek 的口径，本体里它的 definedIn 指向这里'],
     ['缺引文', PENSION, ', quote: "年满 55 周岁"', '', '8 when.all[0] 缺 quote：活动口径的每一条都要有文档里的原句'],
+    ['引文是空白', PENSION, 'quote: "年满 55 周岁"', 'quote: " "', '8 when.all[0].quote 不能是空白'],
     ['引文和文档差一个字', PENSION, '年满 55 周岁', '年满 50 周岁', '8 when.all[0].quote campaign_docs/pension_week.md 里找不到这句原文：年满 50 周岁'],
     ['没有这份文档', PENSION, 'campaign_docs/pension_week.md', 'campaign_docs/pension.md', '10 source.doc 没有 campaign_docs/pension.md 这份文档'],
     ['没有这一节', PENSION, '二、目标客群', '二、目标客户', '10 source.section campaign_docs/pension_week.md 里没有“二、目标客户”这一节'],

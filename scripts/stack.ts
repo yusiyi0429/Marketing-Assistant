@@ -29,7 +29,7 @@ async function printRun(client: Client): Promise<void> {
   if (!run) return console.log('还没有生效的发布');
   console.log(`发布 ${run.releaseId}，基准日 ${run.asOf}`);
   const changed = await changedFiles(client);
-  if (changed.length > 0) console.log(`工作目录里有 ${changed.length} 个文件和这个发布不同，要生效先执行 pnpm release:create --use：\n  ${changed.join('\n  ')}`);
+  if (changed.length > 0) console.log(`工作目录里有 ${changed.length} 个文件和这个发布不同，要生效先执行 pnpm release:create --by <经办> --reviewed-by <复核> --use：\n  ${changed.join('\n  ')}`);
 }
 
 async function status(): Promise<boolean> {

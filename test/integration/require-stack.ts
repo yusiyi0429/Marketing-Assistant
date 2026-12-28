@@ -14,5 +14,5 @@ export default async function requireStack(): Promise<void> {
   // 语义层的测试查的是正在运行的发布，它和工作目录不一样的话，测的就不是正在改的东西
   const client = await connect();
   const changed = await changedFiles(client).finally(() => client.end());
-  if (changed.length > 0) throw new Error(`正在运行的发布和工作目录不同：${changed.join('、')}。先执行 pnpm release:create --use`);
+  if (changed.length > 0) throw new Error(`正在运行的发布和工作目录不同：${changed.join('、')}。先执行 pnpm release:create --by <经办> --reviewed-by <复核> --use`);
 }

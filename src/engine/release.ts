@@ -44,18 +44,24 @@ async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semanti
   }
 }
 
-/** 把工作目录存成一个发布。检查全部通过才存；内容和已有的发布相同，就用已有的。 */
-export async function createRelease(
-  client: Client, stack = devStack, names: { createdBy?: string; reviewedBy?: string } = {},
-): Promise<{ id: number; isNew: boolean }> {
-  if (names.createdBy !== undefined && names.createdBy === names.reviewedBy) throw new Error('经办和复核不能是同一个人');
+export type Signatures = { createdBy: string; reviewedBy: string };
+
+/** 把工作目录存成一个发布，要有经办和复核两个人。检查全部通过才存；内容和已有的发布相同，就用已有的。 */
+export async function createRelease(client: Client, names: Signatures, stack = devStack): Promise<{ id: number; isNew: boolean }> {
+  const signed = { createdBy: names.createdBy.trim(), reviewedBy: names.reviewedBy.trim() };
+  if (signed.createdBy === '' || signed.reviewedBy === '') throw new Error('发布要写明经办和复核');
+  if (signed.createdBy === signed.reviewedBy) throw new Error('经办和复核不能是同一个人');
+  return saveWorkingFiles(client, signed, stack);
+}
+
+async function saveWorkingFiles(client: Client, names: Signatures | null, stack: Stack): Promise<{ id: number; isNew: boolean }> {
   const files = workingFiles();
   compileRules(parseRules(files), await readSemantics(stack, ONTOLOGY_DIR), readFiles('campaign_docs'));
   const hash = createHash('sha256').update(JSON.stringify(Object.entries(files).sort())).digest('hex');
   const inserted = await client.query<{ release_id: number }>(
     `INSERT INTO app.rule_release (content_hash, files, created_by, reviewed_by) VALUES ($1, $2, $3, $4)
      ON CONFLICT (content_hash) DO NOTHING RETURNING release_id`,
-    [hash, files, names.createdBy ?? null, names.reviewedBy ?? null],
+    [hash, files, names?.createdBy ?? null, names?.reviewedBy ?? null],
   );
   if (inserted.rows[0]) return { id: inserted.rows[0].release_id, isNew: true };
   const existing = await client.query<{ release_id: number }>('SELECT release_id FROM app.rule_release WHERE content_hash = $1', [hash]);
@@ -102,10 +108,10 @@ export async function currentRun(client: Client): Promise<{ releaseId: number; a
   return row ? { releaseId: row.release_id, asOf: row.as_of } : null;
 }
 
-/** 起用生效的那个发布和基准日。还没有生效过的，先把工作目录存成一个发布。 */
+/** 起用生效的那个发布和基准日。还没有生效过的，先把工作目录存成一个发布，这个发布没有经办和复核。 */
 export async function resume(client: Client, asOf?: string, stack = devStack): Promise<void> {
   const current = await currentRun(client);
-  const releaseId = current?.releaseId ?? (await createRelease(client, stack)).id;
+  const releaseId = current?.releaseId ?? (await saveWorkingFiles(client, null, stack)).id;
   await activate(client, releaseId, asOf ?? current?.asOf ?? (await datasetAsOf(client)), stack);
 }
 
@@ -131,9 +137,14 @@ export async function activeRun(client: Client, stack = devStack): Promise<Activ
   };
 }
 
+/** 正在运行的发布里的全部文件。还没有生效过的发布时是空的。 */
+export async function releasedFiles(client: Client): Promise<Files> {
+  const { rows } = await client.query<{ files: Files }>('SELECT files FROM app.active_run JOIN app.rule_release USING (release_id)');
+  return rows[0]?.files ?? {};
+}
+
 /** 工作目录和正在运行的发布相比，有哪些文件不一样。 */
 export async function changedFiles(client: Client): Promise<string[]> {
-  const { rows } = await client.query<{ files: Files }>('SELECT files FROM app.active_run JOIN app.rule_release USING (release_id)');
-  const [released, working] = [rows[0]?.files ?? {}, workingFiles()];
+  const [released, working] = [await releasedFiles(client), workingFiles()];
   return [...new Set([...Object.keys(released), ...Object.keys(working)])].filter((path) => released[path] !== working[path]).sort();
 }

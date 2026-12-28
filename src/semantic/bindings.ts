@@ -1,6 +1,7 @@
 // 绑定：每个类对应哪张表，属性对应哪一列。只读 mapping.ttl 里实际用到的几种 R2RML 写法。
 import { FUSEKI_SPARQL, NS } from '../config.ts';
 import { select, shorten } from '../sparql.ts';
+import type { PropertyTerm } from './vocabulary.ts';
 
 export type TableBinding = {
   class: string;
@@ -12,6 +13,13 @@ export type TableBinding = {
   /** 具体类名取自哪一列；没有这种写法的表为空。 */
   classColumn: string | null;
 };
+
+/** 有绑定的全部属性名。 */
+export const boundNames = (bindings: TableBinding[]): Set<string> => new Set(bindings.flatMap((b) => [...b.columns.keys(), ...b.links.keys()]));
+
+/** 取得到数据的属性：自己有绑定，或者反方向的那个、派生用的基础属性有绑定。 */
+export const hasData = (property: PropertyTerm, bound: Set<string>): boolean =>
+  [property.name, property.inverseOf, property.derived?.from].some((name) => name && bound.has(name));
 
 export async function loadBindings(endpoint = FUSEKI_SPARQL): Promise<TableBinding[]> {
   const [maps, columns, templates] = await Promise.all([

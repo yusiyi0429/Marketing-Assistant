@@ -1,6 +1,6 @@
 // 规则发布。
-//   pnpm release:create [--by 经办] [--reviewed-by 复核] [--use]   检查工作目录里的本体和口径，存成一个发布；--use 接着切过去
-//   pnpm release:use <发布号> [--as-of 2026-12-28]                 切换发布或基准日，会重启 fuseki 和 ontop
+//   pnpm release:create --by <经办> --reviewed-by <复核> [--use]   检查工作目录里的本体和口径，存成一个发布；--use 接着切过去
+//   pnpm release:use <发布号> [--as-of 2026-12-28]                 切换发布或基准日，回滚也用它，会重启 fuseki 和 ontop
 //   pnpm release:list
 import { parseArgs } from 'node:util';
 import type { Client } from 'pg';
@@ -12,8 +12,8 @@ import { datasetAsOf } from '../src/synth/generate.ts';
 const { values, positionals: [command, id] } = parseArgs({
   allowPositionals: true,
   options: {
-    by: { type: 'string' },
-    'reviewed-by': { type: 'string' },
+    by: { type: 'string', default: '' },
+    'reviewed-by': { type: 'string', default: '' },
     use: { type: 'boolean', default: false },
     'as-of': { type: 'string' },
   },
@@ -42,15 +42,15 @@ async function list(client: Client): Promise<void> {
 const client = await connect();
 try {
   if (command === 'create') {
-    const release = await createRelease(client, undefined, { createdBy: values.by, reviewedBy: values['reviewed-by'] });
-    console.log(release.isNew ? `存成了发布 ${release.id}` : `内容和发布 ${release.id} 相同，没有新建`);
+    const release = await createRelease(client, { createdBy: values.by, reviewedBy: values['reviewed-by'] });
+    console.log(release.isNew ? `存成了发布 ${release.id}` : `内容和发布 ${release.id} 相同，没有新建，经办和复核还是它原来的`);
     if (values.use) await use(client, release.id);
   } else if (command === 'use' && /^\d+$/.test(id ?? '')) {
     await use(client, Number(id));
   } else if (command === 'list') {
     await list(client);
   } else {
-    console.error('用法：pnpm release:create | release:use <发布号> | release:list');
+    console.error('用法：pnpm release:create --by <经办> --reviewed-by <复核> | release:use <发布号> | release:list');
     process.exitCode = 2;
   }
 } catch (e) {

@@ -25,6 +25,7 @@ const WEALTH_CAMPAIGNS = [
   'PensionWeek', 'PensionAccountGift', 'IdleCashToWealth', 'WealthMaturityRenewal', 'AffluentWealthInvite', 'FundAutoInvest', 'FundTopUp',
 ];
 const golden = goldenCustomers(AS_OF);
+const SIGNED = { createdBy: '经办人', reviewedBy: '复核人' };
 
 const stack = stackOn('-test', { fuseki: 33032, ontop: 38082, checker: 33033 }, join(BUILD_DIR, 'test-releases'));
 let db: Client;
@@ -35,7 +36,7 @@ let batch: BatchRun;
 
 beforeAll(async () => {
   ({ db, drop } = await temporaryDatabase('engine_test', { customers: 20_000, seed: 11, asOf: AS_OF }));
-  releaseId = (await createRelease(db, stack)).id;
+  releaseId = (await createRelease(db, SIGNED, stack)).id;
   await activate(db, releaseId, AS_OF, stack);
   run = await activeRun(db, stack);
   batch = await runBatch(db, stack);
@@ -219,11 +220,19 @@ describe('发布和切换', () => {
   };
 
   test('工作目录没有变化时，不新建发布', async () => {
-    expect(await createRelease(db, stack)).toEqual({ id: releaseId, isNew: false });
+    expect(await createRelease(db, SIGNED, stack)).toEqual({ id: releaseId, isNew: false });
+  });
+
+  test('发布记着经办和复核；两个同名或者缺一个，都不给发布', async () => {
+    expect((await db.query('SELECT created_by, reviewed_by FROM app.rule_release')).rows).toEqual([{ created_by: '经办人', reviewed_by: '复核人' }]);
+    await expect(createRelease(db, { createdBy: '经办人', reviewedBy: ' 经办人 ' }, stack)).rejects.toThrow('经办和复核不能是同一个人');
+    await expect(createRelease(db, { createdBy: '经办人', reviewedBy: ' ' }, stack)).rejects.toThrow('发布要写明经办和复核');
+    await expect(createRelease(db, { createdBy: '', reviewedBy: '复核人' }, stack)).rejects.toThrow('发布要写明经办和复核');
   });
 
   test('同一个发布和基准日再跑一次，校验和相同，运行记录只有一条', async () => {
-    expect(await runBatch(db, stack)).toEqual(batch);
+    expect(batch.previousChecksum).toBe(null);
+    expect(await runBatch(db, stack)).toEqual({ ...batch, previousChecksum: batch.checksum });
     expect((await db.query('SELECT FROM app.batch_run')).rowCount).toBe(1);
   });
 
@@ -268,7 +277,7 @@ describe('发布和切换', () => {
     expect((await loadSemantics(stack.fuseki.endpoint)).campaigns.find((c) => c.name === 'PensionWeek')!.label).toBe('养老理财体验月');
 
     await activate(db, releaseId, AS_OF, stack);
-    expect(await runBatch(db, stack)).toEqual(batch);
+    expect(await runBatch(db, stack)).toEqual({ ...batch, previousChecksum: batch.checksum });
   });
 });
 

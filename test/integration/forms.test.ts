@@ -50,9 +50,11 @@ const averageAum = assets('avg(a.avg_aum)', `${MONTHS_AGO} BETWEEN 1 AND 3`);
 const payroll = `EXISTS ${txns('1', `t.kind = 'payroll' AND ${D} - t.txn_date < 60`)}`;
 const affluent = `coalesce(${averageAum} >= 500000, false)`;
 
-type Form = [readback: string, condition: { when: Group } | { unless: Group }, sql: string];
+type Form = [readback: string, condition: { when?: Group; unless?: Group }, sql: string];
 const when = (...items: Condition[]) => ({ when: all(...items) });
 const unless = (...items: Condition[]) => ({ unless: any(...items) });
+const tooManyCalls: Condition = { count: { ...phoneWithin(30), op: '>=', value: 2 } };
+const capped = unless(tooManyCalls);
 
 const PAYROLL = '代发工资客户（近 60 天内有代发工资入账）';
 const AFFLUENT = '财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）';
@@ -190,6 +192,38 @@ const FORMS: Form[] = [
     { when: any(all(is('riskLevel', '=', 1), is('age', '<', 30)), all(notExists('holds', product('Fund')), { sum: { ...demand, op: '>=', value: 200_000 } })) },
     `(c.risk_level = 1 AND ${AGE} < 30) OR (NOT EXISTS ${holdings('1', classes('Fund'))} AND ${demandTotal} >= 200000)`,
   ],
+  // “或”里有几支要查关联记录，另外又有可能没有值的东西，例如频控的计数
+  [
+    '持有基金，或持有理财产品；近 30 天内电话触达少于 2 次',
+    { when: any(exists('holds', product('Fund')), exists('holds', product('WealthProduct'))), ...capped },
+    `EXISTS ${holdings('1', classes('Fund', 'WealthProduct'))} AND ${calls(30)} < 2`,
+  ],
+  [
+    '未持有基金，或持有理财产品；近 30 天内电话触达少于 2 次',
+    { when: any(notExists('holds', product('Fund')), exists('holds', product('WealthProduct'))), ...capped },
+    `(NOT EXISTS ${holdings('1', classes('Fund'))} OR EXISTS ${holdings('1', classes('WealthProduct'))}) AND ${calls(30)} < 2`,
+  ],
+  [
+    `属于${PAYROLL}，或持有基金，或风险等级为 1 级`,
+    { when: any({ is_a: 'PayrollCustomer' }, exists('holds', product('Fund')), is('riskLevel', '=', 1)) },
+    `${payroll} OR EXISTS ${holdings('1', classes('Fund'))} OR c.risk_level = 1`,
+  ],
+  [
+    '（持有基金，且（年龄低于 40 周岁，或持有理财产品）），或未持有定期存款；近 30 天内电话触达少于 2 次',
+    { when: any(all(exists('holds', product('Fund')), any(is('age', '<', 40), exists('holds', product('WealthProduct')))), notExists('holds', product('TimeDeposit'))), ...capped },
+    `((EXISTS ${holdings('1', classes('Fund'))} AND (${AGE} < 40 OR EXISTS ${holdings('1', classes('WealthProduct'))})) OR NOT EXISTS ${holdings('1', TIME_DEPOSIT)}) AND ${calls(30)} < 2`,
+  ],
+  [
+    '持有（所持产品为基金，或所持产品为理财产品）的持有记录；近 30 天内电话触达少于 2 次',
+    { when: all({ exists: { link: 'holds', where: any(product('Fund'), product('WealthProduct')) } }), ...capped },
+    `EXISTS ${holdings('1', classes('Fund', 'WealthProduct'))} AND ${calls(30)} < 2`,
+  ],
+  // 一条记录同时满足“或”的两支，只能数一遍
+  [
+    '（持有金额不低于 50,000 元，或所持产品为基金）的持有记录不少于 2 笔',
+    when({ count: { link: 'holds', where: any(is('amount', '>=', 50_000), product('Fund')), op: '>=', value: 2 } }),
+    `${holdings('count(*)', `(h.amount >= 50000 OR ${classes('Fund')})`)} >= 2`,
+  ],
   // 客群，含引用别的客群的客群
   [`属于${PAYROLL}`, when({ is_a: 'PayrollCustomer' }), payroll],
   [`属于${AFFLUENT}，或风险等级不低于 5 级`, { when: any({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 5)) }, `${affluent} OR c.risk_level >= 5`],
@@ -212,6 +246,11 @@ const FORMS: Form[] = [
     '未持有基金，或持有理财产品', { unless: all(exists('holds', product('Fund')), notExists('holds', product('WealthProduct'))) },
     `NOT EXISTS ${holdings('1', classes('Fund'))} OR EXISTS ${holdings('1', classes('WealthProduct'))}`,
   ],
+  [
+    '未持有基金，或持有理财产品；近 30 天内电话触达少于 2 次',
+    unless(all(exists('holds', product('Fund')), notExists('holds', product('WealthProduct'))), tooManyCalls),
+    `(NOT EXISTS ${holdings('1', classes('Fund'))} OR EXISTS ${holdings('1', classes('WealthProduct'))}) AND ${calls(30)} < 2`,
+  ],
   ['近 3 个整月的月日均资产平均低于 500,000 元', unless({ avg: { ...recentAum, op: '>=', value: 500_000 } }), `${averageAum} < 500000`],
   // “不属于某客群”是补集：缺数据的客户不属于客群，所以放行
   [`不属于${PAYROLL}`, unless({ is_a: 'PayrollCustomer' }), `NOT ${payroll}`],
@@ -220,6 +259,20 @@ const FORMS: Form[] = [
   [`不属于${ACTIVE}`, unless({ is_a: 'ActiveConservativeCustomer' }), `NOT ${active}`],
   [`不属于${AFFLUENT}，或风险等级低于 4 级`, { unless: all({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 4)) }, `NOT ${affluent} OR c.risk_level < 4`],
 ];
+
+/**
+ * 一种一种对都对，拼在一起仍然可能圈错人（实施计划第 17 节第 18 条）。
+ * 所以再从上面随机挑几种，拼成且、或，配上频控。种子固定，每次是同一批。
+ */
+const PIECES = FORMS.flatMap(([, { when: group, unless: excluded }, sql]) => (group && !excluded ? [{ group, sql: `coalesce(${sql}, false)` }] : []));
+let state = 1;
+const piece = () => PIECES[(state = (state * 48_271) % 2_147_483_647) % PIECES.length]!;
+const MIXED = Array.from({ length: 40 }, (_, i): Form => {
+  const [a, b, c, d] = [piece(), piece(), piece(), piece()];
+  return i % 2 === 0
+    ? [`甲或（乙且丙），第 ${i} 份`, { when: any(a.group, all(b.group, c.group)), ...capped }, `(${a.sql} OR (${b.sql} AND ${c.sql})) AND ${calls(30)} < 2`]
+    : [`（甲或乙）且（丙或丁），第 ${i} 份`, { when: all(any(a.group, b.group), any(c.group, d.group)), ...capped }, `(${a.sql} OR ${b.sql}) AND (${c.sql} OR ${d.sql}) AND ${calls(30)} < 2`];
+});
 
 // ---------- 每条写法当成一个活动，一起编译、一起装进自己的 Ontop ----------
 
@@ -241,19 +294,19 @@ function compileForms(semantics: Semantics) {
     classTerms.set(name, { ...classTerms.get('PayrollCustomer')!, name, label, definedIn });
     files[definedIn] = stringify({ segment: name, version: 1, subject: 'Customer', when: group });
   }
-  const campaigns = FORMS.map(([label, form], i): Campaign => {
+  const campaigns = [...FORMS, ...MIXED].map(([label, form], i): Campaign => {
     const policy: Policy = { name: `Policy${i}`, label, appliesTo: 'Campaign', definedIn: `rules/policies/form${i}.yaml` };
     // 只试策略的，活动口径写一条人人都满足的
-    const group = 'when' in form ? form.when : all(is('daysSinceOpen', '>=', 0));
+    const group = form.when ?? all(is('daysSinceOpen', '>=', 0));
     const quoted = (items: Condition[]) => items.map((c) => ({ ...c, quote: '-' }));
-    if ('unless' in form) files[policy.definedIn] = stringify({ policy: policy.name, applies_to: 'Campaign', version: 1, subject: 'Customer', unless: form.unless });
+    if (form.unless) files[policy.definedIn] = stringify({ policy: policy.name, applies_to: 'Campaign', version: 1, subject: 'Customer', unless: form.unless });
     files[`rules/campaigns/form${i}.yaml`] = stringify({
       rule: `R-${i}`, campaign: `Form${i}`, version: 1, effective: { from: AS_OF, to: AS_OF }, subject: 'Customer',
       when: 'all' in group ? { all: quoted(group.all) } : { any: quoted(group.any) }, source: { doc: '-', section: '-' },
     });
     return {
       ...semantics.campaigns[0]!, name: `Form${i}`, label, minRiskLevel: 4, validFrom: AS_OF, validTo: AS_OF,
-      definedIn: `rules/campaigns/form${i}.yaml`, policies: 'unless' in form ? [policy] : [],
+      definedIn: `rules/campaigns/form${i}.yaml`, policies: form.unless ? [policy] : [],
     };
   });
   return compileRules(parseRules(files), {
@@ -286,21 +339,27 @@ afterAll(async () => {
 /** 均匀取 n 个左右。 */
 const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(ids.length / n) === 0);
 
-test.each(FORMS.map(([readback, form, sql], i) => ({ readback, layer: 'when' in form ? 'eligibility' : 'policy', sql, name: `Form${i}` })))(
-  '$readback', async ({ readback, layer, sql, name }) => {
+/** 规则、独立查询、证据查询，三条路都和手写 SQL 比。返回满足和不满足的各有多少人。 */
+async function reconcile(name: string, sql: string): Promise<[inside: number, outside: number]> {
+  const { rows } = await db.query<{ customer_id: string; expected: boolean }>(`SELECT customer_id, coalesce(${sql}, false) AS expected FROM customer c ORDER BY customer_id`);
+  const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
+  expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :suitableFor :${name} }`), inside, '规则');
+  expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');
+  const sampled = [...sample(inside, 10), ...sample(outside, 10)];
+  const suitable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).suitable);
+  expectSameCustomers(sampled.filter((_, i) => suitable[i]), sample(inside, 10), '证据查询');
+  return [inside.length, outside.length];
+}
+
+test.each(FORMS.map(([readback, form, sql], i) => ({ readback, form, sql, name: `Form${i}` })))(
+  '$readback', async ({ readback, form, sql, name }) => {
     const manifest = run.campaigns.find((c) => c.campaign === name)!;
-    expect(manifest.conditions.filter((c) => c.layer === layer).map((c) => c.text).join('；')).toBe(readback);
-
-    const { rows } = await db.query<{ customer_id: string; expected: boolean }>(`SELECT customer_id, coalesce(${sql}, false) AS expected FROM customer c ORDER BY customer_id`);
-    const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
+    expect(manifest.conditions.filter((c) => form.when || c.layer === 'policy').map((c) => c.text).join('；')).toBe(readback);
     // 人人满足或者没人满足的用例，什么也对不出来
-    expect(inside.length).toBeGreaterThan(0);
-    expect(outside.length).toBeGreaterThan(0);
-
-    expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :suitableFor :${name} }`), inside, '规则');
-    expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');
-    const sampled = [...sample(inside, 10), ...sample(outside, 10)];
-    const suitable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).suitable);
-    expectSameCustomers(sampled.filter((_, i) => suitable[i]), sample(inside, 10), '证据查询');
+    for (const customers of await reconcile(name, sql)) expect(customers).toBeGreaterThan(0);
   },
 );
+
+test.each(MIXED.map(([shape, , sql], i) => ({ shape, sql, name: `Form${FORMS.length + i}` })))('随机组合：$shape', async ({ sql, name }) => {
+  await reconcile(name, sql);
+});

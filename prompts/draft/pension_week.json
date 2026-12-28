@@ -1,0 +1,32 @@
+{
+  "campaign": {
+    "name": "PensionWeek",
+    "class": "PensionCampaign",
+    "label": "养老理财体验周",
+    "validFrom": "2026-12-01",
+    "validTo": "2027-01-31",
+    "minRiskLevel": 2,
+    "benefit": "认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询",
+    "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
+    "quotes": {
+      "minRiskLevel": "客户的风险测评结果须在 2 级及以上",
+      "benefit": "参加活动的客户，认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询。",
+      "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。"
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {"path": "age", "op": ">=", "value": 55, "quote": "年满 55 周岁"},
+        {"is_a": "NearMaturityTimeDepositCustomer", "quote": "名下定期存款将在 30 天内到期"}
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": [
+    {"description": "今天刚满 55 周岁，整存整取刚好 30 天后到期，风险等级 2 级，近 30 天没有电话触达", "expect": "suitable"},
+    {"description": "57 周岁，整存整取 31 天后到期，风险等级 3 级", "expect": "ineligible"},
+    {"description": "57 周岁，大额存单 10 天后到期，风险等级 1 级", "expect": "blocked"}
+  ]
+}

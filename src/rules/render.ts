@@ -61,6 +61,11 @@ export function renderer(asOf: string) {
   function clause(node: Node, subject: string): string {
     switch (node.kind) {
       case 'all': return node.items.map((n) => clause(n, subject)).join(' ');
+      case 'any':
+        // 客户这一层的“或”，每一支各写一个子查询再合起来。合写成一个 FILTER 的话，有两支都要查关联记录时，Ontop 5.5.0 会圈错人。
+        // where 里的不能拆：一条记录同时满足两支，计数和合计会把它算两遍
+        if (subject === '?c') return node.items.map((n) => `{ SELECT ?c WHERE { ?c a :Customer . ${clause(n, subject)} } }`).join(' UNION ');
+        break;
       case 'compare':
         if (node.missing === 'fail') return `${value(subject, node.property)} . FILTER(${judge(node, variable(subject, node.property), node.property)})`;
         break;
@@ -72,13 +77,13 @@ export function renderer(asOf: string) {
         return `${hasZero(node) || node.missing === 'pass' ? 'OPTIONAL ' : ''}{ ${select} } FILTER(${test})`;
       }
     }
-    // “或”，以及缺数据也算满足的比较：取值的部分都是可选的
+    // where 里的“或”，以及缺数据也算满足的比较：取值的部分都是可选的
     const optional = new Set<string>();
     const test = expression(node, subject, optional);
     return [...optional, `FILTER(${test})`].join(' ');
   }
 
-  /** “或”里的一支，写成 FILTER 里的表达式。要用的属性和聚合放进 optional，取不到值只影响自己这一支。 */
+  /** where 里“或”的一支，写成 FILTER 里的表达式。要用的属性放进 optional，取不到值只影响自己这一支。 */
   function expression(node: Node, subject: string, optional: Set<string>): string {
     switch (node.kind) {
       case 'all':
@@ -86,15 +91,8 @@ export function renderer(asOf: string) {
       case 'compare':
         optional.add(`OPTIONAL { ${value(subject, node.property)} }`);
         return `(${judge(node, variable(subject, node.property), node.property)})`;
-      case 'class':
-        return `EXISTS { ${clause(node, subject)} }`;
-      case 'member': return `${node.negated ? 'NOT ' : ''}EXISTS { ${subject} a :${node.segment.name} }`;
-      case 'exists': return existence(node, subject);
-      case 'aggregate': {
-        const { select, test } = aggregation(node, subject);
-        optional.add(`OPTIONAL { ${select} }`);
-        return `(${test})`;
-      }
+      case 'class': return `EXISTS { ${clause(node, subject)} }`;
+      default: throw new Error(`where 里不该有 ${node.kind}`); // 关联记录身上不能再写关联、聚合和客群
     }
   }
 

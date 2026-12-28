@@ -1,5 +1,5 @@
 // 向 Fuseki 或 Ontop 发 SELECT。两个端点用的是同一套协议。
-import { NS } from './config.ts';
+import { DATA_NS, NS } from './config.ts';
 
 const NAMESPACES: Record<string, string> = {
   '': NS,
@@ -62,6 +62,13 @@ export async function* streamKeys(endpoint: string, query: string, iriPrefix: st
   }
   if (!headerSeen || rest !== '') throw new Error(`查询结果不完整，末尾是：${rest.slice(-300)}\n${query}`);
   if (batch.length > 0) yield batch;
+}
+
+/** 一条只取客户的查询圈出的全部客户号。 */
+export async function customersFrom(endpoint: string, query: string): Promise<string[]> {
+  const customers: string[] = [];
+  for await (const batch of streamKeys(endpoint, query, `${DATA_NS}customer/`)) customers.push(...batch);
+  return customers;
 }
 
 /** 把 IRI 缩成名字：本项目的词汇去掉命名空间（TimeDeposit），其余写成前缀形式（xsd:date）。 */

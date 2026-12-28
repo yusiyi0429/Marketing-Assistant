@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS app.rule_release (
   release_id   INTEGER     PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
   content_hash TEXT        NOT NULL UNIQUE,
   files        JSONB       NOT NULL,                   -- 路径到全文
-  created_by   TEXT,                                   -- 经办，M2 起必填
-  reviewed_by  TEXT CHECK (reviewed_by <> created_by), -- 复核，M2 起必填
+  created_by   TEXT,                                   -- 经办。第一个发布由 stack:up 存，经办和复核是空的
+  reviewed_by  TEXT CHECK (reviewed_by <> created_by), -- 复核
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -61,4 +61,20 @@ CREATE TABLE IF NOT EXISTS app.match (
   rule_id      TEXT    NOT NULL,
   rule_version INTEGER NOT NULL,
   PRIMARY KEY (run_id, campaign, customer_id)
+);
+
+-- 每次模型调用一行，失败的也记，那时没有 token 数和费用。
+CREATE TABLE IF NOT EXISTS app.llm_call (
+  call_id           INTEGER     PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+  purpose           TEXT        NOT NULL,                   -- 用在哪里，例如 draft
+  model             TEXT        NOT NULL,                   -- 请求里写的模型名
+  fingerprint       TEXT,                                   -- 接口返回的服务端配置标识。模型名不变、底层版本换过，靠它和时间对照
+  started_at        TIMESTAMPTZ NOT NULL,
+  duration_ms       INTEGER     NOT NULL,
+  cache_hit_tokens  INTEGER,
+  cache_miss_tokens INTEGER,
+  output_tokens     INTEGER,                                -- 含思考
+  reasoning_tokens  INTEGER,
+  cost_usd          NUMERIC,                                -- 按调用当时的价格算
+  error             TEXT
 );

@@ -1,7 +1,7 @@
 // 由编译好的口径和基准日生成 Ontop 的规则文件、独立查询、证据查询和清单。只管内容，写到哪里由调用的人定。
 import { NS } from '../config.ts';
 import type { Derivation, EnumTerm } from '../semantic/vocabulary.ts';
-import type { Compiled, CompiledCampaign } from './compile.ts';
+import { squeeze, type Compiled, type CompiledCampaign } from './compile.ts';
 import { fold, type Test } from './fold.ts';
 import { eventOf, readback } from './readback.ts';
 import { CUSTOMER_IRI, functionOf, renderer } from './render.ts';
@@ -51,13 +51,16 @@ export type Generated = {
   files: Record<string, string>;
 };
 
+/** 名称里要是有换行，后半截会变成规则的内容，Ontop 就起不来了。 */
+const comment = (text: string) => `# ${squeeze(text)}`;
+
 const PREFIXES = `PREFIX : <${NS}>\nPREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n`;
 
 export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): Generated {
   const say = (node: Node) => readback(node, codes);
   const files: Record<string, string> = {};
   const rules = compiled.segments.map((s) =>
-    `# ${s.segment.label}\n${PREFIXES}INSERT { ?c a :${s.segment.name} . }\n${where(topLevel(s.definition), say, asOf)}`);
+    `${comment(s.segment.label)}\n${PREFIXES}INSERT { ?c a :${s.segment.name} . }\n${where(topLevel(s.definition), say, asOf)}`);
 
   const campaigns = compiled.campaigns.map((c): ManifestCampaign => {
     const { campaign, rule } = c;
@@ -65,7 +68,7 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
     const nodes = conditions.map((k) => k.node);
     const inEffect = rule.effective.from <= asOf && asOf <= rule.effective.to;
     if (inEffect) {
-      rules.push(`# ${rule.rule} 第 ${rule.version} 版 ${campaign.label}\n${PREFIXES}INSERT { ?c :suitableFor :${campaign.name} . }\n${where(nodes, say, asOf)}`);
+      rules.push(`${comment(`${rule.rule} 第 ${rule.version} 版 ${campaign.label}`)}\n${PREFIXES}INSERT { ?c :suitableFor :${campaign.name} . }\n${where(nodes, say, asOf)}`);
     }
     files[`${campaign.name}.match.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(nodes.map(inline), say, asOf)}\n`;
     const { query, judgements } = evidence(nodes.map(inline), asOf);
@@ -85,7 +88,7 @@ const topLevel = (node: Node): Node[] => (node.kind === 'all' ? node.items : [no
 
 function where(nodes: Node[], say: (node: Node) => string, asOf: string): string {
   const { clause } = renderer(asOf);
-  return `WHERE {\n  ?c a :Customer .\n${nodes.map((n) => `  # ${say(n)}\n  ${clause(n, '?c')}\n`).join('')}}`;
+  return `WHERE {\n  ?c a :Customer .\n${nodes.map((n) => `  ${comment(say(n))}\n  ${clause(n, '?c')}\n`).join('')}}`;
 }
 
 /** 一个活动的全部条件：自己的口径在前，继承到的策略在后。 */

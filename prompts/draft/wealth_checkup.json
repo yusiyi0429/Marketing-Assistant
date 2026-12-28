@@ -1,0 +1,46 @@
+{
+  "campaign": {
+    "name": "WealthCheckup",
+    "class": "ServiceCampaign",
+    "label": "财富体检",
+    "validFrom": "2026-12-01",
+    "validTo": "2027-02-28",
+    "minRiskLevel": null,
+    "benefit": "由理财经理提供一次免费的资产配置分析",
+    "mandatoryDisclosure": null,
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "由理财经理提供一次免费的资产配置分析。",
+      "mandatoryDisclosure": null
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "exists": {
+            "link": "hasMonthlyAsset",
+            "where": {"all": [{"path": "monthsAgo", "op": "=", "value": 1}, {"path": "avgAum", "op": ">=", "value": 200000}]}
+          },
+          "quote": "上个自然月的月日均资产不低于 20 万元"
+        },
+        {
+          "count": {
+            "link": "hasContact",
+            "where": {"all": [{"path": "channel", "op": "=", "value": "phone"}, {"path": "daysSinceContact", "op": "<", "value": 90}]},
+            "op": "=",
+            "value": 0
+          },
+          "quote": "最近 90 天里我行没有给他打过电话"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": [
+    {"description": "上月月日均资产刚好 20 万元，上一次电话触达在 90 天前当天", "expect": "suitable"},
+    {"description": "上月月日均资产 30 万元，60 天前有过一次电话触达", "expect": "ineligible"},
+    {"description": "上月月日均资产 30 万元，近 90 天只有短信触达，谢绝营销", "expect": "blocked"}
+  ]
+}

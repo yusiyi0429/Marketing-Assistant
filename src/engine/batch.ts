@@ -13,6 +13,8 @@ export type BatchRun = {
   counts: Record<string, number>;
   /** 写进 app.match 的内容的校验和，与行的先后和运行号无关。 */
   checksum: string;
+  /** 同一个发布和基准日上次跑出来的校验和，第一次跑是 null。回滚之后重跑，两个应当相同。 */
+  previousChecksum: string | null;
 };
 
 /** 同一个发布和基准日重跑时，整个替换掉上次的结果。中途失败时上次的结果还在。 */
@@ -21,12 +23,13 @@ export async function runBatch(client: Client, stack = devStack): Promise<BatchR
   try {
     const { releaseId, asOf, endpoint, campaigns } = await activeRun(client, stack);
     const started = (await client.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!.now;
-    const run = await client.query<{ run_id: number }>(
+    // 新的一行校验和先写成空的；已经有的那行，这时取回的还是上次的
+    const { rows } = await client.query<{ run_id: number; checksum: string }>(
       `INSERT INTO app.batch_run (release_id, as_of, started_at, finished_at, counts, checksum) VALUES ($1, $2, $3, $3, '{}', '')
-       ON CONFLICT (release_id, as_of) DO UPDATE SET started_at = excluded.started_at RETURNING run_id`,
+       ON CONFLICT (release_id, as_of) DO UPDATE SET started_at = excluded.started_at RETURNING run_id, checksum`,
       [releaseId, asOf, started],
     );
-    const runId = run.rows[0]!.run_id;
+    const { run_id: runId, checksum: previous } = rows[0]!;
     await client.query('DELETE FROM app.match WHERE run_id = $1', [runId]);
 
     const counts: Record<string, number> = {};
@@ -49,7 +52,7 @@ export async function runBatch(client: Client, stack = devStack): Promise<BatchR
     )).rows[0]!;
     await client.query('UPDATE app.batch_run SET finished_at = clock_timestamp(), counts = $2, checksum = $3 WHERE run_id = $1', [runId, counts, checksum]);
     await client.query('COMMIT');
-    return { runId, releaseId, asOf, counts, checksum };
+    return { runId, releaseId, asOf, counts, checksum, previousChecksum: previous === '' ? null : previous };
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
