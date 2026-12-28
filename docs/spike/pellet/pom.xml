@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- M5 对照实验（Jena + Openllet）的依赖清单。只用来解析和下载依赖：
+     mvn -B -C -f pom.xml -Dmaven.repo.local=<临时目录>/m2 dependency:copy-dependencies -DoutputDirectory=<临时目录>/lib -DincludeScope=runtime -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>spike</groupId>
+  <artifactId>pellet-bench</artifactId>
+  <version>0</version>
+  <packaging>pom</packaging>
+  <dependencies>
+    <dependency>
+      <groupId>com.github.galigator.openllet</groupId>
+      <artifactId>openllet-jena</artifactId>
+      <version>2.6.5</version>
+    </dependency>
+  </dependencies>
+</project>

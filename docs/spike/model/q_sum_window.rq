@@ -1,0 +1,4 @@
+# 带时间窗的求和：90 天内到期的定期存款合计不低于 30 万
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE { ?c a :Customer . { SELECT ?c (SUM(?a) AS ?s) WHERE { ?h :heldBy ?c ; :ofProduct ?p ; :amount ?a ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-03-28"^^xsd:date) } GROUP BY ?c } FILTER(?s >= 300000) }

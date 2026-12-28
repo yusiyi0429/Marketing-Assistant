@@ -1,0 +1,10 @@
+# R-12：年龄、临期定期存款（经产品目录定类）、风险等级、谢绝营销、频控
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer ; :birthDate ?b ; :riskLevel ?r ; :marketingOptOut ?o .
+  FILTER(?b <= "1971-12-28"^^xsd:date && ?r >= 2 && ?o = false)
+  FILTER EXISTS { ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) }
+  OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } GROUP BY ?c }
+  FILTER(COALESCE(?n, 0) < 2)
+}

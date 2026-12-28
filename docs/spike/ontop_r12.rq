@@ -1,0 +1,19 @@
+# R-12（第 6.1 节那条口径），基准日 2026-12-28，时间窗已折成日期常量。
+# 排除条件一律写成正向条件：缺数据时没有对应的三元组，客户自然不命中。
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer ; :birthDate ?b ; :riskLevel ?r ; :marketingOptOut ?o .
+  FILTER(?b <= "1971-12-28"^^xsd:date && ?r >= 2 && ?o = false)
+  FILTER EXISTS {
+    ?h :heldBy ?c ; a :TimeDeposit ; :maturityDate ?m .
+    FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date)
+  }
+  OPTIONAL {
+    SELECT ?c (COUNT(?t) AS ?n) WHERE {
+      ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d .
+      FILTER(?d > "2026-11-28"^^xsd:date)
+    } GROUP BY ?c
+  }
+  FILTER(COALESCE(?n, 0) < 2)
+}

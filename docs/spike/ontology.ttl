@@ -1,0 +1,83 @@
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix rr:   <http://www.w3.org/ns/r2rml#> .
+
+# 语义层小实验用的本体：只有概念、活动知识和绑定，没有任何客户实例。
+# 表名和列名与 common.py、spike_toy_folded.py 里的合成数据一致。
+
+<https://example.org/bank-marketing> a owl:Ontology ; rdfs:label "银行营销本体（实验）"@zh .
+
+### 概念
+:Customer a owl:Class ; rdfs:label "客户"@zh .
+:Holding  a owl:Class ; rdfs:label "持有记录"@zh .
+:Contact  a owl:Class ; rdfs:label "触达记录"@zh .
+:Product  a owl:Class ; rdfs:label "产品"@zh .
+:TimeDeposit        a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "定期存款"@zh ; skos:altLabel "定期"@zh , "定存"@zh .
+:LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "整存整取"@zh .
+:InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "零存整取"@zh .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "理财产品"@zh ; skos:altLabel "理财"@zh .
+:Fund               a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "基金"@zh .
+:CreditCard         a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "信用卡"@zh .
+:DemandDeposit      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "活期存款"@zh ; skos:altLabel "活期"@zh .
+
+:Campaign        a owl:Class ; rdfs:label "营销活动"@zh .
+:WealthCampaign  a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "理财类活动"@zh .
+:PensionCampaign a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "养老金融活动"@zh .
+:CardCampaign    a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "信用卡类活动"@zh .
+:Policy          a owl:Class ; rdfs:label "合规与接触策略"@zh .
+
+### 属性
+:birthDate       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "出生日期"@zh .
+:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "风险等级"@zh .
+:marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean ; rdfs:label "谢绝营销"@zh .
+:maturityDate    a owl:DatatypeProperty ; rdfs:domain :Holding ;  rdfs:range xsd:date ;    rdfs:label "到期日"@zh .
+:channel         a owl:DatatypeProperty ; rdfs:domain :Contact ;  rdfs:range xsd:string ;  rdfs:label "触达渠道"@zh .
+:contactDate     a owl:DatatypeProperty ; rdfs:domain :Contact ;  rdfs:range xsd:date ;    rdfs:label "触达日期"@zh .
+:heldBy          a owl:ObjectProperty ;   rdfs:domain :Holding ;  rdfs:range :Customer ;   rdfs:label "持有人"@zh .
+:productClass    a owl:ObjectProperty ;   rdfs:domain :Holding ;                           rdfs:label "产品类别"@zh .
+:contactOf       a owl:ObjectProperty ;   rdfs:domain :Contact ;  rdfs:range :Customer ;   rdfs:label "触达对象"@zh .
+
+:minRiskLevel        a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:integer ;     rdfs:label "最低风险等级"@zh .
+:mandatoryDisclosure a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range rdf:langString ;  rdfs:label "必须披露语"@zh .
+:appliesTo           a owl:ObjectProperty ;   rdfs:domain :Policy ;                                rdfs:label "适用的活动类"@zh .
+:definedIn           a owl:AnnotationProperty ;                                                    rdfs:label "规则文件"@zh .
+
+### 活动知识（量小，属于语义层）
+:PensionWeek a :PensionCampaign ;
+    rdfs:label "养老理财体验周"@zh ;
+    :minRiskLevel 2 ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
+    :definedIn "rules/campaigns/pension_week.yaml" .
+
+:WealthContactPolicy a :Policy ;
+    rdfs:label "理财类活动的适当性与接触策略"@zh ;
+    :appliesTo :WealthCampaign ;
+    :definedIn "rules/policies/wealth_campaign.yaml" .
+
+### 绑定（R2RML）：概念对应哪张表哪一列
+:CustomerMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "customer" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:class :Customer ] ;
+    rr:predicateObjectMap [ rr:predicate :birthDate ;       rr:objectMap [ rr:column "birth_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :riskLevel ;       rr:objectMap [ rr:column "risk_level" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :marketingOptOut ; rr:objectMap [ rr:column "marketing_opt_out" ] ] .
+
+:HoldingMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "holding" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/holding/{holding_id}" ; rr:class :Holding ] ;
+    rr:predicateObjectMap [ rr:predicate :maturityDate ; rr:objectMap [ rr:column "maturity_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :productClass ; rr:objectMap [ rr:template "https://example.org/bank-marketing#{product_class}" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :heldBy ;
+        rr:objectMap [ rr:parentTriplesMap :CustomerMap ; rr:joinCondition [ rr:child "customer_id" ; rr:parent "customer_id" ] ] ] .
+
+:ContactMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "contact" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/contact/{contact_id}" ; rr:class :Contact ] ;
+    rr:predicateObjectMap [ rr:predicate :channel ;     rr:objectMap [ rr:column "channel" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :contactDate ; rr:objectMap [ rr:column "contact_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :contactOf ;
+        rr:objectMap [ rr:parentTriplesMap :CustomerMap ; rr:joinCondition [ rr:child "customer_id" ; rr:parent "customer_id" ] ] ] .

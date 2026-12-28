@@ -1,0 +1,4 @@
+# 跨关联记录的“或”：持有信用卡或持有基金
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE { ?c a :Customer . FILTER(EXISTS { ?h :heldBy ?c ; :ofProduct ?p . ?p a :CreditCard } || EXISTS { ?h2 :heldBy ?c ; :ofProduct ?p2 . ?p2 a :Fund }) }

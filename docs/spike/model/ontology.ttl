@@ -1,0 +1,52 @@
+# 一个文件里放概念、标签、活动个体和策略；同一个文件既给 Fuseki 加载，也给 Ontop 当 -t。
+# 持有记录不直接定类：持有记录 —ofProduct→ 产品，类层次挂在产品上。
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<https://example.org/bank-marketing> a owl:Ontology ; rdfs:label "银行营销本体（产品目录建模检查用）"@zh .
+
+:Customer a owl:Class ; rdfs:label "客户"@zh .
+:Holding  a owl:Class ; rdfs:label "持有记录"@zh .
+:Contact  a owl:Class ; rdfs:label "触达记录"@zh .
+:Product  a owl:Class ; rdfs:label "产品"@zh .
+:TimeDeposit        a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "定期存款"@zh ; skos:altLabel "定期"@zh , "定存"@zh .
+:LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "整存整取"@zh .
+:InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "零存整取"@zh .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "理财产品"@zh .
+:Fund               a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "基金"@zh .
+:CreditCard         a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "信用卡"@zh .
+:DemandDeposit      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "活期存款"@zh .
+
+:Campaign        a owl:Class ; rdfs:label "营销活动"@zh .
+:WealthCampaign  a owl:Class ; rdfs:subClassOf :Campaign .
+:PensionCampaign a owl:Class ; rdfs:subClassOf :WealthCampaign .
+:Policy          a owl:Class .
+
+:birthDate       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "出生日期"@zh .
+:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "风险等级"@zh .
+:marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean ; rdfs:label "谢绝营销"@zh .
+:amount          a owl:DatatypeProperty ; rdfs:domain :Holding ;  rdfs:range xsd:decimal ; rdfs:label "金额"@zh .
+:maturityDate    a owl:DatatypeProperty ; rdfs:domain :Holding ;  rdfs:range xsd:date ;    rdfs:label "到期日"@zh .
+:channel         a owl:DatatypeProperty ; rdfs:domain :Contact ;  rdfs:range xsd:string .
+:contactDate     a owl:DatatypeProperty ; rdfs:domain :Contact ;  rdfs:range xsd:date .
+:heldBy          a owl:ObjectProperty ;   rdfs:domain :Holding ;  rdfs:range :Customer .
+:ofProduct       a owl:ObjectProperty ;   rdfs:domain :Holding ;  rdfs:range :Product .
+:contactOf       a owl:ObjectProperty ;   rdfs:domain :Contact ;  rdfs:range :Customer .
+
+:minRiskLevel        a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:integer .
+:mandatoryDisclosure a owl:DatatypeProperty ; rdfs:domain :Campaign .
+:appliesTo           a owl:ObjectProperty ;   rdfs:domain :Policy .
+:definedIn           a owl:AnnotationProperty .
+
+# 由规则推出，这里只做声明
+:suitableFor                     a owl:ObjectProperty .
+:NearMaturityTimeDepositCustomer a owl:Class .
+:WealthContactable               a owl:Class .
+
+# 活动知识
+:PensionWeek a :PensionCampaign ; rdfs:label "养老理财体验周"@zh ; :minRiskLevel 2 ;
+    :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ; :definedIn "rules/campaigns/pension_week.yaml" .
+:WealthContactPolicy a :Policy ; :appliesTo :WealthCampaign ; :definedIn "rules/policies/wealth_campaign.yaml" .

@@ -1,0 +1,24 @@
+# 规则体里用 FILTER EXISTS / FILTER NOT EXISTS 的两条规则，配 ontology_forms.ttl。基准日 2026-12-28。
+# 1 整条 R-12 写成一条规则；2 一条规则里同时有“存在”和“不存在”两种关联条件。
+rules = [
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :PensionWeek . }
+    WHERE {
+    ?c a :Customer ; :birthDate ?b ; :riskLevel ?r ; :marketingOptOut ?o .
+    FILTER(?b <= "1971-12-28"^^xsd:date && ?r >= 2 && ?o = false)
+    FILTER EXISTS { ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) }
+    OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } GROUP BY ?c }
+    FILTER(COALESCE(?n, 0) < 2)
+    }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :CardHolder . }
+    WHERE { ?c a :Customer .
+    FILTER EXISTS { ?h :heldBy ?c ; :ofProduct ?p . ?p a :CreditCard }
+    FILTER NOT EXISTS { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } }
+    """
+]

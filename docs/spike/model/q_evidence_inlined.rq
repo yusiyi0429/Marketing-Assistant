@@ -1,0 +1,9 @@
+# 单客户证据查询，写法二：把客户的 IRI 直接写进每个子查询。
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?b ?r ?o ?nWitness ?nearest ?n WHERE {
+  VALUES ?c { <https://example.org/bank-marketing/customer/264> }
+  OPTIONAL { ?c :birthDate ?b } OPTIONAL { ?c :riskLevel ?r } OPTIONAL { ?c :marketingOptOut ?o }
+  { SELECT (COUNT(?h) AS ?nWitness) (MIN(?m) AS ?nearest) WHERE { ?h :heldBy <https://example.org/bank-marketing/customer/264> ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) } }
+  { SELECT (COUNT(?t) AS ?n) WHERE { ?t :contactOf <https://example.org/bank-marketing/customer/264> ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } }
+}

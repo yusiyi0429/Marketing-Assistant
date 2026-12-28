@@ -1,0 +1,28 @@
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# M5 对照实验（Jena + Openllet）用的本体：只有类层次和属性声明，没有定义域、值域公理。
+# 命名照项目页上的 SWRL 示例：holds、hasAge、daysToMaturity、suitableFor。
+
+:Customer a owl:Class .
+:Campaign a owl:Class .
+:Product  a owl:Class .
+:TimeDeposit        a owl:Class ; rdfs:subClassOf :Product .
+:LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit .
+:InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product .
+:Fund               a owl:Class ; rdfs:subClassOf :Product .
+:CreditCard         a owl:Class ; rdfs:subClassOf :Product .
+:DemandDeposit      a owl:Class ; rdfs:subClassOf :Product .
+
+:holds       a owl:ObjectProperty .
+:suitableFor a owl:ObjectProperty .
+
+:hasAge           a owl:DatatypeProperty .   # ETL 按基准日预先算好
+:daysToMaturity   a owl:DatatypeProperty .   # ETL 按基准日预先算好
+:phoneContacts30d a owl:DatatypeProperty .   # ETL 预先聚合：近 30 天电话触达次数
+:riskLevel        a owl:DatatypeProperty .
+:marketingOptOut  a owl:DatatypeProperty .
+:birthDate        a owl:DatatypeProperty .
+:maturityDate     a owl:DatatypeProperty .

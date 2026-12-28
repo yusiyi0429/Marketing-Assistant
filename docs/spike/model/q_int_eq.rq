@@ -1,0 +1,4 @@
+# 整数相等加年龄区间：风险等级 1 级，45 至 59 周岁
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE { ?c a :Customer ; :riskLevel ?r ; :birthDate ?b . FILTER(?r = 1 && ?b <= "1981-12-28"^^xsd:date && ?b > "1966-12-28"^^xsd:date) }

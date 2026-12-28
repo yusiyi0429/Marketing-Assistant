@@ -1,0 +1,4 @@
+# 在查询里直接算出布尔值
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?ok ?r WHERE { VALUES ?c { <https://example.org/bank-marketing/customer/264> } ?c :birthDate ?b ; :riskLevel ?r . BIND(?b <= "1971-12-28"^^xsd:date AS ?ok) }

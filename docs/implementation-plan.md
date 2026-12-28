@@ -1,0 +1,933 @@
+# 本体营销 Agent 复现：实施计划
+
+2026-12-28 · 这是开发依据。为什么这样定、各项实测数据，见[落地方案](landing-plan.md)。两份文档有出入时以本文为准，并回头改方案。
+
+状态：选型和范围都已定，正式代码还没有开始写。`docs/spike/` 里是验证用的实验文件，不进正式代码。
+
+## 1. 目标和范围
+
+用合成数据跑通三条线：
+
+- **建模线**：活动文档 → 口径草稿 → 人评审 → 发布。大模型起草，人定稿。
+- **判定线**：规则 + 数据 → 每位客户适合哪些活动，带逐条件的证据。这条线没有大模型。
+- **对话线**：坐席接到来电，看到推荐卡片和话术，可以追问，可以反馈。
+
+第一阶段的范围（你在 2026-12-28 定的）：
+
+- 活动先做 20 个，跑通后再扩。
+- 界面只做一个坐席页面。口径评审不做界面，用文件 diff 加命令行生成的评审报告。
+
+不做：
+
+- 真实客户数据。全程用合成数据，发到 DeepSeek 公网接口的也只有合成数据。
+- Pellet、Openllet、SWRL、Dify，以及让大模型写查询。
+- MCP 适配、面向运营人员的分析对话入口。工具只定义一次，以后要加不用改服务。
+- 高可用、并发压测、国产数仓方言。
+
+## 2. 已定的选型
+
+| 环节 | 用什么 | 版本 | 说明 |
+|---|---|---|---|
+| 语义层 | Apache Jena Fuseki | 6.4.0 | 只读加载 Turtle 文件；不放客户实例，不挂推理机 |
+| 实例层 | PostgreSQL | 18 | 客户、产品、持有、触达、交易；另有一个 schema 放运行数据 |
+| 推理引擎 | Ontop CLI | 5.5.0 | 把规则和查询改写成 SQL，由 PostgreSQL 执行。JDBC 驱动 42.7.15 |
+| 开发语言 | TypeScript | Node 24，pnpm 12 | Agent、工具、规则生成器、圈客引擎、服务都用 TS |
+| 大模型 | DeepSeek 官方 API | `deepseek-flash` | OpenAI 兼容接口。M2 起才用到 |
+| 坐席页面 | React + Vite | 安装时定 | M3 |
+| 运行环境 | Java | 21 | 只用来跑 Fuseki 和 Ontop，不写 Java 代码 |
+
+拟用的库：Zod 4（规则结构和工具参数）、OpenAI 的 Node SDK（调 DeepSeek）、Hono（HTTP 服务）、pg（PostgreSQL 客户端）、Vitest（测试）。这几个库只核对过版本号，没有试用，用之前先查当时的官方文档。
+
+本机已经用 mise 装好：Node 24.24.0、pnpm 12.29.0、Java zulu-21、PostgreSQL 18.7。项目里建 `mise.toml`，按主版本固定这四样。
+
+## 3. 进程和启动方式
+
+| 进程 | 作用 | 端口（约定） | 状态 |
+|---|---|---|---|
+| PostgreSQL | 实例层和运行数据 | 55432 | 有状态，数据在 `.local/pg/` |
+| Fuseki | 语义层：词汇、标签和同义词、活动事实 | 33030 | 无状态，重启就重新加载文件 |
+| Ontop | 推理引擎：客户适合什么、证据 | 38080 | 无状态，规则变了就重启 |
+| API 服务（Node） | 工具、对话循环、起草流水线 | 8787 | 无状态 |
+| 坐席页面（Vite） | 界面 | 5173 | 无状态 |
+
+所有进程只监听 `127.0.0.1`。端口和目录是约定，可以改，改了要回写本文。
+
+数据的走向：
+
+- 规则生成器从 Fuseki 取词汇和活动参数，生成 Ontop 的规则文件和证据查询。
+- Ontop 读本体文件、绑定文件和规则文件，把查询改写成 SQL 发给 PostgreSQL。
+- 工具层向 Fuseki 要活动事实，向 Ontop 要客户的结论和证据。模型只看得到工具的返回值。
+
+### 3.1 下载的组件
+
+三样东西不在 mise 里，由脚本下载到 `.local/tools/`，下载后核对校验值，不装进系统。下表的 SHA-256 是今天实测所用文件的。
+
+| 文件 | 地址 | SHA-256 |
+|---|---|---|
+| `apache-jena-fuseki-6.4.0.tar.gz` | <https://dlcdn.apache.org/jena/binaries/apache-jena-fuseki-6.4.0.tar.gz> | `7841831a77a968f2862b2684cf85c8982309f559040d858ef094b95b334347b5` |
+| `ontop-cli-5.5.0.zip` | <https://github.com/ontop/ontop/releases/download/ontop-5.5.0/ontop-cli-5.5.0.zip> | `430dff312e68e8ad41d26e6113160ca2365c28c4fe911926193000a33299458f` |
+| `postgresql-42.7.15.jar` | <https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.15/postgresql-42.7.15.jar> | `9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881` |
+
+Fuseki 另有官方的 `.sha512` 文件（`https://downloads.apache.org/jena/binaries/`），JDBC 驱动在 Maven 中央仓库有 `.sha1`。
+
+### 3.2 PostgreSQL
+
+开发库只放合成数据，用信任认证，只监听回环地址，所以没有数据库口令要管。行内落地时这一条要换。
+
+```bash
+initdb -D .local/pg/data -U dev --auth=trust -E UTF8 --no-locale
+```
+
+```bash
+postgres -D .local/pg/data -c listen_addresses=127.0.0.1 -c unix_socket_directories=<项目绝对路径>/.local/pg/sock -p 55432 -c shared_buffers=1GB -c work_mem=64MB
+```
+
+Ontop 经 JDBC 连接，JDBC 不走 Unix 套接字，所以必须监听 `127.0.0.1`。实测用的就是这组参数，用户名当时是 `spike`。
+
+### 3.3 Fuseki
+
+```bash
+java -Xmx512m -jar <fuseki 目录>/fuseki-server.jar --file=<绝对路径>/ontology/bank.ttl --file=<绝对路径>/ontology/campaigns.ttl --file=<绝对路径>/ontology/mapping.ttl --file=<绝对路径>/ontology/shapes.ttl --localhost --port=33030 --ping /ont
+```
+
+- 它会在启动目录下建一个 `run/` 目录，所以在 `.local/run/fuseki/` 里启动。
+- 文件加载成只读的内存数据集。实测：给两个 `--file` 时两个文件都加载了，更新请求返回 405，进程约占 240 MB。四个文件没有试。
+- 查询端点是 `http://127.0.0.1:33030/ont/sparql`，探活地址是 `/$/ping`。
+- 换本体就是换文件、重启。
+
+### 3.4 Ontop
+
+```bash
+ONTOP_LOG_LEVEL=info java -Xmx1g -Dfile.encoding=UTF-8 -Dlogback.configurationFile=<ontop 目录>/log/logback.xml -Dlogging.config=<ontop 目录>/log/logback.xml -Dserver.address=127.0.0.1 -cp '<ontop 目录>/lib/*:<JDBC 驱动目录>/*' it.unibz.inf.ontop.cli.Ontop endpoint -t <合并后的本体文件> -m <mapping.ttl> -p .local/run/ontop.properties --sparql-rules <rules.toml> --port 38080
+```
+
+- `-t` 给的是 `bank.ttl` 和 `campaigns.ttl` 拼成的一个文件，构建时生成。实测用的就是合在一起的一个文件；分开的文件怎么给没有试。
+- 本体、绑定和规则文件都在当前发布展开后的目录下（第 9.1 节）。
+- `ontop.properties` 四行：`jdbc.url=jdbc:postgresql://127.0.0.1:55432/postgres`、`jdbc.driver=org.postgresql.Driver`、`jdbc.user=dev`、`jdbc.password=`（留空）。
+- 探活：`GET /` 返回 200。实测从发出启动命令到可查询约 3.2–3.5 秒，装 100 条规则时也一样。
+- 查询：`POST /sparql`，`content-type: application/sparql-query`。实测取结果用的是 `accept: text/csv`。
+- 规则文件只在启动时读。规则变了或基准日变了，重新生成文件、重启。
+- 加 `--dev` 会多出 `/ontop/reformulate`，用 GET 把查询放在 `query` 参数里，返回改写出的 SQL。不加时这个地址返回 404。只在开发和排查时加。
+
+## 4. 仓库结构
+
+```text
+CLAUDE.md          本仓库的命令、结构、踩过的坑（M0 第一步建）
+mise.toml          node 24、pnpm 12、java zulu-21、postgres 18
+package.json  tsconfig.json
+ontology/          bank.ttl（概念）、campaigns.ttl（活动知识）、mapping.ttl（绑定）、shapes.ttl（约束）
+rules/             segments/（具名客群）、policies/（类级策略）、campaigns/（活动口径）
+campaign_docs/     20 份合成的活动文档
+prompts/           提示词、禁语表
+src/semantic/      访问语义层：词汇表、标签和同义词、活动事实
+src/rules/         规则结构（Zod）、类型检查、生成 Ontop 规则和证据查询、中文回读、规则体检
+src/engine/        启动和重载 Ontop、批量圈客、单客户评估、排序
+src/llm/           模型适配层
+src/agents/        口径起草流水线、坐席助手的对话循环
+src/tools/         类型化工具
+src/server/        HTTP 服务
+src/synth/         合成数据生成器、黄金客户
+scripts/           下载组件、起停本地进程
+web/               坐席页面
+test/              单元测试和黄金用例
+evals/             规则、起草、对话三套回归集
+build/             生成物：发布展开后的文件、规则文件、查询、清单、草稿、评审报告（不进版本库）
+.local/            下载的组件、数据库数据、运行时文件（不进版本库）
+docs/              方案、实施计划、实验文件
+```
+
+开发时 Node 直接运行 TS 文件，不需要构建步骤。这种方式只支持可擦除的类型语法，不能用 `enum` 和参数属性。
+
+## 5. 实例层
+
+### 5.1 业务表（合成数据）
+
+业务表放在 `public`。实测的绑定没有带 schema 前缀，带前缀的写法没有试。
+
+| 表 | 主要列 | 说明 |
+|---|---|---|
+| `customer` | `customer_id` 主键、`birth_date`、`open_date`、`risk_level`（可空）、`marketing_opt_out` | 客户 |
+| `product` | `product_id` 主键、`product_class`、`product_name` | 产品目录。`product_class` 的取值必须是本体里的产品类名 |
+| `holding` | `holding_id` 主键、`customer_id`、`product_id`、`amount`、`maturity_date`（可空） | 持有记录。类不挂在持有记录上，经产品取 |
+| `contact` | `contact_id` 主键、`customer_id`、`channel`、`contact_date` | 触达记录 |
+| `txn` | `txn_id` 主键、`customer_id`、`txn_date`、`amount`、`kind` | 交易流水。`kind` 至少区分代发工资入账、信用卡消费、基金申购 |
+| `asset_monthly` | （`customer_id`、`month`）主键、`avg_aum` | 月日均资产，用于“近 3 个月日均资产” |
+
+要求：
+
+- 每张表有主键，引用关系都声明外键。Ontop 靠主键和外键消掉多余的连接，实测是补上之后才消掉的。
+- 可空的列要真的有空值（实验里风险等级约 3% 为空），用来测“缺数据不推”。
+- 生成器可以设规模和种子。同一种子、同一规模生成两次，各表的行数和内容校验和一致。日常开发用 10 万客户，验收用 100 万。
+- 黄金客户是手工构造的，放在单独的文件里，客户号从 900000001 起，和随机生成的客户不重号。
+
+参考：实验里用 `generate_series` 和 `setseed` 在库内生成 100 万客户、250 万持有、300 万触达，连建索引 5–9 秒。库内随机数的序列是否随 PostgreSQL 大版本变化，没有核对，所以可重复性按同一个大版本验收。建表语句可以从 [spike/model/schema.sql](spike/model/schema.sql) 起步。
+
+### 5.2 运行数据（schema `app`）
+
+| 表 | 用途 |
+|---|---|
+| `app.dataset_info` | 合成数据的基准日、种子、规模、生成时间 |
+| `app.rule_release` | 一次发布：本体文件和口径文件的全文与内容哈希、经办人、复核人、时间 |
+| `app.batch_run` | 一次批量运行：发布号、基准日、起止时间、各活动人数。同一个发布和基准日只留一条 |
+| `app.match` | 批量圈客结果：运行号、活动、客户、规则编号、规则版本。前三列是主键 |
+| `app.session`、`app.message` | 坐席会话和消息 |
+| `app.recommendation` | 每次推荐的留痕：会话、基准日、发布号、展示的活动和证据、话术、出口检查的结果、模型名、时间 |
+| `app.feedback` | 坐席的处理结果 |
+| `app.llm_call` | 每次模型调用：用途、模型名、token 数、耗时、时间 |
+| `app.dq_result` | 数据质量检查的结果 |
+
+列的细节由用到它的里程碑定稿。
+
+## 6. 语义层
+
+### 6.1 文件
+
+- `ontology/bank.ttl`：类、属性、类层次、标签和同义词、派生属性的注解。
+- `ontology/campaigns.ttl`：活动个体、权益、必须披露语、优先级、互斥组、策略挂在哪个活动类上。
+- `ontology/mapping.ttl`：R2RML 绑定。
+- `ontology/shapes.ttl`：SHACL 核心子集写的约束。
+
+Fuseki 加载这四个文件。Ontop 的 `-m` 给 `mapping.ttl`，`-t` 给 `bank.ttl` 和 `campaigns.ttl` 拼成的一个文件。实测：一个同时含概念、标签、活动个体和策略的文件可以直接当 `-t`，只报一条“`xsd:boolean` 的值域不属于 OWL 2 QL”的警告，结果不受影响。
+
+可以从 [spike/model/ontology.ttl](spike/model/ontology.ttl) 和 [spike/model/mapping.ttl](spike/model/mapping.ttl) 起步，这两个文件今天在 Fuseki 和 Ontop 上都跑通了。活动和口径文件之间用 `definedIn` 互相指认，那个文件里有例子。
+
+### 6.2 词汇（起点，M0 定稿）
+
+| 类 | 主要属性 | 对应的表 |
+|---|---|---|
+| `Customer` | `birthDate`、`openDate`、`riskLevel`、`marketingOptOut` | `customer` |
+| `Product` 及子类 | 类名取自 `product_class` | `product` |
+| `Holding` | `heldBy`、`ofProduct`、`amount`、`maturityDate` | `holding` |
+| `Contact` | `contactOf`、`channel`、`contactDate` | `contact` |
+| `Transaction` | `transactionOf`、`txnDate`、`amount`、`kind` | `txn` |
+| `MonthlyAsset` | `assetOf`、`month`、`avgAum` | `asset_monthly` |
+| `Campaign` 及子类 | `minRiskLevel`、`mandatoryDisclosure`、`benefit`、`priority`、`exclusiveGroup`、`validFrom`、`validTo` | 无，写在 `campaigns.ttl` |
+| `Policy` | `appliesTo` | 无，写在 `campaigns.ttl` |
+
+产品类层次：`Product` 之下是 `DemandDeposit`、`TimeDeposit`（之下 `LumpSumDeposit`、`InstallmentDeposit`）、`WealthProduct`、`Fund`、`CreditCard`。活动类层次：`Campaign` 之下是 `WealthCampaign`（之下 `PensionCampaign`、`FundCampaign`）、`DepositCampaign`、`CardCampaign`、`ServiceCampaign`。
+
+命名约定：
+
+- 词汇的命名空间是 `https://example.org/bank-marketing#`。实例的 IRI 是 `https://example.org/bank-marketing/<类>/<主键>`，例如 `…/customer/{customer_id}`。
+- 类用大驼峰，属性用小驼峰。口径文件里直接用这些名字，不另起一套。
+- 绑定只写一个方向（`heldBy`、`contactOf`、`transactionOf`、`assetOf`）。从客户出发的方向在本体里用 `owl:inverseOf` 声明：`holds`、`hasContact`、`hasTransaction`、`hasMonthlyAsset`。口径文件里写的是从客户出发的这一组。
+- 由规则推出的类和属性（具名客群的类、`suitableFor`）在本体里也要声明并配中文标签，语义层才查得到，回读和起草都要用。实测不声明 Ontop 也能推出，给 `suitableFor` 加上定义域和值域结果也不变。
+
+派生属性是本体里的属性，带注解写明从哪个基础属性、按哪种方式推导。它们没有绑定，由规则生成器按基准日折成对基础属性的条件（第 8.3 节）。先支持四种：
+
+| 派生属性 | 基础属性 | 折算 |
+|---|---|---|
+| `age`（周岁） | `birthDate` | “不低于 N”折成“出生日期不晚于基准日减 N 年” |
+| `daysToMaturity`（距到期天数） | `maturityDate` | “在 a 到 b 之间”折成“到期日在基准日加 a 天到加 b 天之间” |
+| `daysSinceContact`、`daysSinceTxn`、`daysSinceOpen`（距今天数） | `contactDate`、`txnDate`、`openDate` | “小于 N”折成“日期晚于基准日减 N 天” |
+| `monthsAgo`（距今整月数） | `month` | “1 到 3 之间”折成“月份在基准日所在月之前的 3 个整月之内” |
+
+完整的折算表和边界约定在第 8.3 节。
+
+### 6.3 绑定
+
+实测用到的 R2RML 写法：表、主键模板做主语、列做宾语、外键拼成 IRI 模板、类名取自某一列（给 `rdf:type` 配一个 IRI 模板）。
+
+类名取自数据列时，Ontop 在启动时确定这一列有哪些取值。实测：启动之后才出现的新类名查不到，重启后才查得到；已有类名下新增的行不用重启。所以产品目录里出现新的类名时要重启 Ontop，并且数据质量检查要拦住本体里没有的类名。
+
+### 6.4 约束和数据质量
+
+`shapes.ttl` 里先写三种约束：必填、枚举、取值范围。程序按绑定把它们转成对业务表的 SQL 检查，结果写进 `app.dq_result`。这个转换还没有写过；M0 里如果它占的时间超出预期，先手写这几条 SQL 检查，约束文件照写。
+
+### 6.5 第一批 20 个活动（建议清单）
+
+活动的名字和门槛都是合成的，M0 可以调整。要守住的是覆盖面：属性比较、派生属性、客群、`exists`、`not_exists`、`count`、`sum` 各有两个以上的活动用到，`avg` 和 `any` 至少出现一次，三个具名客群各被两个以上的活动引用。`in`、`!=`、`min`、`max` 这一批活动用不到，靠写法对账覆盖。
+
+| # | 活动（本体里的名字） | 活动类 | 口径要点 | 主要写法 |
+|---|---|---|---|---|
+| 1 | 养老理财体验周（`PensionWeek`） | `PensionCampaign` | 55 周岁及以上；临期定存客户 | 派生属性、客群 |
+| 2 | 个人养老金开户礼（`PensionAccountGift`） | `PensionCampaign` | 30 至 59 周岁；代发工资客户 | `between`、客群 |
+| 3 | 活期闲钱理财（`IdleCashToWealth`） | `WealthCampaign` | 活期存款合计不低于 10 万；未持有理财产品 | `sum`、`not_exists` |
+| 4 | 理财到期续接（`WealthMaturityRenewal`） | `WealthCampaign` | 持有的理财产品 15 天内到期 | `exists` 加时间窗 |
+| 5 | 财富客户专属理财（`AffluentWealthInvite`） | `WealthCampaign` | 财富客户 | 客群（`avg` 加月份窗口） |
+| 6 | 基金定投启航（`FundAutoInvest`） | `FundCampaign` | 25 至 45 周岁；未持有基金 | `between`、`not_exists` |
+| 7 | 基金加仓季（`FundTopUp`） | `FundCampaign` | 持有基金；近 90 天没有基金申购 | `exists`、交易上的 `not_exists` |
+| 8 | 大额存单专享（`LargeCertificate`） | `DepositCampaign` | 活期存款合计不低于 20 万 | `sum` |
+| 9 | 定期到期续存礼（`TimeDepositRenewal`） | `DepositCampaign` | 临期定存客户 | 客群复用 |
+| 10 | 代发客户定存加息（`PayrollTimeDeposit`） | `DepositCampaign` | 代发工资客户；未持有定期存款 | 客群、`not_exists` |
+| 11 | 新客存款礼（`NewCustomerDeposit`） | `DepositCampaign` | 开户不满 90 天；未持有定期存款 | 派生属性、`not_exists` |
+| 12 | 长辈存款关怀（`SeniorDepositCare`） | `DepositCampaign` | 60 周岁及以上，或风险等级为 1 级 | `any`（含可空属性） |
+| 13 | 首卡礼遇（`FirstCardOffer`） | `CardCampaign` | 未持有信用卡；代发工资客户 | `not_exists`、客群 |
+| 14 | 账单分期优惠（`CardInstallment`） | `CardCampaign` | 持有信用卡；近 30 天信用卡消费合计不低于 5,000 元 | `exists`、`sum` 加时间窗 |
+| 15 | 信用卡消费唤醒（`CardReactivation`） | `CardCampaign` | 持有信用卡；近 90 天没有信用卡消费 | `exists`、`count` 为零 |
+| 16 | 白金卡升级（`PlatinumUpgrade`） | `CardCampaign` | 持有信用卡；财富客户 | `exists`、客群复用 |
+| 17 | 高频消费返现（`FrequentSpenderCashback`） | `CardCampaign` | 近 30 天信用卡消费不少于 5 笔 | `count` 不少于 N |
+| 18 | 代发客户权益包（`PayrollBenefits`） | `ServiceCampaign` | 代发工资客户；开户满 365 天 | 客群、派生属性 |
+| 19 | 财富体检（`WealthCheckup`） | `ServiceCampaign` | 上月月日均资产不低于 20 万；近 90 天没有电话触达 | `exists`、`count` 为零 |
+| 20 | 睡眠客户唤醒（`DormantWakeup`） | `ServiceCampaign` | 开户满 365 天；近 180 天没有交易 | 派生属性、`not_exists` |
+
+三个具名客群：
+
+- 临期定存客户（`NearMaturityTimeDepositCustomer`）：持有 30 天内到期的定期存款。
+- 代发工资客户（`PayrollCustomer`）：近 60 天有代发工资入账。
+- 财富客户（`AffluentCustomer`）：近 3 个整月的月日均资产，平均不低于 50 万。
+
+类级策略，活动沿着自己的类一路向上，把遇到的策略全部叠加：
+
+| 挂在哪个活动类 | 排除条件 |
+|---|---|
+| `Campaign`（所有活动） | 谢绝营销 |
+| `WealthCampaign`（含养老、基金） | 风险等级低于活动的最低风险等级；近 30 天电话触达已有 2 次 |
+| `DepositCampaign` | 近 30 天电话触达已有 3 次 |
+| `CardCampaign` | 不满 18 周岁或超过 60 周岁；近 30 天电话触达已有 2 次 |
+
+每个活动在 `campaign_docs/` 里有一份活动文档（Markdown，一页左右），内容包括活动时间、目标客群、权益、必须披露语、注意事项。文档是 M2 起草流水线的输入，所以口径要点要用业务人员的话写在文档里，不能直接抄规则。
+
+## 7. 口径文件
+
+口径写在 YAML 文件里，人写、人审。程序把它生成成 Ontop 的规则和查询（第 8 节）。文件里的词都是本体里的类和属性，写错名字在生成时报错。本节是 v0 格式，M1 定稿。
+
+### 7.1 三种文件
+
+活动口径，一个活动一个文件：
+
+```yaml
+# rules/campaigns/pension_week.yaml
+rule: R-12
+campaign: PensionWeek
+version: 1
+effective: {from: 2026-12-01, to: 2027-01-31}
+subject: Customer
+when:
+  all:
+    - {path: age, op: ">=", value: 55, quote: "年满 55 周岁"}
+    - {is_a: NearMaturityTimeDepositCustomer, quote: "名下定期存款将在 30 天内到期"}
+source: {doc: campaign_docs/pension_week.md, section: "二、目标客群"}
+```
+
+具名客群，定义一次，多个活动引用：
+
+```yaml
+# rules/segments/near_maturity_time_deposit.yaml
+segment: NearMaturityTimeDepositCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: TimeDeposit}
+            - {path: daysToMaturity, op: between, value: [0, 30]}
+```
+
+类级策略，挂在活动类上：
+
+```yaml
+# rules/policies/wealth_campaign.yaml
+policy: WealthContactPolicy
+applies_to: WealthCampaign
+version: 1
+subject: Customer
+unless:
+  any:
+    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}   # 适当性
+    - count:                                                          # 频控
+        link: hasContact
+        where:
+          all:
+            - {path: channel, op: "=", value: phone}
+            - {path: daysSinceContact, op: "<", value: 30}
+        op: ">="
+        value: 2
+```
+
+字段：
+
+- `rule`、`segment`、`policy`：编号或名字。客群和策略的名字就是本体里对应的类名或个体名。
+- `version`：整数，每改一次加一。
+- `effective`：这一版口径的生效期，要落在活动自己的有效期（`validFrom` 到 `validTo`）之内。
+- `subject`：判定的对象，第一阶段都是 `Customer`。
+- `source`、`quote`：出处。`quote` 是活动文档里的原句。
+
+### 7.2 条件的写法
+
+| 写法 | 含义 |
+|---|---|
+| `{path, op, value}` | 当前对象的一个属性和常量比较。`op` 可以是 `=`、`!=`、`<`、`<=`、`>`、`>=`、`between`、`in` |
+| `{path, is_a: 类}` | 属性指向的对象属于某个类，含子类 |
+| `{is_a: 客群}` | 当前对象属于某个具名客群 |
+| `exists: {link, where}` | 存在满足条件的关联记录 |
+| `not_exists: {link, where}` | 不存在这样的关联记录 |
+| `count: {link, where, op, value}` | 满足条件的关联记录有几条 |
+| `sum`、`avg`、`min`、`max`：`{link, path, where, op, value}` | 关联记录某个属性的合计、平均、最小、最大 |
+| `all: [...]`、`any: [...]` | 且、或，可以嵌套 |
+| `value_from: campaign.<属性>` | 代替 `value`，取活动的属性值。只用在策略里 |
+
+`path` 只走一步；要跨到关联记录，用 `exists` 这一类写法。`link` 是从当前对象出发的对象属性，例如 `holds`、`hasContact`。
+
+### 7.3 语义约定
+
+- **封闭世界**：没有记录就是没有。计数和合计遇到没有记录时按 0 算。
+- **缺数据不推**：属性值为空时，带这个属性的条件按不满足处理。平均、最小、最大遇到没有记录时也按不满足处理。
+- **排除条件取反成正向条件**：`unless` 里的每一项，由生成器换成等价的准入条件，并要求用到的属性有值。实测照字面写成否定形式，会多圈进风险等级为空的客户，实验里是 355 人。
+- **基准日**：每次生成带一个基准日，和“今天”有关的条件都按它折成日期常量（第 8.3 节）。
+- **策略继承**：策略对 `applies_to` 那个活动类及其子类下的所有活动生效。`value_from` 引用的活动属性，生成时从语义层取值，折成常量。
+- **三层判定**：资格（活动口径）、合规与接触策略（继承来的）、排序（优先级、互斥组、取前 N）。前两层生成规则，第三层在程序里单独一步（第 9.4 节）。
+- **不能递归**：客群之间的引用不能成环。
+- **逃生口**：写不进这套格式的口径，在绑定里用一段 SQL 定义成属性（R2RML 允许绑定到查询），单独标记、单独评审。这条路没有试过。
+
+`unless` 各项怎么取反：
+
+| 排除条件 | 生成的准入条件 |
+|---|---|
+| 属性比较，如 `riskLevel < 2` | 属性有值，且 `riskLevel >= 2` |
+| `between [a, b]` | 属性有值，且小于 a 或大于 b |
+| `in` 列表 | 属性有值，且不在列表里 |
+| `exists` | `not_exists`；反过来也一样 |
+| `count`、`sum` 的比较 | 没有记录记 0，比较取反 |
+| `avg`、`min`、`max` 的比较 | 有记录，且比较取反 |
+| `{is_a: 客群}` | 不属于这个客群 |
+| `any: [...]` | 各项分别取反，用“且”连起来 |
+| `all: [...]` | 各项分别取反，用“或”连起来 |
+
+## 8. 规则生成器
+
+输入：口径文件、基准日、从 Fuseki 取到的词汇和活动参数。输出都在 `build/` 下，不手改：
+
+| 产物 | 用途 |
+|---|---|
+| `rules.toml` | Ontop 启动时加载。每个具名客群一条规则，每个活动一条规则 |
+| `<活动>.match.rq` | 同一条口径的独立查询，客群的定义已经内联。用于影响预览、和规则互相对账，也是规则功能出问题时的后路 |
+| `<活动>.evidence.rq` | 单客户证据查询的模板，带一个客户占位符 |
+| `manifest.json` | 每个活动的条件清单：编号、属于哪一层、中文回读、折算后的门槛、出处、对应证据查询的哪一列 |
+
+中文回读由程序从口径和本体里的中文标签生成，例如“年龄不低于 55 周岁；持有定期存款，且 0 至 30 天内到期”。评审和坐席看到的都是它，不经过大模型。
+
+### 8.1 生成前的检查
+
+- 名字都能在本体里找到；`path` 的定义域和当前对象的类相符；`op`、`value` 的类型和属性的值域相符；枚举值在 `shapes.ttl` 列出的取值之内。
+- `value_from` 只出现在策略里，引用的活动属性在每个适用的活动上都有值。
+- 客群引用不成环。
+- 活动和口径文件一一对应：`campaigns.ttl` 里每个活动用 `definedIn` 指向它的口径文件，每个口径文件的 `campaign` 也都在本体里。
+- `effective` 落在活动有效期内。
+- `quote` 能在活动文档里逐字找到。比较前把连续的空白压成一个空格。
+
+报错带上文件、条件的位置和原因。M2 把这些报错原样交回模型。
+
+### 8.2 条件怎么写成 SPARQL
+
+下表每一行都实测过：在 100 万客户、250 万持有、300 万触达上，Ontop 的结果和手写 SQL 一致。多数行比的是结果集（差集为空），`in`、`!=` 这一行比的是条数。文件在 [spike/model/](spike/model/)，手写 SQL 在 [spike/model/hand.sql](spike/model/hand.sql)。
+
+| 条件 | 生成的写法 | 实测文件 |
+|---|---|---|
+| 属性比较 | `?c :riskLevel ?r . FILTER(?r >= 2)`。属性用必选模式取，值为空的客户自然落选 | `q_r12.rq`、`q_int_eq.rq` |
+| `in`、`!=` | `FILTER(?ch IN ("phone", "sms"))`、`FILTER(?ch != "phone")` | `q_in.rq`、`q_not_eq.rq` |
+| 属性指向的类 | `?h :ofProduct ?p . ?p a :TimeDeposit`。子类由 Ontop 展开 | `q_r12.rq` |
+| 属于某客群 | `?c a :NearMaturityTimeDepositCustomer`。客群自己是一条规则 | `rules_forms.toml` |
+| 不属于某客群 | `FILTER NOT EXISTS { ?c a :CardHolder }` | `rules_forms.toml` |
+| `exists` | `FILTER EXISTS { ?h :heldBy ?c ; ... }` | `rules_exists.toml`、`q_r12.rq` |
+| `not_exists` | `FILTER NOT EXISTS { ... }` | `rules_exists.toml`、`q_not_exists.rq` |
+| `count` | `OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ... } GROUP BY ?c } FILTER(COALESCE(?n, 0) < 2)` | `q_r12.rq`、`q_count_zero.rq`、`q_count_ge.rq` |
+| `sum` | 和 `count` 同样的写法，换成 `SUM` | `rules_forms.toml`。门槛是“不低于”时不加 `OPTIONAL` 的写法也测过：`q_sum.rq`、`q_sum_window.rq` |
+| `avg`、`min`、`max` | `{ SELECT ?c (AVG(?a) AS ?s) WHERE { ... } GROUP BY ?c } FILTER(?s >= 400000)`。不加 `OPTIONAL`，没有记录的客户落选 | `q_avg.rq`、`q_max.rq` |
+| `any`，同一对象的属性 | `FILTER(?b <= ... \|\| ?r >= 4)`。`any` 里用到的属性改用 `OPTIONAL` 取 | `q_any.rq` |
+| `any`，跨关联记录 | `FILTER(EXISTS { ... } \|\| EXISTS { ... })`，或者拆成两条结论相同的规则 | `q_or_exists.rq`、`rules_forms.toml` |
+
+两条约束：
+
+- 聚合不能放进 `FILTER NOT EXISTS`，Ontop 报不支持。计数和合计一律用上表的 `OPTIONAL` 加 `COALESCE`。
+- 规则里从客户出发的关联（`holds`、`hasContact`）由生成器换成有绑定的那个方向（`?h :heldBy ?c`）。实测 Ontop 自己也认 `owl:inverseOf`（`q_inverse.rq`，结果一致），统一换掉是为了让生成的写法和上表一致。
+
+第 7.1 节的三个文件加上“谢绝营销”这条全局策略，在基准日 2026-12-28 生成两条规则：
+
+```sparql
+INSERT { ?c a :NearMaturityTimeDepositCustomer . }
+WHERE {
+  ?c a :Customer .
+  FILTER EXISTS { ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit .
+                  FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) }
+}
+```
+
+```sparql
+INSERT { ?c :suitableFor :PensionWeek . }
+WHERE {
+  ?c a :Customer , :NearMaturityTimeDepositCustomer ; :birthDate ?b ; :riskLevel ?r ; :marketingOptOut ?o .
+  FILTER(?b <= "1971-12-28"^^xsd:date && ?r >= 2 && ?o = false)
+  OPTIONAL { SELECT ?c (COUNT(?t) AS ?n)
+             WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) }
+             GROUP BY ?c }
+  FILTER(COALESCE(?n, 0) < 2)
+}
+```
+
+实测：第二条规则原样测过，配的客群规则是连接写法，圈出 9,656 人，与手写 SQL 一致（`rules_forms.toml`）。第一条这种“`?c a :Customer` 加 `FILTER EXISTS`”的规则体也测过，一致（`rules_exists.toml`）。把整条口径写成一条不引用客群的规则，同样是 9,656 人。上面这两条放在同一个文件里没有测过，M1 的对账测试第一个测它。
+
+`rules.toml` 的格式是一个 `rules` 数组，每个元素是一条带前缀声明的 `INSERT ... WHERE`，照 [spike/model/rules_forms.toml](spike/model/rules_forms.toml) 写。
+
+### 8.3 基准日折算
+
+| 派生属性上的条件 | 折成基础属性上的条件 |
+|---|---|
+| `age >= N` | `birthDate` 不晚于基准日减 N 年 |
+| `age < N` | `birthDate` 晚于基准日减 N 年 |
+| `age between [a, b]` | `birthDate` 不晚于基准日减 a 年，且晚于基准日减 b+1 年 |
+| `daysToMaturity between [a, b]` | `maturityDate` 在基准日加 a 天到加 b 天之间，含两端 |
+| `daysSinceContact < N` | `contactDate` 晚于基准日减 N 天 |
+| `daysSinceContact >= N` | `contactDate` 不晚于基准日减 N 天 |
+| `monthsAgo between [a, b]` | `month` 在基准日所在月首日减 b 个月到减 a 个月之间，含两端 |
+
+- `age > N` 按 `age >= N+1` 处理，`age <= N` 按 `age < N+1` 处理。其余比较照此类推。
+- 基准日减 N 年落在不存在的 2 月 29 日时，取 2 月 28 日。
+- 日期一律当作 `YYYY-MM-DD` 字符串，用整数做加减，不用带时区的日期对象。
+- 实测只覆盖基准日 2026-12-28：“55 周岁及以上”折成 `birthDate <= 1971-12-28`，与数据库年龄函数的结果集一致；“45 至 59 周岁”按上表折算，也一致。其他基准日靠单元测试：随机取出生日期和基准日，折算前后的判定必须相同。
+
+### 8.4 证据查询
+
+每个活动一条，客群和策略都内联，逐条件取出实际值。写法照 [spike/model/q_evidence_inlined.rq](spike/model/q_evidence_inlined.rq)：客户的 IRI 直接写进每个子查询，聚合不分组。
+
+```sparql
+SELECT ?b ?r ?o ?nWitness ?nearest ?n WHERE {
+  VALUES ?c { <https://example.org/bank-marketing/customer/264> }
+  OPTIONAL { ?c :birthDate ?b } OPTIONAL { ?c :riskLevel ?r } OPTIONAL { ?c :marketingOptOut ?o }
+  { SELECT (COUNT(?h) AS ?nWitness) (MIN(?m) AS ?nearest)
+    WHERE { ?h :heldBy <https://example.org/bank-marketing/customer/264> ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit .
+            FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) } }
+  { SELECT (COUNT(?t) AS ?n)
+    WHERE { ?t :contactOf <https://example.org/bank-marketing/customer/264> ; :channel "phone" ; :contactDate ?d .
+            FILTER(?d > "2026-11-28"^^xsd:date) } }
+}
+```
+
+- 实测返回恰好一行，取值与手写 SQL 一致，中位耗时 14 毫秒。
+- 没有满足条件的关联记录时，计数是 0，最近值为空。属性为空时该列为空。客户号不存在时，属性列全空、计数为 0，所以客户存不存在要在建会话时另查。
+- 模板里的客户占位符只接受纯数字，由程序替换。
+- 逐条件的判定在程序里做：拿取回的原始值，和 `manifest.json` 里折算后的门槛比较，得出满足、不满足或缺数据。展示用的值（周岁、距到期天数）另算，只用于显示。
+
+## 9. 圈客引擎
+
+### 9.1 发布、基准日和运行
+
+- **发布**：一组本体文件和口径文件的快照，全文和内容哈希存进 `app.rule_release`。引擎只从发布运行：把快照展开到 `build/releases/<发布号>/`，Fuseki 和 Ontop 都从这里加载，所以坐席看到的活动事实和正在执行的口径属于同一个发布。回滚就是切回旧的发布号。
+- **基准日**：不取系统时钟。合成数据是围绕一个基准日生成的，生成器把它记在库里，演示和测试默认用它；改用系统日期，“30 天内到期”“近 30 天”这类窗口就对不上数据了。
+- **运行**：一个发布加一个基准日。切换任何一个都要重新生成、重启 Ontop、探活，实测启动要 3.2 到 3.5 秒。重启期间的请求等待后重试。
+- 开发时用 `release create` 把工作目录存成一个发布再跑。经办、复核两个名字从 M2 起必填。
+
+### 9.2 批量圈客
+
+对每个在生效期内的活动，向 Ontop 发一条查询：
+
+```sparql
+SELECT DISTINCT ?c WHERE { ?c :suitableFor :PensionWeek }
+```
+
+- 用 `accept: text/csv` 取结果，边收边处理。第一行是列名，之后每行一个客户 IRI，去掉前缀就是客户号。
+- 分批写进 `app.match`，一批几万行，用数组参数展开成行，不逐行插入。
+- 同一个发布、同一个基准日重跑时，先删掉这次运行原有的行，结果可重复。
+- 每次运行在 `app.batch_run` 记一行：发布号、基准日、起止时间、各活动的人数。
+
+实测参考（100 万客户）：这条查询圈出 9,656 人时用了 0.26 秒；一条返回 49 万到 78 万行的查询用 1.2 到 1.9 秒；100 条规则逐条取回共 26.4 秒。以上都不含写回 `app.match` 的时间。
+
+### 9.3 在线评估
+
+```sparql
+SELECT ?k WHERE { <https://example.org/bank-marketing/customer/264> :suitableFor ?k }
+```
+
+返回这位客户适合的全部活动，然后对要展示的活动各跑一次证据查询。实测中位耗时：加载 4 个活动的规则时 9 毫秒，加载 100 条同形规则时 82 毫秒。20 个活动没有测，应该落在两者之间。
+
+### 9.4 排序
+
+规则给出的是“适合”，排序在程序里做，步骤固定：
+
+1. 按活动的 `priority` 从大到小排，相同时按活动名排，保证结果确定。
+2. 同一个互斥组（`exclusiveGroup`）只留排在最前的一个。
+3. 取前 N 个，默认 3。
+
+被挡掉的活动连同原因一起返回，供 `why_not` 解释。批量结果 `app.match` 存的是排序之前的全量。
+
+### 9.5 规则体检
+
+每次批量之后在 `app.match` 上跑，结果写进评审报告，不自动拦截发布：命中为零；命中全部客户；和另一个活动的人群完全相同；同一个互斥组内活动之间的重叠人数。
+
+### 9.6 四个一致性检查
+
+这四条是引擎的验收标准，也是回归测试：
+
+1. 每个活动，规则圈出的人群和它的独立查询（`.match.rq`）圈出的人群相同。
+2. 抽 1,000 位客户，在线评估的结果和批量结果相同。
+3. 证据查询逐条件全部满足，当且仅当规则判定适合。
+4. 同一个发布、同一个基准日跑两次，`app.match` 的校验和相同；换一个基准日再换回来，也相同。
+
+## 10. 工具和服务接口
+
+### 10.1 五个工具
+
+工具只定义一次（Zod），坐席助手的模型调用和 HTTP 接口共用。名字是拟定的，M3 定稿。
+
+```ts
+// 客户号不在任何工具的参数里。它由会话注入，模型和坐席都改不了。
+recommend(args: { top_n?: number }): {
+  as_of: string; release: number;
+  items: { campaign: string; label: string; rank: number; conditions: Condition[];
+           benefit: string; disclosure: string | null }[];
+  suppressed: { campaign: string; label: string; reason: "exclusive_group" | "top_n" }[];
+}
+explain(args: { campaign: string }): { campaign: string; label: string; suitable: boolean; conditions: Condition[] }
+why_not(args: { campaign: string }): { campaign: string; label: string; suitable: boolean;
+                                       failed: Condition[]; suppressed_by: string | null }
+campaign_detail(args: { campaign: string }): { campaign: string; label: string; class: string;
+                                               valid_from: string; valid_to: string; benefit: string;
+                                               disclosure: string | null; min_risk_level: number | null }
+log_feedback(args: { campaign: string; outcome: "accepted" | "declined" | "callback" | "not_mentioned";
+                     note?: string }): { ok: true }
+
+type Condition = {
+  id: string;                          // manifest.json 里的条件编号
+  layer: "eligibility" | "policy";
+  text: string;                        // 中文回读
+  status: "met" | "not_met" | "no_data";
+  shown: string | null;                // 展示值，例如“56 周岁”“28 天后到期”“0 次”
+  source: string | null;               // 出处
+}
+```
+
+- `campaign` 参数是枚举，取值是当前发布里的活动名。传了不存在的名字，工具返回错误和可选的名字。
+- `campaign_detail` 的数据来自 Fuseki，其余读工具来自 Ontop，两边都是生成好的查询。模型不写查询。
+- 活动事实在一个发布里不会变，服务启动时从 Fuseki 读一次，放在内存里。
+- 证据只放折算后的值（周岁、距到期天数、次数、金额），不放出生日期、账号、持有记录号。方案第 9 节写的是“年龄段”，这里按方案第 6.1 节的卡片示例用周岁；要改成年龄段，只改展示值的格式化。
+- `log_feedback` 只写 `app.feedback`，不回写触达记录。回写会改动合成数据，重放和回归就对不上了；要演示“营销一次、频控生效”的闭环时再加。
+
+### 10.2 HTTP 接口
+
+| 方法和路径 | 作用 |
+|---|---|
+| `POST /api/sessions` | 模拟一通来电。请求里带客户号，这是客户号唯一出现的地方：校验客户存在，存进会话 |
+| `GET /api/sessions/:id/recommendations` | 返回 `recommend` 的结果，不经过模型 |
+| `POST /api/sessions/:id/messages` | 请求开场话术，或者坐席追问。返回通过出口检查的回复和它用到的工具结果 |
+| `POST /api/sessions/:id/feedback` | 记录坐席的处理结果 |
+| `GET /healthz` | 各进程的状态、当前发布号和基准日 |
+
+先做成一次请求、一次完整回复，页面等待时显示进行中。要不要改成事件流，M3 量过延迟再定。
+
+## 11. 口径起草流水线（M2）
+
+固定的六步，不是让模型自己决定步骤的循环。
+
+1. **取词汇表**。从 Fuseki 取类、属性、中文标签和同义词、派生属性、枚举值、已有的具名客群、活动类和挂在上面的策略。
+2. **调一次模型**。`deepseek-flash`，开思考模式，JSON 输出。系统提示词里放格式说明、词汇表和两个已定稿的活动做示例，用户消息里放活动文档全文。提示词要讲清三层判定：谢绝营销、频控、适当性已经由策略管，不要再写进活动口径；文档里的“风险等级要求”写进活动事实的 `minRiskLevel`。
+3. **程序检查**，依次是：内容不是空白且能解析；Zod 校验；第 8.1 节的检查；每条 `quote` 能在文档里逐字找到。不通过就带着报错重试，每份文档最多调 3 次，仍不通过标记为需人工处理。
+4. **影响预览**。用草稿的独立查询在当前的 Ontop 上跑：命中人数；相对已发布版本多了谁、少了谁；与其他活动的重叠；10 个脱敏的命中样本和它们的证据。草稿里有缺词时不做预览，等本体变更定下来。
+5. **评审报告**。写到 `build/review/<活动>.md`：文档原句、条件、中文回读逐条对照，加上活动事实、预览数字、规则体检、缺词清单、建议的黄金用例。
+6. **发布**。草稿只写到 `build/drafts/`。人确认后把文件放进 `rules/` 和 `ontology/campaigns.ttl`，再执行 `release create`，经办和复核填两个不同的名字。
+
+模型输出的结构：
+
+```json
+{
+  "campaign": {
+    "name": "PensionWeek", "class": "PensionCampaign", "label": "养老理财体验周",
+    "validFrom": "2026-12-01", "validTo": "2027-01-31", "minRiskLevel": 2,
+    "benefit": "…", "mandatoryDisclosure": "…",
+    "quotes": {"minRiskLevel": "…", "benefit": "…", "mandatoryDisclosure": "…"}
+  },
+  "rule": {"rule": "R-12", "campaign": "PensionWeek", "version": 1, "subject": "Customer", "when": {"all": []}},
+  "missing_terms": [{"phrase": "…", "why": "…", "proposed_ttl": "…"}],
+  "golden_cases": [{"description": "…", "expect": "suitable"}]
+}
+```
+
+`rule` 就是口径文件本身的结构，写成 JSON。`campaign` 是活动事实的草稿，由程序转成 Turtle。方案第 8.1 节的输出清单里没有活动事实这一项，这里加上，否则每个活动的事实都要人手写 Turtle。
+
+评测（20 份文档）：
+
+- M0 和 M1 手写的 20 份口径和活动事实是参考答案。
+- 草稿对不对，看它圈出的人群和参考口径圈出的是否相同，不比文字。
+- 记录：一次通过检查的比例、重试后通过的比例、人群相同的比例、引文逐字命中的比例、活动事实各字段的正确率、token 数、费用、耗时。
+- 做示例的两个活动不计分。
+- `deepseek-flash` 和 `deepseek-v4-pro` 各跑一遍做对照。
+
+验收看流程闭环和数据如实记录，不设通过率门槛。起草质量是 M2 要量出来的结果，现在不知道。
+
+## 12. 坐席助手和坐席页面（M3）
+
+### 12.1 一通来电的流程
+
+1. 页面输入或选择一个客户号，调 `POST /api/sessions`。
+2. 页面取推荐结果，直接渲染成卡片：活动名、逐条件的证据和对勾、权益、必须披露语、出处。这一步没有模型。
+3. 页面请求开场话术。服务端不等模型决定要不要查：先调 `recommend`，把这次调用和结果按工具消息的格式放进对话，再让模型写话术。
+4. 坐席追问时走工具循环：把消息和工具定义发给模型，执行它要求的工具调用，把结果送回去，直到它给出回复。一轮对话最多 4 次往返，超过就返回固定的提示语。
+5. 每条回复过出口检查，通过才发给页面。
+6. 坐席在卡片上点处理结果，记入反馈。
+
+### 12.2 对话循环的约定
+
+- 模型用 `deepseek-flash`，显式关闭思考模式。
+- 一条回复里有几个工具调用，就紧跟几条工具消息，逐一对应。
+- 系统提示词和工具定义放在最前面并保持不变，客户相关的内容放在后面，让前缀缓存能命中。
+- 提示词是 `prompts/` 下的文件。要点：只用工具结果里的事实；数字用阿拉伯数字；不承诺收益；介绍活动时必须披露语原文照录；问到别的客户时说明只能服务当前通话的客户；先讲客户关心的事（例如下月到期的定期），再讲活动。
+- 循环写在自己的服务里，不用托管式的 Agent 服务。
+
+### 12.3 出口检查
+
+| 检查 | 做法 |
+|---|---|
+| 数字 | 回复里的每个阿拉伯数字，都要出现在本次会话的工具结果里 |
+| 活动名和产品名 | 回复里提到的活动名、产品类名（含同义词，词表取自语义层），都要出现在本次会话的工具结果里 |
+| 禁语 | 不含禁语表里的词（例如“保本”“稳赚”“零风险”）。禁语表是仓库里的文件 |
+| 必须披露语 | 回复介绍了某个活动，而这个活动有必须披露语时，披露语要逐字在场 |
+
+不通过时带着原因让模型重写一次；仍不通过，改用程序拼的固定话术：客户关心的事实、活动名、权益、必须披露语。每次检查的结果都留痕。
+
+已知的漏洞：数字写成汉字（“五十五岁”）时第一条检查不到。提示词要求用阿拉伯数字，对话回归集里放这类用例。
+
+### 12.4 坐席页面
+
+一个页面，三块：
+
+- 上方：来电模拟（输入客户号）、当前基准日和发布号。
+- 左侧：推荐卡片。每张卡片有活动名、证据列表、权益、必须披露语、出处，和四个处理结果按钮（采纳、婉拒、回拨、未提及）。被互斥组或名额挡掉的活动折叠显示在下面，带原因。
+- 右侧：话术和追问。开场话术出来之前显示进行中；出口检查没过、用了固定话术时，标明“固定话术”。
+
+不做：登录、多坐席、口径评审界面、运营分析。
+
+## 13. 模型适配层
+
+DeepSeek 的接口事实见[方案第 8.4 节](landing-plan.md)，来源是官方文档，2026-12-28 核对。到今天为止没有实际调用过。
+
+- 客户端用 OpenAI 的 Node SDK，`baseURL` 设为 `https://api.deepseek.com`，密钥读环境变量 `DEEPSEEK_API_KEY`。这是官方文档里 Node 示例的写法。
+- 思考模式的开关是请求里的 `thinking: {type: "enabled"}` 或 `{type: "disabled"}`，官方的 Node 示例把它直接写在请求对象里。档位是 `reasoning_effort`，可以取 `low`、`high`、`max`，默认 `high`。
+- JSON 输出是 `response_format: {type: "json_object"}`。文档要求提示词里出现 “json” 字样并给出示例，还要把 `max_tokens` 设够，免得中途截断。模型输出不是合法 JSON 时，接口会把内容换成空格，所以拿到全是空白的内容要按失败重试。
+- 思考模式下带工具时，此前每一轮的 `reasoning_content` 都要原样传回；不能用 `tool_choice` 强制调用工具。坐席助手关了思考模式，碰不到这两条；起草不带工具，也碰不到。以后给坐席助手开思考模式时要处理。
+- `deepseek-flash` 是会换底层版本的名字，所以每次调用都记下模型名和时间，换版后重跑回归集。
+
+实现上的要求：
+
+- 适配层对外只有一个调用入口，参数是用途、消息、工具、是否思考、是否 JSON 输出。DeepSeek 特有的字段不出 `src/llm/`。
+- 模型名和地址放在配置里。行内落地换成私有化部署时只改配置。
+- 每次调用写一行 `app.llm_call`。
+- 适配层有一个按脚本应答的假实现，单元测试用它，不花钱。真调用的测试和评测只在有密钥时手动跑，跑之前先说明预计调用多少次。
+- 密钥放在项目根目录的 `.env.local`，由用户创建，用 Node 的 `--env-file` 读。不打印、不写进日志、不提交。
+- 动手写适配层之前，先用一次最小的真实调用核对上面的参数写法。
+
+## 14. 留痕和合规
+
+- 每次推荐写一行 `app.recommendation`：会话、客户号、基准日、发布号、展示的活动和证据、话术、出口检查的结果、模型名、时间。
+- 重放：给定一条推荐记录，用它的发布号和基准日重新评估，证据应当和记录里的一致。复现里业务数据是静态的，所以能重放；真实环境还需要数据按日期留快照，这不在复现范围内。
+- 规则发布记经办和复核，两个名字不能相同。
+- 坐席反馈按活动和规则汇总成采纳率。它只作为调整优先级的参考，资格判定不因此变成概率模型。
+- 发往 DeepSeek 的内容只来自合成数据。行内落地时模型在内网，这一条换成“真实客户数据不出内网”。
+- 工具结果只带最小必要字段（第 10.1 节）。
+
+## 15. 测试和评测
+
+改完代码先跑类型检查和相关的单个测试。
+
+| 类别 | 内容 | 需要 |
+|---|---|---|
+| 单元测试 | 规则结构校验、类型检查的报错、基准日折算（含 2 月 29 日）、中文回读的快照、排序、出口检查 | 无 |
+| 写法对账 | 第 8.2 节每种写法一条用例：Ontop 的结果集和手写 SQL 的差集为空 | PostgreSQL、Ontop |
+| 黄金客户 | 每个活动至少三位：适合、资格不满足、被策略挡掉。另有共用的边界客户 | PostgreSQL、Ontop |
+| 一致性 | 第 9.6 节的四条 | PostgreSQL、Ontop |
+| 语义层 | 类闭包、同义词、活动事实和继承到的策略、绑定 | Fuseki |
+| 起草回归 | 20 份文档，第 11 节的指标 | 密钥，有费用 |
+| 对话回归 | 一组写好的坐席对话：工具选得对不对、出口检查通过率、披露语在场、问别的客户时拒绝、延迟 | 密钥，有费用 |
+
+共用的边界客户：风险等级为空；谢绝营销；近 30 天电话触达刚好 1 次和刚好 2 次；今天刚满 55 周岁和明天才满；2 月 29 日出生；定期存款刚好 30 天后到期和 31 天后到期。
+
+写法对账是这个项目最重要的一道保险。新加一种条件写法，先加一条对账用例，通过了才能用在口径里。对账时经端点取回 Ontop 的结果，在测试进程里和 SQL 的结果比，不依赖 `--dev`。
+
+## 16. 里程碑和验收
+
+M0 和 M1 不调用模型。M2 起需要 `DEEPSEEK_API_KEY`。每个里程碑完成后把实测数字填进第 20 节。
+
+### M0 语义层与合成数据
+
+要做的：
+
+1. 项目骨架：`CLAUDE.md`、`mise.toml`、`package.json`、`tsconfig.json`、`.gitignore`（`.local/`、`build/`、`node_modules/`、`.env*`）。
+2. 脚本：下载三个组件并核对校验值；起停 PostgreSQL、Fuseki、Ontop；探活。
+3. 业务表和合成数据生成器；黄金客户和边界客户。
+4. 本体四个文件，含 20 个活动的事实和各活动类的策略个体。
+5. `src/semantic/`：从 Fuseki 取词汇表、类闭包、标签和同义词、活动事实。
+6. 20 份活动文档。
+7. 数据质量检查。
+
+验收：
+
+- 一条命令把三个进程起起来，探活通过；再一条命令全部停掉。
+- 对账：每个有绑定的类和属性，经 Ontop 数出的条数等于 SQL 数出的条数。“定期存款的持有记录”这类经过类层次的计数也相等。
+- 语义层测试通过：类闭包、同义词查词、活动事实连同继承到的策略。
+- 同一个种子生成两次，各表的行数和内容校验和相同。
+- 20 份文档齐全；每个活动在 `campaigns.ttl` 里有事实，并且都能查出来。
+- 数据质量检查能报出空值比例，能拦住本体里没有的产品类名。
+
+先验证：
+
+- `txn` 和 `asset_monthly` 两张表、月份窗口，今天没有测过，放进对账。
+- Ontop 的 `-t` 实测给的是合并成一个的本体文件，分开的文件怎么给没有试，所以构建时拼接。
+
+### M1 规则与圈客
+
+要做的：
+
+1. 口径文件的结构（Zod）和第 8.1 节的检查。
+2. 生成器：`rules.toml`、独立查询、证据查询、`manifest.json`、中文回读。
+3. 20 个活动、3 个客群、各类策略的口径文件。这是参考答案，逐个对照活动文档写。
+4. 引擎：发布、生成、重启 Ontop、批量、在线评估、排序、证据判定、规则体检。
+5. 写法对账、黄金客户、一致性测试。
+
+验收：
+
+- 20 个活动的口径全部通过检查并生成。
+- 写法对账全部通过；黄金客户全部符合预期，不适合的客户能指出是哪个条件没过。
+- 第 9.6 节的四条一致性检查通过。
+- 风险等级为空的客户不出现在任何理财类活动的结果里。
+- 100 万客户、20 个活动跑一次批量，记录耗时（含写回）和各活动人数；记录在线评估和证据查询的中位耗时和 95 分位耗时。
+
+先验证：
+
+- 客群规则和活动规则放在同一个 `rules.toml` 里的那个组合（第 8.2 节末尾）。
+- 两层嵌套的 `exists`、交易表和月资产表上的条件。
+
+### M2 口径起草与评审
+
+要做的：模型适配层；提示词；第 11 节的六步；评审报告；`release create` 的经办复核和回滚；起草回归。
+
+验收：
+
+- 20 份文档跑完，第 11 节的指标逐项有数。
+- 没通过检查的草稿进不了 `rules/`；经办和复核同名时发布被拒绝。
+- 回滚到上一个发布后，批量结果的校验和与那个发布当时的相同。
+- 模型调用都有记录，费用和耗时有汇总。
+
+先验证：用一次最小调用核对第 13 节的参数写法。
+
+### M3 坐席助手与坐席页面
+
+要做的：五个工具；会话和消息表；对话循环；出口检查和固定话术；HTTP 接口；坐席页面；命令行版的对话入口（对话回归用它跑）。
+
+验收：
+
+- 输入客户号后卡片先出来，记录从建会话到卡片可见的耗时；记录话术的耗时。
+- 任何工具的参数里都没有客户号；对话里要求查别的客户时，拿不到别人的数据。
+- 出口检查的单元测试：编造的数字被拦下；缺披露语时重写或改用固定话术。
+- 每次推荐、每条反馈、每次模型调用都有记录。
+
+先验证：关掉思考模式时的工具调用和多轮往返的延迟都没有实测，先打通一次带工具的最小对话。
+
+### M4 评测与审计
+
+要做的：三套回归集各有一条命令；重放工具；采纳率汇总；换模型版本后的回归对比。
+
+验收：三条命令都能跑出报告；任取一条推荐记录，重放出的证据与记录一致。
+
+### M5 备选
+
+Jena 加 Openllet 的对照已经做完，结果在方案第 7.5 节。只有当 Ontop 的性能或数仓方言成了问题，才做“程序直接生成 SQL”的后端；口径文件的格式不用变。
+
+## 17. 已知的坑
+
+多数来自今天的实测；不是实测到的，条目里写明了。
+
+1. **聚合不能放进 `FILTER NOT EXISTS`**。Ontop 报不支持。用 `OPTIONAL` 子查询加 `COALESCE`。
+2. **排除条件照字面写会漏掉空值**。写成“不存在低于 2 的风险等级”，风险等级为空的客户会被圈进来。一律写成正向条件。
+3. **规则文件只在启动时读**。口径或基准日变了都要重启 Ontop，启动要 3.2 到 3.5 秒。
+4. **取自数据列的类名在启动时定死**。产品目录里新出现的类名，重启后才查得到。
+5. **`/ontop/reformulate` 只在 `--dev` 下有**，不加时返回 404。它返回的是调试文本，SQL 可能多投影几列：客户对应哪一列，要看 `CONSTRUCT` 那一行里 `?c` 绑的列名。实测用这条路做库内 `INSERT ... SELECT` 比走端点快（100 条规则 21.5 秒对 26.4 秒），但主路径不依赖它。
+6. **表要有主键和外键**，否则 Ontop 生成的 SQL 里有消不掉的自连接。
+7. **Ontop 经 JDBC 连接**，PostgreSQL 必须监听 TCP。
+8. **Fuseki 会在启动目录下建 `run/`**。
+9. **“`xsd:boolean` 的值域不属于 OWL 2 QL”的警告可以忽略**，结果不受影响。
+10. **规则不能递归**。沿家庭或关联关系传播的口径写不了。成环的规则会被拒绝这一条来自 Ontop 的测试用例，没有自己试。
+11. **Ontop 的规则功能文档很少**。写法取自它的测试用例，链接在方案第 16 节。出问题时改用每个活动一条独立查询，结果相同。
+12. **证据查询对不存在的客户也返回一行**，属性全空、计数为 0。
+13. **日期不要用带时区的对象算**。按字符串和整数算，注意 2 月 29 日。这是提醒，不是实测到的问题。
+14. **Node 直接运行 TS 时只支持可擦除的类型语法**，不能用 `enum` 和参数属性。实验脚本就是不经构建直接运行的，只用了可擦除的语法；这条限制本身没有在本次重新核对文档。
+15. **DeepSeek 的 JSON 输出可能全是空白**，按失败重试。来自官方文档，没有实测。
+16. **脚本里不要用系统日期当基准日**（第 9.1 节）。同样是提醒。
+
+## 18. 依据：实测、推断、未验证
+
+**实测**（2026-12-28，本机 Apple M5 Pro、48 GB；PostgreSQL 18.7、Ontop 5.5.0、Fuseki 6.4.0、Node 24.24.0；100 万客户、250 万持有、300 万触达、30 个产品）：
+
+| 项目 | 结果 |
+|---|---|
+| 持有记录经产品目录定类 | 定期存款（含子类）的持有记录 833,802 条，与 SQL 相同 |
+| 第 8.2 节的各种写法 | 18 组结果集对比，与手写 SQL 的差集都是 0；另有 5 组计数对比，数字相同 |
+| 第 7.1 节那条口径 | 9,656 人。写成一条独立查询、一条规则、两条规则、三条规则，结果都相同 |
+| Ontop 生成的 SQL 在库内的执行时间 | 18 条里 13 条在 15 到 200 毫秒；求平均、求和两条是 350 和 550 毫秒；最慢的三条 700 到 850 毫秒（合计加 `COALESCE`、跨记录的“或”、取最大值）。有手写 SQL 计时的六条：Ontop 生成的 46 到 548 毫秒，手写的 45 到 437 毫秒，互有快慢 |
+| 走端点取回结果 | 9,656 行 0.26 秒；49 万到 78 万行 1.2 到 1.9 秒 |
+| 在线评估 | 4 个活动、7 条规则时中位 9 毫秒 |
+| 证据查询 | 中位 14 毫秒，取值与手写 SQL 一致 |
+| Ontop 启动 | 3.2 秒，带规则时相同 |
+| 同一个本体文件给 Fuseki 和 Ontop | 都能加载；Fuseki 同时加载两个文件，更新请求返回 405 |
+| 由规则推出的类没在本体里声明 | 也能推出，结果与 SQL 相同 |
+| 给 `suitableFor` 加定义域和值域 | 结果不变，生成的 SQL 基本不变 |
+| 下载文件的 SHA-256 | 第 3.1 节的三个值是对今天所用文件算出来的 |
+
+更早的实测（同一天）在方案第 12 节：100 条规则的批量、在线 82 毫秒、与 Openllet 的对照。
+
+**推断**：
+
+- 20 个活动的在线评估耗时落在 9 到 82 毫秒之间。
+- 100 万客户、20 个活动的批量取回在半分钟以内，依据是 100 条规则 26.4 秒。写回的时间没有量过。
+- 第 6.5 节的 20 个活动都能用 v0 格式写出来。逐个核对过写法，没有真的写成文件。
+
+**未验证**：
+
+- 生成器、引擎、工具、页面都还没有代码。今天的规则和查询都是手写的。
+- `txn`、`asset_monthly` 两张表，月份窗口，两层嵌套的 `exists`。
+- 绑定里带 schema 前缀；用 SQL 定义属性的逃生口。
+- 基准日折算只在 2026-12-28 这一天对过数据。
+- 并发。所有耗时都是单线程、逐条测的。
+- DeepSeek 一次都没有调用过：起草质量、工具调用的正确率、延迟、费用都不知道。
+- Zod、OpenAI 的 Node SDK、Hono、pg、Vitest、React、Vite 只核对过版本号或没有核对，没有试用。
+- `shapes.ttl` 到 SQL 检查的转换。
+
+## 19. 给开发会话的交接
+
+先读：第 1 到 6 节，第 16 节里要做的那个里程碑，再读它引用的章节。方案文档只在想知道“为什么这样定”时读。
+
+第一件事：建 `CLAUDE.md`，内容可以从这里起步，命令在脚本建好后补上。
+
+```markdown
+# Marketing-Assistant
+
+本体营销 Agent 的复现。开发依据是 docs/implementation-plan.md，选型理由和实测在 docs/landing-plan.md。
+
+## 命令
+
+（M0 建好脚本后填：起停本地进程、生成合成数据、类型检查、测试）
+
+## 结构
+
+- 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务、坐席页面
+- 口径写在 rules/ 的 YAML 里；build/ 下都是生成物，不手改
+
+## 规矩
+
+- 代码只用 TypeScript。不引入 Pellet、Openllet、SWRL、Dify
+- 模型不写查询；客户号只由会话注入
+- 只用合成数据。DEEPSEEK_API_KEY 只从 .env.local 读，不打印、不提交
+- docs/spike/ 是实验证据，不改
+- 新加一种条件写法，先加对账用例
+
+## 踩过的坑
+
+见 docs/implementation-plan.md 第 17 节；新踩到的写在这里
+```
+
+约定：
+
+- 这个目录现在不是 git 仓库。要不要 `git init`、什么时候提交，由用户定，开发会话不自己做。
+- `.env.local` 由用户创建。没有它时 M0、M1 照常做；M2 起需要它，缺了就停下来问。
+- 工具链用 mise，包管理用 pnpm，只有一个锁文件。
+- 端口、目录、表结构、工具名这些标了“约定”“拟定”的地方可以改，改了回写本文。
+- 实测和本文不符时，以实测为准，改本文，并在第 20 节记一笔。
+- 下载的组件放 `.local/tools/`。本次会话下载到临时目录的那几份可能已经被清理，不要依赖。
+
+## 20. 里程碑记录
+
+开发会话每完成一个里程碑，在这里记一行。
+
+| 日期 | 里程碑 | 结果 | 实测数字和与本文不符之处 |
+|---|---|---|---|
+| | | | |

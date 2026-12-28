@@ -1,0 +1,4 @@
+# 取最大值：最近一次触达不晚于 2026-10-29
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE { ?c a :Customer . { SELECT ?c (MAX(?d) AS ?last) WHERE { ?t :contactOf ?c ; :contactDate ?d } GROUP BY ?c } FILTER(?last <= "2026-10-29"^^xsd:date) }

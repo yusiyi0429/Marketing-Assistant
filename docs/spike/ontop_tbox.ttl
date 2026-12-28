@@ -1,0 +1,35 @@
+@prefix :     <https://example.org/bank-marketing#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# Ontop 对照实验用的本体：只有类层次和属性声明（OWL 2 QL 范围内）。
+# 和原项目的 SWRL 一样，被持有的那一项直接以产品类为类型：holds(?c, ?d) ^ TimeDeposit(?d)。
+
+<https://example.org/bank-marketing/ontop> a owl:Ontology .
+
+:Customer a owl:Class .
+:Holding  a owl:Class .
+:Contact  a owl:Class .
+:Product  a owl:Class .
+:TimeDeposit        a owl:Class ; rdfs:subClassOf :Product .
+:LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit .
+:InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product .
+:Fund               a owl:Class ; rdfs:subClassOf :Product .
+:CreditCard         a owl:Class ; rdfs:subClassOf :Product .
+:DemandDeposit      a owl:Class ; rdfs:subClassOf :Product .
+
+:birthDate       a owl:DatatypeProperty ; rdfs:domain :Customer .
+:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer .
+:marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean .
+:maturityDate    a owl:DatatypeProperty ; rdfs:domain :Holding .
+:channel         a owl:DatatypeProperty ; rdfs:domain :Contact ;  rdfs:range xsd:string .
+:contactDate     a owl:DatatypeProperty ; rdfs:domain :Contact .
+:heldBy          a owl:ObjectProperty ;   rdfs:domain :Holding ;  rdfs:range :Customer .
+:contactOf       a owl:ObjectProperty ;   rdfs:domain :Contact ;  rdfs:range :Customer .
+
+# 下面三项由 ontop_rules.toml 里的规则推出，这里只做声明。
+:suitableFor                     a owl:ObjectProperty .
+:NearMaturityTimeDepositCustomer a owl:Class .
+:WealthContactable               a owl:Class .

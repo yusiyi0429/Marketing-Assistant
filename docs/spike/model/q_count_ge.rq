@@ -1,0 +1,4 @@
+# 计数不少于 N：近 30 天电话触达不少于 2 次
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE { ?c a :Customer . OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } GROUP BY ?c } FILTER(COALESCE(?n, 0) >= 2) }

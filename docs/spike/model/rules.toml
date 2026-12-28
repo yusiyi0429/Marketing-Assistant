@@ -1,0 +1,32 @@
+# 同一条口径（R-12）写成三条互相引用的 Ontop 规则，持有记录经产品目录定类。基准日 2026-12-28。
+rules = [
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :NearMaturityTimeDepositCustomer . }
+    WHERE {
+      ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit .
+      FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date)
+    }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :WealthContactable . }
+    WHERE {
+      ?c a :Customer ; :riskLevel ?r ; :marketingOptOut ?o .
+      FILTER(?r >= 2 && ?o = false)
+      OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } GROUP BY ?c }
+      FILTER(COALESCE(?n, 0) < 2)
+    }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :PensionWeek . }
+    WHERE {
+      ?c a :NearMaturityTimeDepositCustomer , :WealthContactable ; :birthDate ?b .
+      FILTER(?b <= "1971-12-28"^^xsd:date)
+    }
+    """
+]

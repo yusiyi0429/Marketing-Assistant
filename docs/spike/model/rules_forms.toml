@@ -1,0 +1,50 @@
+# 写法检查用的七条规则，配 ontology_forms.ttl。基准日 2026-12-28。
+# 1-2 具名客群 + 把类级策略并进活动规则；3-4 规则体里否定一个由规则推出的类；5-6 两条规则推出同一个结论（或）；7 求和、没有记录记 0。
+rules = [
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :NearMaturityTimeDepositCustomer . }
+    WHERE { ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date) }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :PensionWeek . }
+    WHERE {
+    ?c a :Customer , :NearMaturityTimeDepositCustomer ; :birthDate ?b ; :riskLevel ?r ; :marketingOptOut ?o .
+    FILTER(?b <= "1971-12-28"^^xsd:date && ?r >= 2 && ?o = false)
+    OPTIONAL { SELECT ?c (COUNT(?t) AS ?n) WHERE { ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d . FILTER(?d > "2026-11-28"^^xsd:date) } GROUP BY ?c }
+    FILTER(COALESCE(?n, 0) < 2)
+    }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :CardHolder . } WHERE { ?h :heldBy ?c ; :ofProduct ?p . ?p a :CreditCard . }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :FirstCard . }
+    WHERE { ?c a :Customer ; :birthDate ?b ; :marketingOptOut ?o . FILTER(?b <= "1996-12-28"^^xsd:date && ?o = false) FILTER NOT EXISTS { ?c a :CardHolder } }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :Senior . } WHERE { ?c a :Customer ; :birthDate ?b ; :marketingOptOut ?o . FILTER(?b <= "1966-12-28"^^xsd:date && ?o = false) }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :Senior . } WHERE { ?c a :Customer ; :riskLevel ?r ; :marketingOptOut ?o . FILTER(?r >= 4 && ?o = false) }
+    """,
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :SmallSaver . }
+    WHERE { ?c a :Customer ; :marketingOptOut ?o . FILTER(?o = false)
+    OPTIONAL { SELECT ?c (SUM(?a) AS ?s) WHERE { ?h :heldBy ?c ; :ofProduct ?p ; :amount ?a . ?p a :TimeDeposit . } GROUP BY ?c }
+    FILTER(COALESCE(?s, 0) < 50000) }
+    """
+]

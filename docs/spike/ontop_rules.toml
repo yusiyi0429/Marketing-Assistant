@@ -1,0 +1,41 @@
+# Ontop 的 SPARQL 规则（非递归）。规则头是要推出的三元组，规则体是条件。
+# 基准日 2026-12-28，时间窗已折成日期常量。排除条件一律写成正向条件。
+rules = [
+    # 具名客群：30 天内有定期存款到期的客户
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :NearMaturityTimeDepositCustomer . }
+    WHERE {
+      ?h :heldBy ?c ; a :TimeDeposit ; :maturityDate ?m .
+      FILTER(?m >= "2026-12-28"^^xsd:date && ?m <= "2027-01-27"^^xsd:date)
+    }
+    """,
+    # 理财类活动的适当性与接触策略：风险等级达标、未谢绝营销、近 30 天电话触达不足 2 次
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c a :WealthContactable . }
+    WHERE {
+      ?c a :Customer ; :riskLevel ?r ; :marketingOptOut ?o .
+      FILTER(?r >= 2 && ?o = false)
+      OPTIONAL {
+        SELECT ?c (COUNT(?t) AS ?n) WHERE {
+          ?t :contactOf ?c ; :channel "phone" ; :contactDate ?d .
+          FILTER(?d > "2026-11-28"^^xsd:date)
+        } GROUP BY ?c
+      }
+      FILTER(COALESCE(?n, 0) < 2)
+    }
+    """,
+    # 活动口径：引用上面两条规则的结论
+    """
+    PREFIX : <https://example.org/bank-marketing#>
+    PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+    INSERT { ?c :suitableFor :PensionWeek . }
+    WHERE {
+      ?c a :NearMaturityTimeDepositCustomer , :WealthContactable ; :birthDate ?b .
+      FILTER(?b <= "1971-12-28"^^xsd:date)
+    }
+    """
+]

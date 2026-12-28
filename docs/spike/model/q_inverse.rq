@@ -1,0 +1,4 @@
+# 反向属性：本体里声明 :holds owl:inverseOf :heldBy，查询直接用 :holds
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(*) AS ?n) WHERE { ?c :holds ?h . ?h :ofProduct ?p . ?p a :TimeDeposit }

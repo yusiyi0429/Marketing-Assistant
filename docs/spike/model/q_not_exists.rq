@@ -1,0 +1,8 @@
+# 否定：年满 30、未谢绝营销、未持有信用卡
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer ; :birthDate ?b ; :marketingOptOut ?o .
+  FILTER(?b <= "1996-12-28"^^xsd:date && ?o = false)
+  FILTER NOT EXISTS { ?h :heldBy ?c ; :ofProduct ?p . ?p a :CreditCard . }
+}

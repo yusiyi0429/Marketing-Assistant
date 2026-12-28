@@ -1,0 +1,4 @@
+# 不等于
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(?t) AS ?n) WHERE { ?t :channel ?ch . FILTER(?ch != "phone") }

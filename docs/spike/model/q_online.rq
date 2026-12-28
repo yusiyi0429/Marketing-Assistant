@@ -1,0 +1,4 @@
+# 在线：一位客户适合哪些活动（需要加载 rules_forms.toml）
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?k WHERE { <https://example.org/bank-marketing/customer/264> :suitableFor ?k }

@@ -1,0 +1,8 @@
+# 求平均：理财产品持有的平均金额不低于 40 万
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer .
+  { SELECT ?c (AVG(?a) AS ?s) WHERE { ?h :heldBy ?c ; :ofProduct ?p ; :amount ?a . ?p a :WealthProduct . } GROUP BY ?c }
+  FILTER(?s >= 400000)
+}

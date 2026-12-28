@@ -1,0 +1,8 @@
+# 求和：定期存款（含子类）持有合计不低于 50 万
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer .
+  { SELECT ?c (SUM(?a) AS ?s) WHERE { ?h :heldBy ?c ; :ofProduct ?p ; :amount ?a . ?p a :TimeDeposit . } GROUP BY ?c }
+  FILTER(?s >= 500000)
+}

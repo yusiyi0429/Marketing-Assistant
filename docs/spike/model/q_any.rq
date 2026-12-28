@@ -1,0 +1,8 @@
+# 或：未谢绝营销，且年满 60 或风险等级不低于 4（风险等级可能为空）
+PREFIX : <https://example.org/bank-marketing#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?c WHERE {
+  ?c a :Customer ; :birthDate ?b ; :marketingOptOut ?o .
+  OPTIONAL { ?c :riskLevel ?r }
+  FILTER(?o = false && (?b <= "1966-12-28"^^xsd:date || ?r >= 4))
+}
