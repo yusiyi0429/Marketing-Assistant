@@ -1,0 +1,10 @@
+rule: R-13
+campaign: PensionAccountGift
+version: 1
+effective: {from: 2026-11-01, to: 2027-03-31}
+subject: Customer
+when:
+  all:
+    - {path: age, op: between, value: [30, 59], quote: "30 至 59 周岁"}
+    - {is_a: PayrollCustomer, quote: "最近 60 天内有代发工资入账"}
+source: {doc: campaign_docs/pension_account_gift.md, section: "二、目标客群"}

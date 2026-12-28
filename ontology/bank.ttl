@@ -20,15 +20,19 @@
 :valueOf     a owl:AnnotationProperty ; rdfs:label "枚举值所属属性"@zh .
 :code        a owl:AnnotationProperty ; rdfs:label "枚举值的编码"@zh ;
     rdfs:comment "数据列里实际存的值。可以取哪些值以 shapes.ttl 的 sh:in 为准，这里只给每个值配标签。"@zh .
+:unit        a owl:AnnotationProperty ; rdfs:label "计量单位"@zh ;
+    rdfs:comment "中文回读用。写在属性上是取值的单位，写在类上是一条记录的量词。"@zh .
+:recordName  a owl:AnnotationProperty ; rdfs:label "记录的叫法"@zh ;
+    rdfs:comment "中文回读用。按这个属性的取值称呼一条记录时怎么说，{} 处填取值的标签，例如“电话触达”。"@zh .
 
 # ---------- 类：客户和业务记录 ----------
 
 :Customer     a owl:Class ; rdfs:label "客户"@zh .
-:Holding      a owl:Class ; rdfs:label "持有记录"@zh ;
+:Holding      a owl:Class ; rdfs:label "持有记录"@zh ; :unit "笔"@zh ;
     rdfs:comment "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。"@zh .
-:Contact      a owl:Class ; rdfs:label "触达记录"@zh ; skos:altLabel "营销触达"@zh .
-:Transaction  a owl:Class ; rdfs:label "交易流水"@zh ; skos:altLabel "交易"@zh , "流水"@zh .
-:MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh .
+:Contact      a owl:Class ; rdfs:label "触达记录"@zh ; skos:altLabel "营销触达"@zh ; :unit "次"@zh .
+:Transaction  a owl:Class ; rdfs:label "交易流水"@zh ; skos:altLabel "交易"@zh , "流水"@zh ; :unit "笔"@zh .
+:MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh ; :unit "个月"@zh .
 
 # ---------- 类：产品 ----------
 
@@ -73,7 +77,7 @@
 
 :birthDate       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "出生日期"@zh .
 :openDate        a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "开户日期"@zh .
-:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "风险等级"@zh ;
+:riskLevel       a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "风险等级"@zh ; :unit "级"@zh ;
     skos:altLabel "风险承受能力"@zh , "风险测评等级"@zh ; rdfs:comment "1 级最保守，5 级最激进。没有做过测评的客户为空。"@zh .
 :marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean ; rdfs:label "谢绝营销"@zh ;
     skos:altLabel "拒绝营销"@zh , "营销免打扰"@zh .
@@ -81,31 +85,31 @@
 # ---------- 属性：持有记录 ----------
 
 :heldBy       a owl:ObjectProperty ;   rdfs:domain :Holding ; rdfs:range :Customer ;   rdfs:label "持有人"@zh .
-:ofProduct    a owl:ObjectProperty ;   rdfs:domain :Holding ; rdfs:range :Product ;    rdfs:label "所持产品"@zh .
-:amount       a owl:DatatypeProperty ; rdfs:domain :Holding ; rdfs:range xsd:decimal ; rdfs:label "持有金额"@zh ;
-    skos:altLabel "余额"@zh ; rdfs:comment "单位元。存款是余额，理财和基金是持有金额，信用卡是授信额度。"@zh .
+:ofProduct    a owl:ObjectProperty ;   rdfs:domain :Holding ; rdfs:range :Product ;    rdfs:label "所持产品"@zh ; :recordName "{}"@zh .
+:amount       a owl:DatatypeProperty ; rdfs:domain :Holding ; rdfs:range xsd:decimal ; rdfs:label "持有金额"@zh ; :unit "元"@zh ;
+    skos:altLabel "余额"@zh ; rdfs:comment "存款是余额，理财和基金是持有金额，信用卡是授信额度。"@zh .
 :maturityDate a owl:DatatypeProperty ; rdfs:domain :Holding ; rdfs:range xsd:date ;    rdfs:label "到期日"@zh ;
     rdfs:comment "活期、基金、信用卡没有到期日，为空。"@zh .
 
 # ---------- 属性：触达记录 ----------
 
 :contactOf   a owl:ObjectProperty ;   rdfs:domain :Contact ; rdfs:range :Customer ;  rdfs:label "触达对象"@zh .
-:channel     a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:string ; rdfs:label "触达渠道"@zh ; skos:altLabel "渠道"@zh .
+:channel     a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:string ; rdfs:label "触达渠道"@zh ; skos:altLabel "渠道"@zh ; :recordName "{}触达"@zh .
 :contactDate a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:date ;   rdfs:label "触达日期"@zh .
 
 # ---------- 属性：交易流水 ----------
 
 :transactionOf a owl:ObjectProperty ;   rdfs:domain :Transaction ; rdfs:range :Customer ;   rdfs:label "交易客户"@zh .
 :txnDate       a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:date ;    rdfs:label "交易日期"@zh .
-:txnAmount     a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:decimal ; rdfs:label "交易金额"@zh ; rdfs:comment "单位元。"@zh .
-:kind          a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:string ;  rdfs:label "交易种类"@zh .
+:txnAmount     a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:decimal ; rdfs:label "交易金额"@zh ; :unit "元"@zh .
+:kind          a owl:DatatypeProperty ; rdfs:domain :Transaction ; rdfs:range xsd:string ;  rdfs:label "交易种类"@zh ; :recordName "{}"@zh .
 
 # ---------- 属性：月资产记录 ----------
 
 :assetOf a owl:ObjectProperty ;   rdfs:domain :MonthlyAsset ; rdfs:range :Customer ;   rdfs:label "资产所属客户"@zh .
 :month   a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:date ;    rdfs:label "月份"@zh ; rdfs:comment "记为当月 1 日。"@zh .
-:avgAum  a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:decimal ; rdfs:label "月日均资产"@zh ;
-    skos:altLabel "日均资产"@zh ; rdfs:comment "单位元。当月日均资产，信用卡额度不算在内。"@zh .
+:avgAum  a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:decimal ; rdfs:label "月日均资产"@zh ; :unit "元"@zh ;
+    skos:altLabel "日均资产"@zh ; rdfs:comment "当月日均资产，信用卡额度不算在内。"@zh .
 
 # ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
 
@@ -116,17 +120,17 @@
 
 # ---------- 派生属性。没有绑定，由规则生成器按基准日折成对基础属性的条件 ----------
 
-:age              a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "年龄"@zh ; skos:altLabel "周岁"@zh ;
+:age              a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "年龄"@zh ; skos:altLabel "周岁"@zh ; :unit "周岁"@zh ;
     :derivedFrom :birthDate ;    :derivation "yearsSince" .
-:daysSinceOpen    a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "开户天数"@zh ;
+:daysSinceOpen    a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "开户天数"@zh ; :unit "天"@zh ;
     :derivedFrom :openDate ;     :derivation "daysSince" .
-:daysToMaturity   a owl:DatatypeProperty ; rdfs:domain :Holding ;      rdfs:range xsd:integer ; rdfs:label "距到期天数"@zh ;
+:daysToMaturity   a owl:DatatypeProperty ; rdfs:domain :Holding ;      rdfs:range xsd:integer ; rdfs:label "距到期天数"@zh ; :unit "天"@zh ;
     :derivedFrom :maturityDate ; :derivation "daysUntil" .
-:daysSinceContact a owl:DatatypeProperty ; rdfs:domain :Contact ;      rdfs:range xsd:integer ; rdfs:label "距触达天数"@zh ;
+:daysSinceContact a owl:DatatypeProperty ; rdfs:domain :Contact ;      rdfs:range xsd:integer ; rdfs:label "距触达天数"@zh ; :unit "天"@zh ;
     :derivedFrom :contactDate ;  :derivation "daysSince" .
-:daysSinceTxn     a owl:DatatypeProperty ; rdfs:domain :Transaction ;  rdfs:range xsd:integer ; rdfs:label "距交易天数"@zh ;
+:daysSinceTxn     a owl:DatatypeProperty ; rdfs:domain :Transaction ;  rdfs:range xsd:integer ; rdfs:label "距交易天数"@zh ; :unit "天"@zh ;
     :derivedFrom :txnDate ;      :derivation "daysSince" .
-:monthsAgo        a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:integer ; rdfs:label "距今整月数"@zh ;
+:monthsAgo        a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:integer ; rdfs:label "距今整月数"@zh ; :unit "个月"@zh ;
     rdfs:comment "上个月是 1。"@zh ;
     :derivedFrom :month ;        :derivation "monthsSince" .
 

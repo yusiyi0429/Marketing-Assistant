@@ -1,0 +1,14 @@
+policy: DepositContactPolicy
+applies_to: DepositCampaign
+version: 1
+subject: Customer
+unless:
+  any:
+    - count:                                                          # 频控
+        link: hasContact
+        where:
+          all:
+            - {path: channel, op: "=", value: phone}
+            - {path: daysSinceContact, op: "<", value: 30}
+        op: ">="
+        value: 3

@@ -23,17 +23,21 @@ export type Campaign = {
   policies: Policy[];
 };
 
-export async function loadCampaigns(): Promise<Campaign[]> {
+export async function loadPolicies(endpoint = FUSEKI_SPARQL): Promise<Policy[]> {
+  return (await loadResources(endpoint, '?s a :Policy .')).map((r) => ({
+    name: r.name, label: r.required('rdfs:label'), appliesTo: r.required('appliesTo'), definedIn: r.required('definedIn'),
+  }));
+}
+
+export async function loadCampaigns(endpoint = FUSEKI_SPARQL): Promise<Campaign[]> {
   const [campaigns, policies, inherited] = await Promise.all([
-    loadResources('?s a/rdfs:subClassOf* :Campaign .'),
-    loadResources('?s a :Policy .'),
-    select(FUSEKI_SPARQL, `SELECT DISTINCT ?campaign ?policy WHERE {
+    loadResources(endpoint, '?s a/rdfs:subClassOf* :Campaign .'),
+    loadPolicies(endpoint),
+    select(endpoint, `SELECT DISTINCT ?campaign ?policy WHERE {
       ?campaign a/rdfs:subClassOf* ?class . ?class rdfs:subClassOf* :Campaign . ?policy a :Policy ; :appliesTo ?class
     } ORDER BY ?campaign ?policy`),
   ]);
-  const policyByName = new Map(policies.map((r) => [r.name, {
-    name: r.name, label: r.required('rdfs:label'), appliesTo: r.required('appliesTo'), definedIn: r.required('definedIn'),
-  }]));
+  const policyByName = new Map(policies.map((p) => [p.name, p]));
   return campaigns.map((r) => {
     const minRiskLevel = r.optional('minRiskLevel');
     return {

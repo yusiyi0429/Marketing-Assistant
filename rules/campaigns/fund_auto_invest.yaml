@@ -1,0 +1,15 @@
+rule: R-17
+campaign: FundAutoInvest
+version: 1
+effective: {from: 2026-12-01, to: 2027-06-30}
+subject: Customer
+when:
+  all:
+    - {path: age, op: between, value: [25, 45], quote: "25 至 45 周岁"}
+    - not_exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: Fund}
+      quote: "目前名下还没有基金"
+source: {doc: campaign_docs/fund_auto_invest.md, section: "二、目标客群"}

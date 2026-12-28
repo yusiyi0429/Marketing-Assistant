@@ -3,7 +3,14 @@ import { FUSEKI_SPARQL } from '../config.ts';
 import { select, shorten } from '../sparql.ts';
 import { loadResources, type Resource } from './resources.ts';
 
-export type Term = { name: string; label: string; synonyms: string[]; comment: string | null };
+export type Term = {
+  name: string;
+  label: string;
+  synonyms: string[];
+  comment: string | null;
+  /** 属性取值的单位；类的是一条记录的量词。 */
+  unit: string | null;
+};
 
 export type ClassTerm = Term & {
   /** 自己和全部上级。 */
@@ -25,6 +32,8 @@ export type PropertyTerm = Term & {
   inverseOf: string | null;
   /** 派生属性从哪个基础属性、按哪种方式推导；基础属性为空。 */
   derived: { from: string; by: Derivation } | null;
+  /** 按取值称呼一条记录时的说法，{} 处是取值的标签，例如“{}触达”。 */
+  recordName: string | null;
 };
 
 /** 枚举值。code 是数据列里实际存的值。 */
@@ -41,6 +50,7 @@ const term = (r: Resource): Term => ({
   label: r.required('rdfs:label'),
   synonyms: r.all('skos:altLabel'),
   comment: r.optional('rdfs:comment'),
+  unit: r.optional('unit'),
 });
 
 function derivation(r: Resource): PropertyTerm['derived'] {
@@ -53,12 +63,12 @@ function derivation(r: Resource): PropertyTerm['derived'] {
 
 const byName = <T extends Term>(terms: T[]) => new Map(terms.map((t) => [t.name, t]));
 
-export async function loadVocabulary(): Promise<Vocabulary> {
+export async function loadVocabulary(endpoint = FUSEKI_SPARQL): Promise<Vocabulary> {
   const [classes, closure, properties, enumValues] = await Promise.all([
-    loadResources('?s a owl:Class .'),
-    select(FUSEKI_SPARQL, 'SELECT ?sub ?sup WHERE { ?sub a owl:Class ; rdfs:subClassOf* ?sup . ?sup a owl:Class } ORDER BY ?sub ?sup'),
-    loadResources('VALUES ?type { owl:DatatypeProperty owl:ObjectProperty } ?s a ?type .'),
-    loadResources('?s :valueOf ?property .'),
+    loadResources(endpoint, '?s a owl:Class .'),
+    select(endpoint, 'SELECT ?sub ?sup WHERE { ?sub a owl:Class ; rdfs:subClassOf* ?sup . ?sup a owl:Class } ORDER BY ?sub ?sup'),
+    loadResources(endpoint, 'VALUES ?type { owl:DatatypeProperty owl:ObjectProperty } ?s a ?type .'),
+    loadResources(endpoint, '?s :valueOf ?property .'),
   ]);
   const pairs = closure.map(({ sub, sup }) => ({ sub: shorten(sub!), sup: shorten(sup!) }));
   return {
@@ -75,6 +85,7 @@ export async function loadVocabulary(): Promise<Vocabulary> {
       range: r.optional('rdfs:range'),
       inverseOf: r.optional('owl:inverseOf'),
       derived: derivation(r),
+      recordName: r.optional('recordName'),
     }))),
     enumValues: enumValues.map((r) => ({ ...term(r), property: r.required('valueOf'), code: r.required('code') })),
   };

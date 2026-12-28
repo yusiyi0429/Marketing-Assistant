@@ -1,0 +1,127 @@
+// 把条件树写成 SPARQL。每种写法对应实施计划第 8.2 节的一行，都有对账用例（test/integration/forms.test.ts）。
+import { DATA_NS } from '../config.ts';
+import type { PropertyTerm } from '../semantic/vocabulary.ts';
+import { fold, isReversed, type Test } from './fold.ts';
+import type { Scalar } from './schema.ts';
+import { hasZero, type Aggregated, type Compare, type Compared, type Exists, type Node, type Records } from './tree.ts';
+
+/** 证据查询的模板里，客户号的占位符。 */
+export const CUSTOMER_ID = '{customer_id}';
+export const CUSTOMER_IRI = `<${DATA_NS}customer/${CUSTOMER_ID}>`;
+
+/** 一条查询用一个，变量编号在一条查询里不重复。 */
+export function renderer(asOf: string) {
+  let count = 0;
+
+  const variable = (subject: string, property: PropertyTerm) => {
+    const base = property.derived?.from ?? property.name;
+    return subject === '?c' ? `?${base}` : `${subject}_${base}`;
+  };
+  const value = (subject: string, property: PropertyTerm) => `${subject} :${property.derived?.from ?? property.name} ${variable(subject, property)}`;
+  /** 要用到的属性，前面已经取过就不再取。 */
+  const also = (pattern: string, subject: string, property: PropertyTerm) =>
+    pattern.includes(`${value(subject, property)} .`) ? pattern : `${pattern} ${value(subject, property)} .`;
+
+  function literal(v: Scalar, property: PropertyTerm | null): string {
+    if (typeof v !== 'string') return String(v);
+    return property?.derived || property?.range === 'xsd:date' ? `"${v}"^^xsd:date` : JSON.stringify(v);
+  }
+  function filter(test: Test, on: string, property: PropertyTerm | null): string {
+    if ('all' in test) return test.all.map((t) => filter(t, on, property)).join(' && ');
+    if ('any' in test) return `(${test.any.map((t) => filter(t, on, property)).join(' || ')})`;
+    if (Array.isArray(test.value)) return `${on} ${test.op === 'in' ? 'IN' : 'NOT IN'} (${test.value.map((v) => literal(v, property)).join(', ')})`;
+    return `${on} ${test.op} ${literal(test.value, property)}`;
+  }
+  /** 对一个可能没有值的变量的判断。没有值时，比较的结果是错误，FILTER 当作不满足。 */
+  function judge(c: Compared, on: string, property: PropertyTerm | null): string {
+    const test = filter(fold(property?.derived ?? null, c.op, c.value, asOf), on, property);
+    return c.missing === 'pass' ? `(!BOUND(${on}) || ${test})` : test;
+  }
+
+  /** 一批关联记录：怎么从 subject 找到它们，连同 where 里的条件。从客户出发的方向换成有绑定的那个方向。 */
+  function records({ link, record, where }: Records, subject: string): { variable: string; pattern: string } {
+    const own = `?${record.name[0]!.toLowerCase()}${record.name.slice(1)}${++count}`;
+    const triple = link.inverseOf ? `${own} :${link.inverseOf} ${subject}` : `${subject} :${link.name} ${own}`;
+    return { variable: own, pattern: `${triple} . ${clause(where, own)}` };
+  }
+  const existence = (node: Exists, subject: string) => `${node.negated ? 'NOT ' : ''}EXISTS { ${records(node, subject).pattern} }`;
+
+  /** 聚合：取数的部分，和对结果的判断。没有记录时计数和合计记 0，平均、最小、最大没有值。 */
+  function aggregation(node: Aggregated, subject: string): { select: string; test: string } {
+    const { variable: own, pattern } = records(node, subject);
+    const result = `?${node.fn}${++count}`;
+    const [operand, body] = node.property ? [variable(own, node.property), also(pattern, own, node.property)] : [own, pattern];
+    return {
+      select: `SELECT ${subject} (${functionOf(node)}(${operand}) AS ${result}) WHERE { ${body} } GROUP BY ${subject}`,
+      test: hasZero(node) ? judge(node, `COALESCE(${result}, 0)`, null) : judge(node, result, node.property),
+    };
+  }
+
+  /** 必须满足的一条，写成 WHERE 里的一段。 */
+  function clause(node: Node, subject: string): string {
+    switch (node.kind) {
+      case 'all': return node.items.map((n) => clause(n, subject)).join(' ');
+      case 'compare':
+        if (node.missing === 'fail') return `${value(subject, node.property)} . FILTER(${judge(node, variable(subject, node.property), node.property)})`;
+        break;
+      case 'class': return `${value(subject, node.property)} . ${variable(subject, node.property)} a :${node.class.name} .`;
+      case 'member': return node.negated ? `FILTER NOT EXISTS { ${subject} a :${node.segment.name} }` : `${subject} a :${node.segment.name} .`;
+      case 'exists': return `FILTER ${existence(node, subject)}`;
+      case 'aggregate': {
+        const { select, test } = aggregation(node, subject);
+        return `${hasZero(node) || node.missing === 'pass' ? 'OPTIONAL ' : ''}{ ${select} } FILTER(${test})`;
+      }
+    }
+    // “或”，以及缺数据也算满足的比较：取值的部分都是可选的
+    const optional = new Set<string>();
+    const test = expression(node, subject, optional);
+    return [...optional, `FILTER(${test})`].join(' ');
+  }
+
+  /** “或”里的一支，写成 FILTER 里的表达式。要用的属性和聚合放进 optional，取不到值只影响自己这一支。 */
+  function expression(node: Node, subject: string, optional: Set<string>): string {
+    switch (node.kind) {
+      case 'all':
+      case 'any': return `(${node.items.map((n) => expression(n, subject, optional)).join(node.kind === 'all' ? ' && ' : ' || ')})`;
+      case 'compare':
+        optional.add(`OPTIONAL { ${value(subject, node.property)} }`);
+        return `(${judge(node, variable(subject, node.property), node.property)})`;
+      case 'class':
+        return `EXISTS { ${clause(node, subject)} }`;
+      case 'member': return `${node.negated ? 'NOT ' : ''}EXISTS { ${subject} a :${node.segment.name} }`;
+      case 'exists': return existence(node, subject);
+      case 'aggregate': {
+        const { select, test } = aggregation(node, subject);
+        optional.add(`OPTIONAL { ${select} }`);
+        return `(${test})`;
+      }
+    }
+  }
+
+  // ---------- 证据：取一位客户的实际值 ----------
+
+  /** 客户自己的一个属性。 */
+  const fact = ({ property }: Compare) => ({ column: variable('?c', property).slice(1), pattern: `OPTIONAL { ${value('?c', property)} }` });
+
+  /** 满足 where 的关联记录有几条，另外可以对其中一个属性求一个值。客户的 IRI 直接写进子查询，不分组，总是恰好一行。 */
+  function found(node: Records, measure?: { fn: string; property: PropertyTerm }): { count: string; measure: string; pattern: string } {
+    const { variable: own, pattern } = records(node, CUSTOMER_IRI);
+    const n = ++count;
+    const [operand, body] = measure ? [variable(own, measure.property), also(pattern, own, measure.property)] : [own, pattern];
+    const extra = measure ? ` (${measure.fn}(${operand}) AS ?value${n})` : '';
+    return {
+      count: `count${n}`,
+      measure: `value${n}`,
+      pattern: `{ SELECT (COUNT(${operand}) AS ?count${n})${extra} WHERE { ${body} } }`,
+    };
+  }
+
+  return { clause, fact, found };
+}
+
+/** 天数是日期越晚越小，所以天数的最小值对应日期的最大值。 */
+export function functionOf({ fn, property }: Aggregated): string {
+  if (property && isReversed(property) && fn === 'min') return 'MAX';
+  if (property && isReversed(property) && fn === 'max') return 'MIN';
+  return fn.toUpperCase();
+}

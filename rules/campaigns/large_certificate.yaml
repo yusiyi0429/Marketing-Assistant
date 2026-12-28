@@ -1,0 +1,17 @@
+rule: R-19
+campaign: LargeCertificate
+version: 1
+effective: {from: 2026-12-10, to: 2027-01-20}
+subject: Customer
+when:
+  all:
+    - sum:
+        link: holds
+        path: amount
+        where:
+          all:
+            - {path: ofProduct, is_a: DemandDeposit}
+        op: ">="
+        value: 200000
+      quote: "名下活期存款合计在 20 万元及以上"
+source: {doc: campaign_docs/large_certificate.md, section: "二、目标客群"}

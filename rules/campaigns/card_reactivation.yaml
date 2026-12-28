@@ -1,0 +1,23 @@
+rule: R-26
+campaign: CardReactivation
+version: 1
+effective: {from: 2026-11-15, to: 2027-02-15}
+subject: Customer
+when:
+  all:
+    - exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: CreditCard}
+      quote: "手里有我行信用卡"
+    - count:
+        link: hasTransaction
+        where:
+          all:
+            - {path: kind, op: "=", value: card_spend}
+            - {path: daysSinceTxn, op: "<", value: 90}
+        op: "="
+        value: 0
+      quote: "最近 90 天一笔消费都没有"
+source: {doc: campaign_docs/card_reactivation.md, section: "二、目标客群"}

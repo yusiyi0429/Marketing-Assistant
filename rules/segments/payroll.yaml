@@ -1,0 +1,11 @@
+segment: PayrollCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - exists:
+        link: hasTransaction
+        where:
+          all:
+            - {path: kind, op: "=", value: payroll}
+            - {path: daysSinceTxn, op: "<", value: 60}

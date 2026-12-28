@@ -1,0 +1,15 @@
+rule: R-31
+campaign: DormantWakeup
+version: 1
+effective: {from: 2026-11-01, to: 2027-04-30}
+subject: Customer
+when:
+  all:
+    - {path: daysSinceOpen, op: ">=", value: 365, quote: "开户满 365 天"}
+    - not_exists:
+        link: hasTransaction
+        where:
+          all:
+            - {path: daysSinceTxn, op: "<", value: 180}
+      quote: "最近 180 天没有任何交易"
+source: {doc: campaign_docs/dormant_wakeup.md, section: "二、目标客群"}

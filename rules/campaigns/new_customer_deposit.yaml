@@ -1,0 +1,15 @@
+rule: R-22
+campaign: NewCustomerDeposit
+version: 1
+effective: {from: 2026-07-01, to: 2027-06-30}
+subject: Customer
+when:
+  all:
+    - {path: daysSinceOpen, op: "<", value: 90, quote: "开户不满 90 天的新客户"}
+    - not_exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: TimeDeposit}
+      quote: "名下还没有定期存款"
+source: {doc: campaign_docs/new_customer_deposit.md, section: "二、目标客群"}

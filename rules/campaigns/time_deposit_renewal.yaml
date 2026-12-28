@@ -1,0 +1,9 @@
+rule: R-20
+campaign: TimeDepositRenewal
+version: 1
+effective: {from: 2026-10-01, to: 2027-09-30}
+subject: Customer
+when:
+  all:
+    - {is_a: NearMaturityTimeDepositCustomer, quote: "名下有定期存款即将到期的客户，到期日在今后 30 天之内"}
+source: {doc: campaign_docs/time_deposit_renewal.md, section: "二、目标客群"}

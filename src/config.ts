@@ -17,8 +17,12 @@ export const JDBC_DIR = join(TOOLS_DIR, 'jdbc');
 export const PG = { host: '127.0.0.1', port: 55432, user: 'dev', database: 'postgres' };
 export const FUSEKI_PORT = 33030;
 export const ONTOP_PORT = 38080;
-export const FUSEKI_SPARQL = `http://127.0.0.1:${FUSEKI_PORT}/ont/sparql`;
-export const ONTOP_SPARQL = `http://127.0.0.1:${ONTOP_PORT}/sparql`;
+/** 检查还没有生效的本体时临时起的 Fuseki。 */
+export const CHECK_FUSEKI_PORT = 33031;
+export const fusekiSparql = (port: number) => `http://127.0.0.1:${port}/ont/sparql`;
+export const ontopSparql = (port: number) => `http://127.0.0.1:${port}/sparql`;
+export const FUSEKI_SPARQL = fusekiSparql(FUSEKI_PORT);
+export const ONTOP_SPARQL = ontopSparql(ONTOP_PORT);
 
 /** 词汇的命名空间。口径文件里的名字就是它后面的那一段。 */
 export const NS = 'https://example.org/bank-marketing#';

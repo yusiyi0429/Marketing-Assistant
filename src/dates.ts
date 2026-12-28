@@ -55,6 +55,21 @@ export function addYears(date: string, years: number): string {
   return format([year, m, m === 2 && d === 29 && !leap ? 28 : d]);
 }
 
+/** 从 from 到 to 过了几天，to 在前时是负数。 */
+export const daysBetween = (from: string, to: string): number => toDayNumber(parse(to)) - toDayNumber(parse(from));
+
+/** 从 from 到 to 满几年。2 月 29 日出生的，平年到 3 月 1 日才算满。 */
+export function yearsBetween(from: string, to: string): number {
+  const [a, b] = [parse(from), parse(to)];
+  return b[0] - a[0] - (to.slice(5) < from.slice(5) ? 1 : 0);
+}
+
+/** 从 from 所在的月到 to 所在的月隔几个月。 */
+export function monthsBetween(from: string, to: string): number {
+  const [a, b] = [parse(from), parse(to)];
+  return (b[0] - a[0]) * 12 + b[1] - a[1];
+}
+
 /** 所在月的 1 日，再加减整月。 */
 export function firstOfMonth(date: string, months = 0): string {
   const [y, m] = parse(date);

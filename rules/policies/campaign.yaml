@@ -1,0 +1,7 @@
+policy: MarketingOptOutPolicy
+applies_to: Campaign
+version: 1
+subject: Customer
+unless:
+  any:
+    - {path: marketingOptOut, op: "=", value: true}

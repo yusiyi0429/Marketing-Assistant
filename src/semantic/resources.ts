@@ -1,4 +1,3 @@
-import { FUSEKI_SPARQL } from '../config.ts';
 import { select, shorten } from '../sparql.ts';
 
 /** 语义层里的一个资源：名字和它的全部属性值。 */
@@ -32,8 +31,8 @@ export class Resource {
 }
 
 /** 取一批资源的全部属性，按名字排序。pattern 是约束 ?s 的 SPARQL 片段。 */
-export async function loadResources(pattern: string): Promise<Resource[]> {
-  const rows = await select(FUSEKI_SPARQL, `SELECT DISTINCT ?s ?p ?o WHERE { ${pattern} ?s ?p ?o } ORDER BY ?s ?p ?o`);
+export async function loadResources(endpoint: string, pattern: string): Promise<Resource[]> {
+  const rows = await select(endpoint, `SELECT DISTINCT ?s ?p ?o WHERE { ${pattern} ?s ?p ?o } ORDER BY ?s ?p ?o`);
   const resources = new Map<string, Resource>();
   for (const { s, p, o } of rows) {
     const name = shorten(s!);

@@ -1,0 +1,303 @@
+// 第 8.1 节的检查，顺带把口径编译成条件树：查到一个名字，就换成本体里的条目。
+// 有一处不对就不给结果，而是把全部问题一起抛出（RuleProblems）。
+import { assertDate } from '../dates.ts';
+import type { Campaign, Policy } from '../semantic/campaigns.ts';
+import type { Semantics } from '../semantic/semantics.ts';
+import type { ClassTerm, PropertyTerm } from '../semantic/vocabulary.ts';
+import { RuleProblems, showPath, type Problem, type RuleFile, type RuleSet } from './load.ts';
+import { AGGREGATES, type Aggregate, type CampaignRule, type Comparison, type Condition, type Group, type Linked, type Path, type Scalar } from './schema.ts';
+import { negate, type Compared, type Node, type Records } from './tree.ts';
+
+export type CompiledCampaign = {
+  campaign: Campaign;
+  rule: CampaignRule;
+  eligibility: Node;
+  /** 继承到的策略，已经从排除条件取反成准入条件。 */
+  policies: { policy: Policy; admission: Node }[];
+};
+export type Compiled = {
+  segments: { segment: ClassTerm; definition: Node }[];
+  campaigns: CompiledCampaign[];
+};
+
+type Scope = {
+  file: RuleFile<unknown>;
+  /** 当前对象属于哪个类。 */
+  object: ClassTerm;
+  /** 在 where 里面，当前对象是一条关联记录。 */
+  nested: boolean;
+  /** value_from 从哪个活动取值。只有策略有。 */
+  campaign: Campaign | null;
+};
+
+const isDate = (v: Scalar) => {
+  try {
+    return assertDate(String(v)) === v;
+  } catch {
+    return false;
+  }
+};
+const TYPES: Record<string, { name: string; accepts: (v: Scalar) => boolean; ordered: boolean }> = {
+  'xsd:integer': { name: '整数', accepts: (v) => Number.isInteger(v), ordered: true },
+  'xsd:decimal': { name: '数字', accepts: (v) => typeof v === 'number', ordered: true },
+  'xsd:date': { name: 'YYYY-MM-DD 格式的日期', accepts: isDate, ordered: true },
+  'xsd:boolean': { name: 'true 或 false', accepts: (v) => typeof v === 'boolean', ordered: false },
+  'xsd:string': { name: '字符串', accepts: (v) => typeof v === 'string', ordered: false },
+};
+
+const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * docs 是活动文档的路径到全文，给了才核对出处和引文。
+ * 从已有的发布生成时不给：存发布的时候核对过了，发布里也不带活动文档。
+ */
+export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record<string, string>): Compiled {
+  const { classes, properties } = semantics.vocabulary;
+  const bound = new Set(semantics.bindings.flatMap((b) => [...b.columns.keys(), ...b.links.keys()]));
+  const problems = new Map<string, Problem>();
+  // 有问题时占个位置，好接着查后面的。最后只要有一处问题就不会交出结果
+  const broken: Node = { kind: 'all', items: [] };
+
+  function add(problem: Problem): void {
+    problems.set(JSON.stringify(problem), problem); // 一条策略会按每个适用的活动各编译一遍，同样的问题只报一次
+  }
+  function report(file: RuleFile<unknown>, path: Path, message: string): void {
+    add({ file: file.file, line: file.lineOf(path), at: showPath(path), message });
+  }
+
+  // ---------- 条件 ----------
+
+  function findProperty(name: string, path: Path, scope: Scope): PropertyTerm | null {
+    const property = properties.get(name);
+    if (!property) report(scope.file, path, `本体里没有属性 ${name}`);
+    else if (property.domain === null || !scope.object.ancestors.includes(property.domain)) {
+      const owner = classes.get(property.domain ?? '')?.label ?? '别的对象';
+      report(scope.file, path, `${name}（${property.label}）是${owner}的属性，这里的对象是${scope.object.label}`);
+    } else if (![property.name, property.inverseOf, property.derived?.from].some((n) => n && bound.has(n))) {
+      report(scope.file, path, `${name}（${property.label}）没有绑定到数据，不能写进条件`);
+    } else return property;
+    return null;
+  }
+
+  /** op 配不配这个类型，常量的类型和取值对不对。codes 是枚举允许的取值。 */
+  function compared(c: Comparison, range: string, codes: string[] | null, path: Path, scope: Scope): Compared {
+    const fail = (key: string, message: string): Compared => {
+      report(scope.file, [...path, key], message);
+      return { op: '=', value: '', missing: 'fail' };
+    };
+    let value = c.value;
+    if (c.value_from !== undefined) {
+      const name = c.value_from.slice('campaign.'.length);
+      if (!scope.campaign) return fail('value_from', 'value_from 只能用在策略里');
+      if (properties.get(name)?.domain !== 'Campaign') return fail('value_from', `本体里活动没有 ${name} 这个属性`);
+      const fact = (scope.campaign as Record<string, unknown>)[name] as Scalar | null | undefined;
+      if (fact === null || fact === undefined) return fail('value_from', `活动 ${scope.campaign.name} 没有写 ${name}，这条策略对它生效，要用到`);
+      value = fact;
+    }
+    const type = TYPES[range]!;
+    const values = Array.isArray(value) ? value : [value!];
+    if (Array.isArray(value) !== (c.op === 'between' || c.op === 'in')) return fail('op', 'between 和 in 要配一个列表，其余的配单个值');
+    if (!type.ordered && !['=', '!=', 'in'].includes(c.op)) return fail('op', `取值是${type.name}，只能用 =、!=、in`);
+    const wrong = values.find((v) => !type.accepts(v));
+    if (wrong !== undefined) return fail('value', `${JSON.stringify(wrong)} 不对，要写${type.name}`);
+    const unknown = values.find((v) => codes && !codes.includes(v as string));
+    if (unknown !== undefined) return fail('value', `没有 ${unknown} 这个取值，可以写 ${codes!.join('、')}`);
+    if (values.length === 0) return fail('value', '列表是空的');
+    if (c.op === 'between' && (values.length !== 2 || values[0]! > values[1]!)) return fail('value', 'between 要写成 [小, 大] 两个值');
+    // 布尔值只有两个，!= 换成 = 的另一个
+    if (typeof value === 'boolean' && c.op === '!=') return { op: '=', value: !value, missing: 'fail' };
+    return { op: c.op, value: value!, missing: 'fail' };
+  }
+
+  function linked(c: Linked, path: Path, scope: Scope): Records | null {
+    const link = findProperty(c.link, [...path, 'link'], scope);
+    if (!link) return null;
+    if (link.kind !== 'object') {
+      report(scope.file, [...path, 'link'], `${link.name}（${link.label}）不指向别的对象，不能当 link`);
+      return null;
+    }
+    // 绕一圈没有意义，而且 Ontop 5.5.0 遇到这样的 not_exists 会报内部错误
+    if (link.range === 'Customer') {
+      report(scope.file, [...path, 'link'], `${link.name}（${link.label}）又回到了客户，客户自己的条件直接写在最外层`);
+      return null;
+    }
+    const record = classes.get(link.range!)!;
+    return { link, record, where: group(c.where, [...path, 'where'], { ...scope, object: record, nested: true }) };
+  }
+
+  function aggregate(fn: Aggregate, c: Linked & Comparison & { path?: string }, path: Path, scope: Scope): Node {
+    if (scope.nested) report(scope.file, path, `${fn} 只能直接写在客户这一层，不能放进 where`);
+    const records = linked(c, path, scope);
+    if (!records) return broken;
+    if (c.path === undefined) return { kind: 'aggregate', fn, property: null, ...records, ...compared(c, 'xsd:integer', null, path, scope) };
+    const property = findProperty(c.path, [...path, 'path'], { ...scope, object: records.record });
+    if (!property) return broken;
+    const additive = fn === 'sum' || fn === 'avg';
+    if (property.kind !== 'data' || !TYPES[property.range!]!.ordered || (additive && (property.derived || property.range === 'xsd:date'))) {
+      report(scope.file, [...path, 'path'], `${property.name}（${property.label}）不能用在 ${fn} 里`);
+      return broken;
+    }
+    return { kind: 'aggregate', fn, property, ...records, ...compared(c, additive ? 'xsd:decimal' : property.range!, null, path, scope) };
+  }
+
+  function member(name: string, path: Path, scope: Scope): Node {
+    const segment = classes.get(name);
+    if (!segment) report(scope.file, path, `本体里没有类 ${name}`);
+    else if (segment.definedIn === null) report(scope.file, path, `${name}（${segment.label}）不是具名客群。限定产品要写 {path: ofProduct, is_a: …}`);
+    else if (scope.nested) report(scope.file, path, '客群只能用在客户这一层，不能放进 where');
+    else return { kind: 'member', negated: false, segment, definition: define(name, path, scope) };
+    return broken;
+  }
+
+  function condition(c: Condition, path: Path, scope: Scope): Node {
+    if ('all' in c || 'any' in c) return group(c, path, scope);
+    if ('exists' in c || 'not_exists' in c) {
+      const negated = 'not_exists' in c;
+      const records = linked(negated ? c.not_exists : c.exists, [...path, negated ? 'not_exists' : 'exists'], scope);
+      return records ? { kind: 'exists', negated, ...records } : broken;
+    }
+    if ('is_a' in c && !('path' in c)) return member(c.is_a, [...path, 'is_a'], scope);
+    if ('path' in c) {
+      const property = findProperty(c.path, [...path, 'path'], scope);
+      if (!property) return broken;
+      if ('is_a' in c) {
+        const cls = classes.get(c.is_a);
+        if (property.kind === 'object' && bound.has(property.name) && cls?.ancestors.includes(property.range!) && cls.definedIn === null) {
+          return { kind: 'class', property, class: cls };
+        }
+        report(scope.file, [...path, 'is_a'], `${property.name}（${property.label}）指向的对象不会是 ${c.is_a}`);
+        return broken;
+      }
+      if (property.kind === 'data') {
+        const codes = semantics.constraints.find((k) => k.class === property.domain && k.property === property.name)?.oneOf ?? null;
+        return { kind: 'compare', property, ...compared(c, property.range!, codes, path, scope) };
+      }
+      report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
+      return broken;
+    }
+    const fn = AGGREGATES.find((f) => f in c)!;
+    return aggregate(fn, (c as Record<Aggregate, Linked & Comparison & { path?: string }>)[fn], [...path, fn], scope);
+  }
+
+  function group(g: Group, path: Path, scope: Scope): Node {
+    const kind = 'all' in g ? 'all' : 'any';
+    const items = 'all' in g ? g.all : g.any;
+    return { kind, items: items.map((c, i) => condition(c, [...path, kind, i], scope)) };
+  }
+
+  // ---------- 客群：谁先被引用谁先编译，路上又遇到自己就是成环 ----------
+
+  const definitions = new Map<string, Node>();
+  const underway: string[] = [];
+
+  function define(name: string, path: Path, scope: Scope): Node {
+    if (underway.includes(name)) {
+      report(scope.file, path, `客群引用成环：${[...underway.slice(underway.indexOf(name)), name].join(' → ')}`);
+      return broken;
+    }
+    const file = rules.segments.find((s) => s.rule.segment === name);
+    if (!file) return broken; // 缺文件由下面的一一对应报
+    if (!definitions.has(name)) {
+      underway.push(name);
+      definitions.set(name, group(file.rule.when, ['when'], { file, object: classes.get(file.rule.subject)!, nested: false, campaign: null }));
+      underway.pop();
+    }
+    return definitions.get(name)!;
+  }
+
+  // ---------- 本体和口径文件互相指认，一一对应 ----------
+
+  function pair<T>(kind: string, field: string & keyof T, files: RuleFile<T>[], terms: { name: string; definedIn: string }[]): void {
+    for (const f of files) {
+      const term = terms.find((t) => t.name === f.rule[field]);
+      if (!term) report(f, [field], `本体里没有${kind} ${f.rule[field]}`);
+      else if (term.definedIn !== f.file) report(f, [field], `本体里 ${term.name} 的 definedIn 指向 ${term.definedIn}，不是这个文件`);
+    }
+    for (const t of terms) {
+      if (files.some((f) => f.file === t.definedIn && f.rule[field] === t.name)) continue;
+      add({ file: t.definedIn, line: null, at: '', message: `缺${kind} ${t.name} 的口径，本体里它的 definedIn 指向这里` });
+    }
+  }
+  const segments = [...classes.values()].flatMap((c) => (c.definedIn === null ? [] : [{ ...c, definedIn: c.definedIn }]));
+  pair('活动', 'campaign', rules.campaigns, semantics.campaigns);
+  pair('客群', 'segment', rules.segments, segments);
+  pair('策略', 'policy', rules.policies, semantics.policies);
+  for (const f of rules.policies) {
+    const { appliesTo } = semantics.policies.find((p) => p.name === f.rule.policy) ?? {};
+    if (appliesTo !== undefined && appliesTo !== f.rule.applies_to) report(f, ['applies_to'], `本体里这条策略挂在 ${appliesTo} 上`);
+  }
+
+  // ---------- 活动口径自己的规矩 ----------
+
+  for (const f of rules.campaigns) {
+    const { rule, effective, when } = f.rule;
+    if (rules.campaigns.some((other) => other.file < f.file && other.rule.rule === rule)) report(f, ['rule'], `编号 ${rule} 已经用过`);
+    const fact = semantics.campaigns.find((c) => c.name === f.rule.campaign);
+    if (effective.from > effective.to) report(f, ['effective'], '开始日期晚于结束日期');
+    else if (fact && (effective.from < fact.validFrom || effective.to > fact.validTo)) {
+      report(f, ['effective'], `超出了活动的有效期 ${fact.validFrom} 至 ${fact.validTo}`);
+    }
+    const [kind, items] = 'all' in when ? ['all', when.all] as const : ['any', when.any] as const;
+    for (const [i, c] of items.entries()) {
+      if (c.quote === undefined) report(f, ['when', kind, i], '缺 quote：活动口径的每一条都要有文档里的原句');
+    }
+  }
+  if (docs) {
+    for (const f of rules.campaigns) checkSource(f, docs);
+    for (const f of [...rules.segments, ...rules.policies]) {
+      for (const { path } of quotes('when' in f.rule ? f.rule.when : f.rule.unless, ['when' in f.rule ? 'when' : 'unless'])) {
+        report(f, path, '只有活动口径能写 quote，这里没有可以核对的文档');
+      }
+    }
+  }
+
+  function checkSource(f: RuleFile<CampaignRule>, texts: Record<string, string>): void {
+    const { doc, section } = f.rule.source;
+    const text = texts[doc];
+    if (text === undefined) return report(f, ['source', 'doc'], `没有 ${doc} 这份文档`);
+    if (!text.split('\n').some((line) => /^#+ /.test(line) && squeeze(line.replace(/^#+ /, '')) === squeeze(section))) {
+      report(f, ['source', 'section'], `${doc} 里没有“${section}”这一节`);
+    }
+    for (const { path, quote } of quotes(f.rule.when, ['when'])) {
+      if (!squeeze(text).includes(squeeze(quote))) report(f, path, `${doc} 里找不到这句原文：${quote}`);
+    }
+  }
+
+  // ---------- 汇总 ----------
+
+  const compiled: Compiled = {
+    segments: rules.segments.flatMap((file) => {
+      const segment = classes.get(file.rule.segment);
+      if (!segment) return [];
+      return [{ segment, definition: define(segment.name, ['segment'], { file, object: classes.get(file.rule.subject)!, nested: false, campaign: null }) }];
+    }),
+    campaigns: semantics.campaigns.flatMap((campaign) => {
+      const f = rules.campaigns.find((r) => r.rule.campaign === campaign.name);
+      if (!f) return [];
+      const object = classes.get(f.rule.subject)!;
+      return [{
+        campaign, rule: f.rule,
+        eligibility: group(f.rule.when, ['when'], { file: f, object, nested: false, campaign: null }),
+        policies: campaign.policies.flatMap((policy) => {
+          const file = rules.policies.find((p) => p.rule.policy === policy.name);
+          return file ? [{ policy, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }] : [];
+        }),
+      }];
+    }),
+  };
+  if (problems.size > 0) throw new RuleProblems([...problems.values()]);
+  return compiled;
+}
+
+/** 一组条件里的全部引文，连同位置。 */
+function* quotes(g: Group, path: Path): Generator<{ path: Path; quote: string }> {
+  const kind = 'all' in g ? 'all' : 'any';
+  for (const [i, c] of ('all' in g ? g.all : g.any).entries()) {
+    const at = [...path, kind, i];
+    if (c.quote !== undefined) yield { path: [...at, 'quote'], quote: c.quote };
+    if ('all' in c || 'any' in c) yield* quotes(c, at);
+    for (const [key, body] of Object.entries(c)) {
+      if (typeof body === 'object' && !Array.isArray(body)) yield* quotes((body as Linked).where, [...at, key, 'where']);
+    }
+  }
+}

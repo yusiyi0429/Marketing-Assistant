@@ -12,13 +12,13 @@ export type Constraint = {
   max: number | null;
 };
 
-export async function loadConstraints(): Promise<Constraint[]> {
+export async function loadConstraints(endpoint = FUSEKI_SPARQL): Promise<Constraint[]> {
   const [rows, members] = await Promise.all([
-    select(FUSEKI_SPARQL, `SELECT ?class ?property ?minCount ?min ?max WHERE {
+    select(endpoint, `SELECT ?class ?property ?minCount ?min ?max WHERE {
       ?shape sh:targetClass ?class ; sh:property ?p . ?p sh:path ?property .
       OPTIONAL { ?p sh:minCount ?minCount } OPTIONAL { ?p sh:minInclusive ?min } OPTIONAL { ?p sh:maxInclusive ?max }
     } ORDER BY ?class ?property`),
-    select(FUSEKI_SPARQL, `SELECT ?class ?property ?value WHERE {
+    select(endpoint, `SELECT ?class ?property ?value WHERE {
       ?shape sh:targetClass ?class ; sh:property [ sh:path ?property ; sh:in/rdf:rest*/rdf:first ?value ]
     } ORDER BY ?value`),
   ]);

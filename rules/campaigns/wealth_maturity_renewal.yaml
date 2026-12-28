@@ -1,0 +1,15 @@
+rule: R-15
+campaign: WealthMaturityRenewal
+version: 1
+effective: {from: 2026-10-01, to: 2027-03-31}
+subject: Customer
+when:
+  all:
+    - exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: WealthProduct}
+            - {path: daysToMaturity, op: between, value: [0, 15]}
+      quote: "从今天算起 15 天之内（含第 15 天）有理财产品到期"
+source: {doc: campaign_docs/wealth_maturity_renewal.md, section: "二、目标客群"}

@@ -1,0 +1,10 @@
+rule: R-29
+campaign: PayrollBenefits
+version: 1
+effective: {from: 2026-01-01, to: 2026-12-31}
+subject: Customer
+when:
+  all:
+    - {is_a: PayrollCustomer, quote: "近 60 天有代发工资入账"}
+    - {path: daysSinceOpen, op: ">=", value: 365, quote: "开户已满 365 天"}
+source: {doc: campaign_docs/payroll_benefits.md, section: "二、目标客群"}

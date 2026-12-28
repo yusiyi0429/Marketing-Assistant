@@ -1,0 +1,10 @@
+rule: R-23
+campaign: SeniorDepositCare
+version: 1
+effective: {from: 2026-10-15, to: 2027-01-31}
+subject: Customer
+when:
+  any:
+    - {path: age, op: ">=", value: 60, quote: "60 周岁及以上的长辈客户"}
+    - {path: riskLevel, op: "=", value: 1, quote: "风险测评结果为 1 级"}
+source: {doc: campaign_docs/senior_deposit_care.md, section: "二、目标客群"}

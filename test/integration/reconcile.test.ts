@@ -9,6 +9,7 @@ import { loadBindings } from '../../src/semantic/bindings.ts';
 import { loadVocabulary } from '../../src/semantic/vocabulary.ts';
 import { select } from '../../src/sparql.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
+import { expectSameCustomers } from './helpers.ts';
 
 let db: Client;
 let asOf: string;
@@ -25,15 +26,6 @@ const ontopRow = async (query: string, names: string[]) => {
   return names.map((n) => row[n]);
 };
 const customerId = (iri: string) => iri.replace(`${DATA_NS}customer/`, '');
-
-/** 两边圈出的客户必须相同。对不上时只列差集的前 5 个，不把整个名单打出来。 */
-function expectSameCustomers(ontop: string[], sql: string[]): void {
-  const [a, b] = [new Set(ontop), new Set(sql)];
-  const extra = [...a].filter((id) => !b.has(id));
-  const missing = [...b].filter((id) => !a.has(id));
-  expect({ 人数: a.size, 多圈: extra.length, 漏圈: missing.length, 例子: [...extra.slice(0, 5), ...missing.slice(0, 5)] })
-    .toEqual({ 人数: b.size, 多圈: 0, 漏圈: 0, 例子: [] });
-}
 
 const product = (...classes: string[]) => `product_class IN (${classes.map((c) => `'${c}'`).join(', ')})`;
 const PRODUCT_CLASSES: Record<string, string> = {
@@ -205,6 +197,28 @@ describe('时间窗和聚合圈出的客户相同', () => {
       () => `?c a :Customer . FILTER EXISTS { ?h :heldBy ?c ; :ofProduct ?p ; :maturityDate ?m . ?p a :TimeDeposit . FILTER(?m >= ${day(0)} && ?m <= ${day(30)}) }`,
       () => `SELECT DISTINCT customer_id FROM holding JOIN product USING (product_id)
         WHERE ${PRODUCT_CLASSES.TimeDeposit} AND maturity_date - DATE '${asOf}' BETWEEN 0 AND 30`,
+    ],
+    // 两层嵌套，四种组合
+    [
+      '持有信用卡（exists 套 exists）',
+      () => `?c a :Customer . FILTER EXISTS { ?h :heldBy ?c . FILTER EXISTS { ?h :ofProduct ?p . ?p a :CreditCard } }`,
+      () => `SELECT DISTINCT customer_id FROM holding JOIN product USING (product_id) WHERE ${PRODUCT_CLASSES.CreditCard}`,
+    ],
+    [
+      '30 天内有定期以外的持有到期（exists 套 not exists）',
+      () => `?c a :Customer . FILTER EXISTS { ?h :heldBy ?c ; :maturityDate ?m . FILTER(?m >= ${day(0)} && ?m <= ${day(30)}) FILTER NOT EXISTS { ?h :ofProduct ?p . ?p a :TimeDeposit } }`,
+      () => `SELECT DISTINCT customer_id FROM holding JOIN product USING (product_id)
+        WHERE NOT ${PRODUCT_CLASSES.TimeDeposit} AND maturity_date - DATE '${asOf}' BETWEEN 0 AND 30`,
+    ],
+    [
+      '没有信用卡（not exists 套 exists）',
+      () => `?c a :Customer . FILTER NOT EXISTS { ?h :heldBy ?c . FILTER EXISTS { ?h :ofProduct ?p . ?p a :CreditCard } }`,
+      () => `SELECT customer_id FROM customer EXCEPT SELECT customer_id FROM holding JOIN product USING (product_id) WHERE ${PRODUCT_CLASSES.CreditCard}`,
+    ],
+    [
+      '除了活期没有别的持有（not exists 套 not exists）',
+      () => `?c a :Customer . FILTER NOT EXISTS { ?h :heldBy ?c . FILTER NOT EXISTS { ?h :ofProduct ?p . ?p a :DemandDeposit } }`,
+      () => `SELECT customer_id FROM customer EXCEPT SELECT customer_id FROM holding JOIN product USING (product_id) WHERE NOT ${PRODUCT_CLASSES.DemandDeposit}`,
     ],
   ];
 

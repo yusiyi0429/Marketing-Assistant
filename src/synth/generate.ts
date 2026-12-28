@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import type { Client } from 'pg';
 import { assertDate, firstOfMonth } from '../dates.ts';
+import { createAppTables } from '../db/client.ts';
 import { goldenCustomers, insertGolden } from './golden.ts';
 import { PRODUCTS, productIds } from './products.ts';
 
@@ -159,7 +160,8 @@ export async function generate(client: Client, options: DatasetOptions): Promise
     for (const sql of inserts(options)) await client.query(sql);
     await insertGolden(client, goldenCustomers(options.asOf));
     await client.query(sqlFile('constraints.sql'));
-    await client.query(sqlFile('../db/app.sql'));
+    await createAppTables(client);
+    await client.query('TRUNCATE app.batch_run, app.match'); // 圈客结果是从原来的数据算出来的，作废
     await client.query('DELETE FROM app.dataset_info');
     await client.query('INSERT INTO app.dataset_info VALUES ($1, $2, $3, now())', [options.asOf, options.seed, options.customers]);
     await client.query('COMMIT');
@@ -167,6 +169,11 @@ export async function generate(client: Client, options: DatasetOptions): Promise
     await client.query('ROLLBACK');
     throw e;
   }
+}
+
+/** 这份数据围绕哪一天生成。引擎的基准日默认用它。 */
+export async function datasetAsOf(client: Client): Promise<string> {
+  return (await client.query<{ as_of: string }>('SELECT as_of FROM app.dataset_info')).rows[0]!.as_of;
 }
 
 export type TableSummary = { table: string; rows: number; checksum: string };

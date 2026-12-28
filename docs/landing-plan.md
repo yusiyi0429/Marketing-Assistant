@@ -159,7 +159,7 @@ Customer(?c) ^ hasAge(?c, ?a) ^ swrlb:greaterThan(?a, 54)
   -> suitableFor(?c, PensionWeek)
 ```
 
-新写法（格式的 v0 版在[实施计划](implementation-plan.md)第 7 节，M1 定稿）：
+新写法（定稿的格式在[实施计划](implementation-plan.md)第 7 节）：
 
 ```yaml
 # rules/campaigns/pension_week.yaml

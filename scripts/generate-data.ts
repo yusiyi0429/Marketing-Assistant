@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util';
 import { connect } from '../src/db/client.ts';
 import { DEFAULT_DATASET, generate, summarize } from '../src/synth/generate.ts';
-import { ontop, runningPid, startOntop, stopJava } from './processes.ts';
+import { resume } from '../src/engine/release.ts';
 
 const { values } = parseArgs({
   options: {
@@ -20,13 +20,9 @@ try {
   await generate(client, options);
   console.log(`${JSON.stringify(options)}，用了 ${((performance.now() - started) / 1000).toFixed(1)} 秒`);
   console.table(await summarize(client));
+  // 基准日跟着数据走。产品类名有哪些取值，Ontop 也只在启动时看一次
+  await resume(client, options.asOf);
+  console.log('fuseki 和 ontop 已重启');
 } finally {
   await client.end();
-}
-
-// 产品类名有哪些取值，Ontop 只在启动时看一次
-if (runningPid(ontop) !== null) {
-  await stopJava(ontop);
-  await startOntop();
-  console.log('ontop 已重启');
 }

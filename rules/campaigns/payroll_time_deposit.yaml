@@ -1,0 +1,15 @@
+rule: R-21
+campaign: PayrollTimeDeposit
+version: 1
+effective: {from: 2026-12-01, to: 2027-03-31}
+subject: Customer
+when:
+  all:
+    - {is_a: PayrollCustomer, quote: "近 60 天内有代发工资入账"}
+    - not_exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: TimeDeposit}
+      quote: "名下没有任何定期存款，大额存单也算定期存款"
+source: {doc: campaign_docs/payroll_time_deposit.md, section: "二、目标客群"}

@@ -13,11 +13,11 @@ export type TableBinding = {
   classColumn: string | null;
 };
 
-export async function loadBindings(): Promise<TableBinding[]> {
+export async function loadBindings(endpoint = FUSEKI_SPARQL): Promise<TableBinding[]> {
   const [maps, columns, templates] = await Promise.all([
-    select(FUSEKI_SPARQL, 'SELECT ?map ?class ?table WHERE { ?map rr:logicalTable/rr:tableName ?table ; rr:subjectMap/rr:class ?class } ORDER BY ?table'),
-    select(FUSEKI_SPARQL, 'SELECT ?map ?property ?column WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:column ?column ] } ORDER BY ?property'),
-    select(FUSEKI_SPARQL, 'SELECT ?map ?property ?template WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:template ?template ] } ORDER BY ?property'),
+    select(endpoint, 'SELECT ?map ?class ?table WHERE { ?map rr:logicalTable/rr:tableName ?table ; rr:subjectMap/rr:class ?class } ORDER BY ?table'),
+    select(endpoint, 'SELECT ?map ?property ?column WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:column ?column ] } ORDER BY ?property'),
+    select(endpoint, 'SELECT ?map ?property ?template WHERE { ?map rr:predicateObjectMap [ rr:predicate ?property ; rr:objectMap/rr:template ?template ] } ORDER BY ?property'),
   ]);
   return maps.map(({ map, class: cls, table }) => {
     const own = templates.filter((t) => t.map === map).map((t) => ({ property: shorten(t.property!), template: t.template! }));

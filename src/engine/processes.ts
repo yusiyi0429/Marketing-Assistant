@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { connect as connectTcp } from 'node:net';
 import { join } from 'node:path';
 import {
-  BUILD_DIR, FUSEKI_DIR, FUSEKI_PORT, JDBC_DIR, ONTOLOGY_DIR, ONTOP_DIR, ONTOP_PORT, PG, PG_DIR, RUN_DIR, TOOLS_DIR,
-} from '../src/config.ts';
+  BUILD_DIR, CHECK_FUSEKI_PORT, FUSEKI_DIR, FUSEKI_PORT, fusekiSparql, JDBC_DIR, ONTOP_DIR, ONTOP_PORT, ontopSparql, PG, PG_DIR, RUN_DIR, TOOLS_DIR,
+} from '../config.ts';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,8 +36,9 @@ export function postgresRunning(): boolean {
   }
 }
 
-export async function startPostgres(): Promise<void> {
-  if (postgresRunning()) return;
+/** 已经在运行就返回 false。 */
+export async function startPostgres(): Promise<boolean> {
+  if (postgresRunning()) return false;
   if (await portInUse(PG.port)) throw new Error(`端口 ${PG.port} 被别的进程占着，PostgreSQL 没有启动`);
   mkdirSync(PG_SOCKET, { recursive: true });
   if (!existsSync(PG_DATA)) {
@@ -53,6 +54,7 @@ export async function startPostgres(): Promise<void> {
   } catch {
     throw new Error(`PostgreSQL 没有启动成功，日志 ${PG_LOG} 的末尾：\n${tail(PG_LOG)}`);
   }
+  return true;
 }
 
 export function stopPostgres(): void {
@@ -61,43 +63,35 @@ export function stopPostgres(): void {
 
 // ---------- Fuseki 和 Ontop ----------
 
-export type JavaService = { name: string; port: number; probe: string; cwd: string; args: string[]; env?: Record<string, string> };
+/** 名字决定日志、pid 文件和启动目录。 */
+export type JavaService = { name: string; port: number; probe: string; endpoint: string };
 
-export const fuseki: JavaService = {
-  name: 'fuseki',
-  port: FUSEKI_PORT,
-  probe: `http://127.0.0.1:${FUSEKI_PORT}/$/ping`,
-  cwd: join(RUN_DIR, 'fuseki'), // 它会在启动目录下建一个 run/
-  args: [
-    '-Xmx512m', '-jar', join(FUSEKI_DIR, 'fuseki-server.jar'),
-    ...['bank.ttl', 'campaigns.ttl', 'mapping.ttl', 'shapes.ttl'].map((f) => `--file=${join(ONTOLOGY_DIR, f)}`),
-    '--localhost', `--port=${FUSEKI_PORT}`, '--ping', '/ont',
-  ],
+/** 一套进程，和它们用的文件。测试另起一套，和开发用的互不影响。 */
+export type Stack = {
+  fuseki: JavaService;
+  ontop: JavaService;
+  /** 检查还没有生效的本体时临时起的 Fuseki。 */
+  checker: JavaService;
+  /** 发布展开到哪个目录下。 */
+  releases: string;
 };
 
-const ONTOP_ONTOLOGY = join(BUILD_DIR, 'ontology.ttl');
-const ONTOP_PROPERTIES = join(RUN_DIR, 'ontop.properties');
-
-export const ontop: JavaService = {
-  name: 'ontop',
-  port: ONTOP_PORT,
-  probe: `http://127.0.0.1:${ONTOP_PORT}/`,
-  cwd: join(RUN_DIR, 'ontop'),
-  args: [
-    '-Xmx1g', '-Dfile.encoding=UTF-8',
-    `-Dlogback.configurationFile=${join(ONTOP_DIR, 'log/logback.xml')}`, `-Dlogging.config=${join(ONTOP_DIR, 'log/logback.xml')}`,
-    '-Dserver.address=127.0.0.1',
-    '-cp', `${ONTOP_DIR}/lib/*:${JDBC_DIR}/*`, 'it.unibz.inf.ontop.cli.Ontop', 'endpoint',
-    '-t', ONTOP_ONTOLOGY, '-m', join(ONTOLOGY_DIR, 'mapping.ttl'), '-p', ONTOP_PROPERTIES, '--port', String(ONTOP_PORT),
-  ],
-  env: { ONTOP_LOG_LEVEL: 'info' },
-};
+export function stackOn(suffix: string, ports: Record<'fuseki' | 'ontop' | 'checker', number>, releases: string): Stack {
+  const fusekiOn = (name: string, port: number) => ({ name: name + suffix, port, probe: `http://127.0.0.1:${port}/$/ping`, endpoint: fusekiSparql(port) });
+  return {
+    fuseki: fusekiOn('fuseki', ports.fuseki),
+    ontop: { name: `ontop${suffix}`, port: ports.ontop, probe: `http://127.0.0.1:${ports.ontop}/`, endpoint: ontopSparql(ports.ontop) },
+    checker: fusekiOn('fuseki-check', ports.checker),
+    releases,
+  };
+}
+export const devStack = stackOn('', { fuseki: FUSEKI_PORT, ontop: ONTOP_PORT, checker: CHECK_FUSEKI_PORT }, join(BUILD_DIR, 'releases'));
 
 const pidFile = (s: JavaService) => join(RUN_DIR, `${s.name}.pid`);
 const logFile = (s: JavaService) => join(RUN_DIR, `${s.name}.log`);
 
 /** 在运行就返回 pid。pid 可能已经被系统分给了别的进程，所以还要看命令行里有没有本项目的组件目录。 */
-export function runningPid(service: JavaService): number | null {
+function runningPid(service: JavaService): number | null {
   if (!existsSync(pidFile(service))) return null;
   const pid = Number(readFileSync(pidFile(service), 'utf8'));
   try {
@@ -108,20 +102,20 @@ export function runningPid(service: JavaService): number | null {
   }
 }
 
-export const probe = (service: JavaService) =>
-  fetch(service.probe).then((res) => res.ok, () => false);
+const probe = (service: JavaService) => fetch(service.probe).then((res) => res.ok, () => false);
+
+export const isUp = async (service: JavaService): Promise<boolean> => runningPid(service) !== null && (await probe(service));
 
 /** 启动并等到探活通过，返回用了多少毫秒。已经在运行就什么都不做，返回 null。 */
-export async function startJava(service: JavaService): Promise<number | null> {
+async function startJava(service: JavaService, args: string[], env: Record<string, string> = {}): Promise<number | null> {
   if (runningPid(service) !== null) return null;
   if (!existsSync(TOOLS_DIR)) throw new Error('组件还没有下载，先运行 pnpm tools:fetch');
   if (await portInUse(service.port)) throw new Error(`端口 ${service.port} 被别的进程占着，${service.name} 没有启动`);
-  mkdirSync(service.cwd, { recursive: true });
+  const cwd = join(RUN_DIR, service.name); // Fuseki 会在启动目录下建一个 run/
+  mkdirSync(cwd, { recursive: true });
   const log = openSync(logFile(service), 'w');
   const started = performance.now();
-  const child = spawn('java', service.args, {
-    cwd: service.cwd, detached: true, stdio: ['ignore', log, log], env: { ...process.env, ...service.env },
-  });
+  const child = spawn('java', args, { cwd, detached: true, stdio: ['ignore', log, log], env: { ...process.env, ...env } });
   let failure: string | null = null;
   child.once('error', (e) => { failure = e.message; });
   child.once('exit', (code) => { failure = `进程退出，退出码 ${code}`; });
@@ -159,16 +153,32 @@ export async function stopJava(service: JavaService): Promise<void> {
   rmSync(pidFile(service), { force: true });
 }
 
-/** Ontop 的 -t 只收一个文件，启动前把概念和活动两个文件拼起来。连接参数也写成文件。 */
-export function startOntop(): Promise<number | null> {
-  mkdirSync(BUILD_DIR, { recursive: true });
+export function startFuseki(service: JavaService, ontologyDir: string): Promise<number | null> {
+  return startJava(service, [
+    '-Xmx512m', '-jar', join(FUSEKI_DIR, 'fuseki-server.jar'),
+    ...['bank.ttl', 'campaigns.ttl', 'mapping.ttl', 'shapes.ttl'].map((f) => `--file=${join(ontologyDir, f)}`),
+    '--localhost', `--port=${service.port}`, '--ping', '/ont',
+  ]);
+}
+
+/** generatedDir 里要有 rules.toml。拼好的本体也写在那里：Ontop 的 -t 只收一个文件。 */
+export function startOntop(service: JavaService, ontologyDir: string, generatedDir: string, database = PG.database): Promise<number | null> {
+  const ontology = join(generatedDir, 'ontology.ttl');
+  const properties = join(RUN_DIR, `${service.name}.properties`);
   mkdirSync(RUN_DIR, { recursive: true });
-  writeFileSync(ONTOP_ONTOLOGY, ['bank.ttl', 'campaigns.ttl'].map((f) => readFileSync(join(ONTOLOGY_DIR, f), 'utf8')).join('\n'));
-  writeFileSync(ONTOP_PROPERTIES, [
-    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${PG.database}`,
+  writeFileSync(ontology, ['bank.ttl', 'campaigns.ttl'].map((f) => readFileSync(join(ontologyDir, f), 'utf8')).join('\n'));
+  writeFileSync(properties, [
+    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}`,
     'jdbc.driver=org.postgresql.Driver',
     `jdbc.user=${PG.user}`,
     'jdbc.password=',
   ].join('\n') + '\n');
-  return startJava(ontop);
+  return startJava(service, [
+    '-Xmx1g', '-Dfile.encoding=UTF-8',
+    `-Dlogback.configurationFile=${join(ONTOP_DIR, 'log/logback.xml')}`, `-Dlogging.config=${join(ONTOP_DIR, 'log/logback.xml')}`,
+    '-Dserver.address=127.0.0.1',
+    '-cp', `${ONTOP_DIR}/lib/*:${JDBC_DIR}/*`, 'it.unibz.inf.ontop.cli.Ontop', 'endpoint',
+    '-t', ontology, '-m', join(ontologyDir, 'mapping.ttl'), '-p', properties,
+    '--sparql-rules', join(generatedDir, 'rules.toml'), '--port', String(service.port),
+  ], { ONTOP_LOG_LEVEL: 'info' });
 }

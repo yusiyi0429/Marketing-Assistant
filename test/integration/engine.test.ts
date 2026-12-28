@@ -1,0 +1,294 @@
+// 引擎的验收：发布、批量、在线评估、证据、切换。用自己的一套进程和临时库，不碰开发用的那一套。
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { BUILD_DIR } from '../../src/config.ts';
+import { connect } from '../../src/db/client.ts';
+import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
+import { evidence, explain, recommend, suitableCampaigns } from '../../src/engine/evaluate.ts';
+import { stackOn, stopJava } from '../../src/engine/processes.ts';
+import { activate, activeRun, createRelease, currentRun, type ActiveRun } from '../../src/engine/release.ts';
+import { compileRules } from '../../src/rules/compile.ts';
+import { generate as generateRules } from '../../src/rules/generate.ts';
+import { checkHealth } from '../../src/rules/health.ts';
+import { parseRules, RuleProblems } from '../../src/rules/load.ts';
+import { loadSemantics } from '../../src/semantic/semantics.ts';
+import { generate as generateData } from '../../src/synth/generate.ts';
+import { goldenCustomers } from '../../src/synth/golden.ts';
+import { ORACLE } from '../oracle.ts';
+import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
+
+const AS_OF = '2026-12-28';
+const CAMPAIGNS = Object.keys(ORACLE);
+const WEALTH_CAMPAIGNS = [
+  'PensionWeek', 'PensionAccountGift', 'IdleCashToWealth', 'WealthMaturityRenewal', 'AffluentWealthInvite', 'FundAutoInvest', 'FundTopUp',
+];
+const golden = goldenCustomers(AS_OF);
+
+const stack = stackOn('-test', { fuseki: 33032, ontop: 38082, checker: 33033 }, join(BUILD_DIR, 'test-releases'));
+let db: Client;
+let drop: () => Promise<void>;
+let releaseId: number;
+let run: ActiveRun;
+let batch: BatchRun;
+
+beforeAll(async () => {
+  ({ db, drop } = await temporaryDatabase('engine_test', { customers: 20_000, seed: 11, asOf: AS_OF }));
+  releaseId = (await createRelease(db, stack)).id;
+  await activate(db, releaseId, AS_OF, stack);
+  run = await activeRun(db, stack);
+  batch = await runBatch(db, stack);
+});
+afterAll(async () => {
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await drop();
+  rmSync(stack.releases, { recursive: true, force: true });
+});
+
+/** 批量结果里每个活动的客户。 */
+async function matches(runId: number): Promise<Map<string, string[]>> {
+  const { rows } = await db.query<{ campaign: string; customers: string[] }>(
+    'SELECT campaign, array_agg(customer_id::text) AS customers FROM app.match WHERE run_id = $1 GROUP BY 1', [runId],
+  );
+  return new Map(rows.map((r) => [r.campaign, r.customers]));
+}
+async function expected(campaign: string, asOf: string): Promise<string[]> {
+  const { eligible, allowed } = ORACLE[campaign]!;
+  const { rows } = await db.query<{ customer_id: string }>(`SELECT customer_id FROM customer c WHERE (${eligible}) AND (${allowed})`, [asOf]);
+  return rows.map((r) => r.customer_id);
+}
+const matchQuery = (directory: string, campaign: string) => readFileSync(join(directory, `${campaign}.match.rq`), 'utf8');
+
+describe('圈客结果', () => {
+  test.each(CAMPAIGNS)('%s：规则、独立查询、手写 SQL 圈出的人相同', async (campaign) => {
+    const byRule = (await matches(batch.runId)).get(campaign) ?? [];
+    const bySql = await expected(campaign, AS_OF);
+    expect(bySql.length).toBeGreaterThan(0);
+    expect(batch.counts[campaign]).toBe(bySql.length);
+    expectSameCustomers(byRule, bySql, '规则');
+    expectSameCustomers(await customersFrom(run.endpoint, matchQuery(run.directory, campaign)), bySql, '独立查询');
+  });
+
+  test('风险等级为空的客户不出现在任何理财类活动里，别的活动里有', async () => {
+    const { rows } = await db.query<{ campaign: string }>(
+      'SELECT DISTINCT campaign FROM app.match JOIN customer USING (customer_id) WHERE run_id = $1 AND risk_level IS NULL', [batch.runId],
+    );
+    const campaigns = rows.map((r) => r.campaign);
+    expect(campaigns.filter((c) => WEALTH_CAMPAIGNS.includes(c))).toEqual([]);
+    expect(campaigns.length).toBeGreaterThan(5);
+  });
+});
+
+describe('黄金客户', () => {
+  test('批量和在线评估给出的活动，都和预期一个不多一个不少', async () => {
+    const byCampaign = await matches(batch.runId);
+    for (const c of golden) {
+      const id = String(c.id);
+      const wanted = [...c.suitable].sort();
+      expect(CAMPAIGNS.filter((k) => byCampaign.get(k)!.includes(id)).sort(), `批量 ${id} ${c.note}`).toEqual(wanted);
+      expect((await suitableCampaigns(run, id)).sort(), `在线 ${id} ${c.note}`).toEqual(wanted);
+    }
+  });
+
+  // 不适合的客户，恰好是这一条没过，实际值也对。照 golden.ts 里每位客户的说明手写
+  const FAILED: Record<string, { ineligible: string; blocked: string }> = {
+    PensionWeek: { ineligible: 'R-12.1 50 周岁', blocked: 'WealthContactPolicy.1 1 级' },
+    PensionAccountGift: { ineligible: 'R-13.2 0 笔', blocked: 'WealthContactPolicy.2 2 次' },
+    IdleCashToWealth: { ineligible: 'R-14.1 99,999.99 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    WealthMaturityRenewal: { ineligible: 'R-15.1 0 笔', blocked: 'WealthContactPolicy.1 缺数据' },
+    AffluentWealthInvite: { ineligible: 'R-16.1 490,000 元', blocked: 'WealthContactPolicy.1 2 级' },
+    FundAutoInvest: { ineligible: 'R-17.2 1 笔', blocked: 'WealthContactPolicy.1 2 级' },
+    FundTopUp: { ineligible: 'R-18.2 1 笔，最近一笔 89 天前交易', blocked: 'WealthContactPolicy.2 2 次' },
+    LargeCertificate: { ineligible: 'R-19.1 199,999.99 元', blocked: 'DepositContactPolicy.1 3 次' },
+    TimeDepositRenewal: { ineligible: 'R-20.1 0 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    PayrollTimeDeposit: { ineligible: 'R-21.2 1 笔', blocked: 'DepositContactPolicy.1 3 次' },
+    NewCustomerDeposit: { ineligible: 'R-22.1 90 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    SeniorDepositCare: { ineligible: 'R-23.1 年龄 50 周岁；风险等级 2 级', blocked: 'DepositContactPolicy.1 3 次' },
+    FirstCardOffer: { ineligible: 'R-24.1 1 笔', blocked: 'CardContactPolicy.2 61 周岁' },
+    CardInstallment: { ineligible: 'R-25.2 3,000 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    CardReactivation: { ineligible: 'R-26.2 1 笔', blocked: 'CardContactPolicy.3 2 次' },
+    PlatinumUpgrade: { ineligible: 'R-27.2 100,000 元', blocked: 'CardContactPolicy.2 61 周岁' },
+    FrequentSpenderCashback: { ineligible: 'R-28.1 4 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    PayrollBenefits: { ineligible: 'R-29.2 364 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    WealthCheckup: { ineligible: 'R-30.2 1 次', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    DormantWakeup: { ineligible: 'R-31.2 1 笔，最近一笔 179 天前交易', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+  };
+  test.each(CAMPAIGNS)('%s：适合的逐条满足；不适合的指得出是哪一条没过', async (campaign) => {
+    for (const c of golden.filter((g) => g.focus?.campaign === campaign)) {
+      const { suitable, conditions } = await explain(db, String(c.id), campaign, stack);
+      const { outcome } = c.focus!;
+      const failed = conditions.filter((k) => k.status !== 'met');
+      expect(suitable, c.note).toBe(outcome === 'suitable');
+      expect(failed.map((k) => `${k.id} ${k.shown ?? '缺数据'}`), c.note).toEqual(outcome === 'suitable' ? [] : [FAILED[campaign]![outcome]]);
+      expect(failed.map((k) => k.layer), c.note).toEqual(outcome === 'suitable' ? [] : [outcome === 'blocked' ? 'policy' : 'eligibility']);
+    }
+  });
+});
+
+// 规则和独立查询相同，已经在上面逐个活动比过
+describe('一致性', () => {
+  test('抽 1,000 位客户，在线评估和批量的结果相同', async () => {
+    const { rows } = await db.query<{ customer_id: string; campaigns: string[] }>(
+      `SELECT customer_id, array_remove(array_agg(campaign), NULL) AS campaigns
+       FROM (SELECT customer_id FROM customer ORDER BY hashint8extended(customer_id, 1) LIMIT 1000) c
+       LEFT JOIN app.match m USING (customer_id) WHERE m.run_id = $1 OR m.run_id IS NULL GROUP BY 1`, [batch.runId],
+    );
+    expect(rows).toHaveLength(1000);
+    const online = await inParallel(rows, async (r) => (await suitableCampaigns(run, r.customer_id)).sort());
+    expect(online).toEqual(rows.map((r) => r.campaigns.sort()));
+  });
+
+  test('证据逐条全部满足，当且仅当规则判定适合', async () => {
+    const byCampaign = await matches(batch.runId);
+    const { rows } = await db.query<{ customer_id: string }>('SELECT customer_id FROM customer ORDER BY hashint8extended(customer_id, 2) LIMIT 40');
+    const pairs = CAMPAIGNS.flatMap((campaign) => {
+      const ids = new Set([...golden.map((c) => String(c.id)), ...rows.map((r) => r.customer_id), ...byCampaign.get(campaign)!.slice(0, 40)]);
+      return [...ids].map((id) => ({ id, campaign }));
+    });
+    const suitable = await inParallel(pairs, async ({ id, campaign }) => (await evidence(run, id, campaign)).suitable);
+    const wrong = pairs.filter(({ id, campaign }, i) => suitable[i] !== byCampaign.get(campaign)!.includes(id));
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('推荐', () => {
+  test('按优先级排，同一个互斥组只留一个，每个都带证据', async () => {
+    const { asOf, release, items, suppressed } = await recommend(db, '900000111', 3, stack);
+    expect({ asOf, release }).toEqual({ asOf: AS_OF, release: releaseId });
+    expect(items.map((i) => [i.rank, i.campaign, i.suitable])).toEqual([[1, 'PensionWeek', true], [2, 'SeniorDepositCare', true]]);
+    expect(items[0]!.conditions[1]).toEqual({
+      id: 'R-12.2', layer: 'eligibility', text: '属于临期定存客户（持有 0 至 30 天内到期的定期存款）', status: 'met',
+      shown: '1 笔，最近一笔 10 天后到期', source: 'campaign_docs/pension_week.md 二、目标客群',
+    });
+    expect(suppressed).toEqual([{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: 'PensionWeek' }]);
+  });
+
+  test('只取一个时，其余的说明是名额满了', async () => {
+    const { items, suppressed } = await recommend(db, '900000111', 1, stack);
+    expect(items.map((i) => i.campaign)).toEqual(['PensionWeek']);
+    expect(suppressed.map((s) => [s.campaign, s.reason])).toEqual([['TimeDepositRenewal', 'exclusive_group'], ['SeniorDepositCare', 'top_n']]);
+  });
+
+  test('没有这位客户时什么都不推；客户号不是数字、活动不存在时报错', async () => {
+    expect((await recommend(db, '1234567890', 3, stack)).items).toEqual([]);
+    await expect(recommend(db, '1> :suitableFor ?k } #', 3, stack)).rejects.toThrow('客户号只能是数字');
+    await expect(explain(db, '1', 'NoSuchCampaign', stack)).rejects.toThrow('没有活动 NoSuchCampaign');
+  });
+});
+
+describe('规则体检', () => {
+  test('圈不到人、圈了全部、人群相同、同组重叠，各报各的', async () => {
+    const counts = { Everybody: 20_000 + golden.length, Nobody: 0, RivalA: 10, RivalB: 16, TwinA: 3, TwinB: 3 };
+    const { rows } = await db.query<{ run_id: number }>(
+      "INSERT INTO app.batch_run (release_id, as_of, started_at, finished_at, counts, checksum) VALUES ($1, '2000-01-01', now(), now(), $2, '') RETURNING run_id",
+      [releaseId, counts],
+    );
+    const runId = rows[0]!.run_id;
+    const put = (campaign: string, where: string) =>
+      db.query(`INSERT INTO app.match SELECT $1, $2, customer_id, 'R-1', 1 FROM customer WHERE ${where}`, [runId, campaign]);
+    await put('Everybody', 'true');
+    await put('RivalA', 'customer_id BETWEEN 1 AND 10');
+    await put('RivalB', 'customer_id BETWEEN 5 AND 20');
+    await put('TwinA', 'customer_id BETWEEN 101 AND 103');
+    await put('TwinB', 'customer_id BETWEEN 101 AND 103');
+    const campaigns = Object.keys(counts).map((campaign) => ({ campaign, exclusiveGroup: campaign.startsWith('Rival') ? 'rivals' : null }));
+    expect(await checkHealth(db, runId, campaigns)).toEqual([
+      { kind: 'everybody', campaigns: ['Everybody'], customers: counts.Everybody },
+      { kind: 'nobody', campaigns: ['Nobody'], customers: 0 },
+      { kind: 'overlap', campaigns: ['RivalA', 'RivalB'], customers: 6 },
+      { kind: 'identical', campaigns: ['TwinA', 'TwinB'], customers: 3 },
+    ]);
+    await db.query('DELETE FROM app.match WHERE run_id = $1', [runId]);
+    await db.query('DELETE FROM app.batch_run WHERE run_id = $1', [runId]);
+  });
+});
+
+// 下面的测试会切换发布和基准日，按先后跑，跑完回到最初的状态
+describe('发布和切换', () => {
+  /** 存一个改过的发布，不经过检查。 */
+  async function saveRelease(name: string, change: (files: Record<string, string>) => void): Promise<number> {
+    const { files } = (await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0]!;
+    change(files);
+    const { rows } = await db.query<{ release_id: number }>('INSERT INTO app.rule_release (content_hash, files) VALUES ($1, $2) RETURNING release_id', [name, files]);
+    return rows[0]!.release_id;
+  }
+  const replace = (files: Record<string, string>, path: string, from: string, to: string) => {
+    expect(files[path]).toContain(from);
+    files[path] = files[path]!.replace(from, () => to);
+  };
+
+  test('工作目录没有变化时，不新建发布', async () => {
+    expect(await createRelease(db, stack)).toEqual({ id: releaseId, isNew: false });
+  });
+
+  test('同一个发布和基准日再跑一次，校验和相同，运行记录只有一条', async () => {
+    expect(await runBatch(db, stack)).toEqual(batch);
+    expect((await db.query('SELECT FROM app.batch_run')).rowCount).toBe(1);
+  });
+
+  test('口径有错的发布切不过去，原来的照常工作', async () => {
+    const broken = await saveRelease('broken', (files) => replace(files, 'rules/campaigns/pension_week.yaml', 'path: age', 'path: ageing'));
+    const error = await activate(db, broken, AS_OF, stack).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RuleProblems);
+    expect((error as RuleProblems).message).toBe('rules/campaigns/pension_week.yaml:8  when.all[0].path  本体里没有属性 ageing');
+    expect(await currentRun(db)).toEqual({ releaseId, asOf: AS_OF });
+    expect((await explain(db, '900000111', 'PensionWeek', stack)).suitable).toBe(true);
+  });
+
+  test('换基准日：切换期间的请求等到切换完再答；过了生效期的活动不再圈人，说得出原因', async () => {
+    const asOf = '2027-01-01';
+    const other = await connect(db.database);
+    const switching = activate(other, releaseId, asOf, stack);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const during = await recommend(db, '900000111', 3, stack);
+    expect(during.asOf).toBe(asOf);
+    await switching;
+    await other.end();
+
+    const { counts, checksum } = await runBatch(db, stack);
+    expect(checksum).not.toBe(batch.checksum);
+    expect(CAMPAIGNS.filter((c) => !(c in counts)).sort()).toEqual(['FrequentSpenderCashback', 'PayrollBenefits']);
+    for (const campaign of Object.keys(counts)) expect(counts[campaign], campaign).toBe((await expected(campaign, asOf)).length);
+    const { suitable, conditions } = await explain(db, '900000271', 'FrequentSpenderCashback', stack);
+    expect(suitable).toBe(false);
+    expect(conditions[0]).toMatchObject({ text: '口径在 2026-12-01 至 2026-12-31 生效', status: 'not_met', shown: '基准日 2027-01-01' });
+  });
+
+  test('换成改过的发布，口径和活动事实一起变；换回原来的，结果和最初相同', async () => {
+    const changed = await saveRelease('changed', (files) => {
+      replace(files, 'rules/campaigns/pension_week.yaml', 'value: 55', 'value: 60');
+      replace(files, 'ontology/campaigns.ttl', '"养老理财体验周"@zh', '"养老理财体验月"@zh');
+    });
+    await activate(db, changed, AS_OF, stack);
+    const after = await runBatch(db, stack);
+    expect(after.counts.PensionWeek).toBeLessThan(batch.counts.PensionWeek!);
+    expect({ ...after.counts, PensionWeek: 0 }).toEqual({ ...batch.counts, PensionWeek: 0 });
+    expect(await explain(db, '900000007', 'PensionWeek', stack)).toMatchObject({ label: '养老理财体验月', suitable: false });
+    expect((await loadSemantics(stack.fuseki.endpoint)).campaigns.find((c) => c.name === 'PensionWeek')!.label).toBe('养老理财体验月');
+
+    await activate(db, releaseId, AS_OF, stack);
+    expect(await runBatch(db, stack)).toEqual(batch);
+  });
+});
+
+// 平年 2 月底、闰日、3 月 1 日最容易算错年龄和月份。这些日子大多数活动不在生效期，所以比的是独立查询和证据
+describe('别的基准日', () => {
+  test.each(['2027-02-28', '2027-03-01', '2028-02-29'])('%s：独立查询和手写 SQL 相同，黄金客户的证据符合预期', async (asOf) => {
+    await generateData(db, { customers: 5_000, seed: 3, asOf });
+    const semantics = await loadSemantics(stack.fuseki.endpoint);
+    const { files: sources } = (await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0]!;
+    const { campaigns, files } = generateRules(compileRules(parseRules(sources), semantics), semantics.vocabulary.enumValues, asOf);
+    const directory = join(stack.releases, asOf);
+    mkdirSync(directory, { recursive: true });
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(directory, name), content);
+
+    for (const campaign of CAMPAIGNS) {
+      expectSameCustomers(await customersFrom(run.endpoint, matchQuery(directory, campaign)), await expected(campaign, asOf), campaign);
+    }
+    const always: ActiveRun = { ...run, asOf, directory, campaigns: campaigns.map((c) => ({ ...c, inEffect: true })) };
+    const pairs = goldenCustomers(asOf).flatMap((c) => CAMPAIGNS.map((campaign) => ({ c, campaign })));
+    const suitable = await inParallel(pairs, async ({ c, campaign }) => (await evidence(always, String(c.id), campaign)).suitable);
+    expect(pairs.filter(({ c, campaign }, i) => suitable[i] !== c.suitable.includes(campaign)).map(({ c, campaign }) => `${c.id} ${campaign} ${c.note}`)).toEqual([]);
+  });
+});

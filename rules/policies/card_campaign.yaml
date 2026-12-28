@@ -1,0 +1,16 @@
+policy: CardContactPolicy
+applies_to: CardCampaign
+version: 1
+subject: Customer
+unless:
+  any:
+    - {path: age, op: "<", value: 18}                                 # 年龄限制
+    - {path: age, op: ">", value: 60}
+    - count:                                                          # 频控
+        link: hasContact
+        where:
+          all:
+            - {path: channel, op: "=", value: phone}
+            - {path: daysSinceContact, op: "<", value: 30}
+        op: ">="
+        value: 2

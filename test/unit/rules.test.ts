@@ -1,0 +1,134 @@
+// 第 8.1 节的检查：现有口径全部通过；改错一处，报错说得出文件、行、条件的位置和原因。
+import { describe, expect, test } from 'vitest';
+import { compileRules } from '../../src/rules/compile.ts';
+import { parseRules, RuleProblems } from '../../src/rules/load.ts';
+import { readSemantics, readTree } from '../fixtures.ts';
+
+const semantics = readSemantics();
+const rules = readTree('rules');
+const docs = readTree('campaign_docs');
+
+const PENSION = 'rules/campaigns/pension_week.yaml';
+const INSTALLMENT = 'rules/campaigns/card_installment.yaml';
+const IDLE_CASH = 'rules/campaigns/idle_cash_to_wealth.yaml';
+const PAYROLL = 'rules/segments/payroll.yaml';
+const WEALTH_POLICY = 'rules/policies/wealth_campaign.yaml';
+const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
+
+/** 有问题时返回“行 位置 原因”，没有问题时是空的。只列第一个出问题的文件以外的文件名。 */
+function problemsOf(files: Record<string, string>, file: string): string[] {
+  try {
+    compileRules(parseRules(files), semantics, docs);
+    return [];
+  } catch (e) {
+    if (!(e instanceof RuleProblems)) throw e;
+    return e.problems.map((p) => [p.file === file ? '' : p.file, p.line, p.at, p.message].filter((x) => x !== '' && x !== null).join(' '));
+  }
+}
+
+test('现有的 20 个活动、3 个客群、4 条策略全部通过', () => {
+  const compiled = compileRules(parseRules(rules), semantics, docs);
+  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 4]);
+});
+
+type Case = [what: string, file: string, from: string, to: string, ...problems: string[]];
+
+describe('结构不对', () => {
+  test.each<Case>([
+    ['YAML 语法错', PENSION, 'when:', 'when: [',
+      '8 YAML 写法有错：Block collections are not allowed within flow collections',
+      '10 YAML 写法有错：Flow sequence in block collection must be sufficiently indented and end with a ]'],
+    ['多了字段', PENSION, 'version: 1', 'version: 1\nowner: me', '1 出现未知的键(key): "owner"'],
+    ['少了字段', PENSION, 'subject: Customer\n', '', '1 subject 无效输入：期望 "Customer"'],
+    ['编号格式不对', PENSION, 'rule: R-12', 'rule: P-12', '1 rule 要写成 R-<数字>'],
+    ['没有这个比较符', PENSION, 'op: ">="', 'op: "=>"', '8 when.all[0].op 无效选项：期望以下之一 "="|"!="|"<"|"<="|">"|">="|"between"|"in"'],
+    ['没有写常量', PENSION, ', value: 55', '', '8 when.all[0] value 和 value_from 要写一个，也只能写一个'],
+    ['日期不存在', PENSION, 'to: 2027-01-31', 'to: 2027-02-30', '4 effective.to 无效ISO日期'],
+    ['聚合里的字段拼错', IDLE_CASH, 'link: holds', 'lnk: holds',
+      '9 when.all[0].sum.link 无效输入：期望 string，实际接收 undefined', '9 when.all[0].sum 出现未知的键(key): "lnk"'],
+    ['一组条件是空的', PAYROLL, 'all:\n            - {path: kind, op: "=", value: payroll}\n            - {path: daysSinceTxn, op: "<", value: 60}', 'all: []',
+      '9 when.all[0].exists.where.all 数值过小：期望 array >=1 项'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+describe('名字、类型和本体对不上', () => {
+  test.each<Case>([
+    ['本体里没有', PENSION, 'path: age', 'path: ageing', '8 when.all[0].path 本体里没有属性 ageing'],
+    ['是别的对象的属性', PENSION, 'path: age', 'path: channel', '8 when.all[0].path channel（触达渠道）是触达记录的属性，这里的对象是客户'],
+    ['没有绑定到数据', PENSION, 'path: age', 'path: suitableFor', '8 when.all[0].path suitableFor（适合的活动）没有绑定到数据，不能写进条件'],
+    ['常量类型不对', PENSION, 'value: 55', 'value: "55"', '8 when.all[0].value "55" 不对，要写整数'],
+    ['周岁不是整数', PENSION, 'value: 55', 'value: 55.5', '8 when.all[0].value 55.5 不对，要写整数'],
+    ['单值比较给了列表', PENSION, 'value: 55', 'value: [55, 60]', '8 when.all[0].op between 和 in 要配一个列表，其余的配单个值'],
+    ['区间写反', PENSION, 'op: ">=", value: 55', 'op: between, value: [60, 55]', '8 when.all[0].value between 要写成 [小, 大] 两个值'],
+    ['枚举里没有的取值', PAYROLL, 'value: payroll', 'value: salary', '10 when.all[0].exists.where.all[0].value 没有 salary 这个取值，可以写 card_spend、fund_purchase、payroll、transfer'],
+    ['给枚举比大小', PAYROLL, 'op: "=", value: payroll', 'op: ">", value: payroll', '10 when.all[0].exists.where.all[0].op 取值是字符串，只能用 =、!=、in'],
+    ['没有这个客群', PENSION, 'NearMaturityTimeDepositCustomer', 'NearMaturity', '9 when.all[1].is_a 本体里没有类 NearMaturity'],
+    ['把产品类当客群', PENSION, 'NearMaturityTimeDepositCustomer', 'TimeDeposit', '9 when.all[1].is_a TimeDeposit（定期存款）不是具名客群。限定产品要写 {path: ofProduct, is_a: …}'],
+    ['产品不可能是活动类', INSTALLMENT, 'is_a: CreditCard', 'is_a: CardCampaign', '12 when.all[0].exists.where.all[0].is_a ofProduct（所持产品）指向的对象不会是 CardCampaign'],
+    ['link 不是关联', INSTALLMENT, 'link: holds', 'link: age', '9 when.all[0].exists.link age（年龄）不指向别的对象，不能当 link'],
+    ['方向反了', PAYROLL, 'link: hasTransaction', 'link: transactionOf', '7 when.all[0].exists.link transactionOf（交易客户）是交易流水的属性，这里的对象是客户'],
+    ['从关联记录又绕回客户', INSTALLMENT, '{path: ofProduct, is_a: CreditCard}', '{exists: {link: heldBy, where: {all: [{path: age, op: ">", value: 1}]}}}',
+      '12 when.all[0].exists.where.all[0].exists.link heldBy（持有人）又回到了客户，客户自己的条件直接写在最外层'],
+    ['日期不能求和', INSTALLMENT, 'path: txnAmount', 'path: txnDate', '16 when.all[1].sum.path txnDate（交易日期）不能用在 sum 里'],
+    ['聚合放进了 where', INSTALLMENT, '{path: kind, op: "=", value: card_spend}', '{count: {link: transactionOf, where: {all: [{path: age, op: ">", value: 1}]}, op: ">", value: 1}}',
+      '19 when.all[1].sum.where.all[0].count count 只能直接写在客户这一层，不能放进 where',
+      '19 when.all[1].sum.where.all[0].count.link transactionOf（交易客户）又回到了客户，客户自己的条件直接写在最外层'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+describe('value_from', () => {
+  test.each<Case>([
+    ['活动口径里不能用', PENSION, 'value: 55', 'value_from: campaign.minRiskLevel', '8 when.all[0].value_from value_from 只能用在策略里'],
+    ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '7 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
+    ['有的活动没有写这个值', DEPOSIT_POLICY, '    - count:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - count:',
+      ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
+        .map((c) => `7 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+describe('和本体、活动文档互相对照', () => {
+  test.each<Case>([
+    ['超出活动有效期', PENSION, 'to: 2027-01-31', 'to: 2027-03-31', '4 effective 超出了活动的有效期 2026-12-01 至 2027-01-31'],
+    ['编号重复', PENSION, 'rule: R-12', 'rule: R-13', '1 rule 编号 R-13 已经用过'],
+    ['策略挂的类和本体不同', WEALTH_POLICY, 'applies_to: WealthCampaign', 'applies_to: Campaign', '2 applies_to 本体里这条策略挂在 WealthCampaign 上'],
+    ['本体里没有这个活动', PENSION, 'campaign: PensionWeek', 'campaign: PensionMonth',
+      '2 campaign 本体里没有活动 PensionMonth', '缺活动 PensionWeek 的口径，本体里它的 definedIn 指向这里'],
+    ['缺引文', PENSION, ', quote: "年满 55 周岁"', '', '8 when.all[0] 缺 quote：活动口径的每一条都要有文档里的原句'],
+    ['引文和文档差一个字', PENSION, '年满 55 周岁', '年满 50 周岁', '8 when.all[0].quote campaign_docs/pension_week.md 里找不到这句原文：年满 50 周岁'],
+    ['没有这份文档', PENSION, 'campaign_docs/pension_week.md', 'campaign_docs/pension.md', '10 source.doc 没有 campaign_docs/pension.md 这份文档'],
+    ['没有这一节', PENSION, '二、目标客群', '二、目标客户', '10 source.section campaign_docs/pension_week.md 里没有“二、目标客户”这一节'],
+    ['客群里写了引文', PAYROLL, 'value: payroll}', 'value: payroll, quote: "代发"}', '10 when.all[0].exists.where.all[0].quote 只有活动口径能写 quote，这里没有可以核对的文档'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+
+  test('引文跨行、空白不同也算找到', () => {
+    const doc = 'campaign_docs/pension_week.md';
+    const files = { ...docs, [doc]: docs[doc]!.replace('年满 55 周岁', () => '年满\n55  周岁') };
+    expect(() => compileRules(parseRules(rules), semantics, files)).not.toThrow();
+  });
+
+  test.each([['客群', PAYROLL, 'PayrollCustomer'], ['活动', PENSION, 'PensionWeek'], ['策略', WEALTH_POLICY, 'WealthContactPolicy']])('缺%s文件', (kind, file, name) => {
+    const { [file]: _, ...rest } = rules;
+    expect(problemsOf(rest, file)).toEqual([`缺${kind} ${name} 的口径，本体里它的 definedIn 指向这里`]);
+  });
+
+  test('放错地方的文件不会被悄悄忽略', () => {
+    expect(problemsOf({ ...rules, 'rules/notes.yaml': '' }, 'rules/notes.yaml')).toEqual(['口径文件要放在 rules/ 的 campaigns、segments、policies 下，扩展名是 .yaml']);
+  });
+});
+
+test('客群互相引用成环', () => {
+  // 让代发客户引用临期定存客户，临期定存客户又引用代发客户
+  const files = {
+    ...rules,
+    [PAYROLL]: rules[PAYROLL]!.replace('  all:\n', '  all:\n    - {is_a: NearMaturityTimeDepositCustomer}\n'),
+    'rules/segments/near_maturity_time_deposit.yaml': rules['rules/segments/near_maturity_time_deposit.yaml']!.replace('  all:\n', '  all:\n    - {is_a: PayrollCustomer}\n'),
+  };
+  expect(problemsOf(files, '')).toEqual([
+    'rules/segments/payroll.yaml 6 when.all[0].is_a 客群引用成环：NearMaturityTimeDepositCustomer → PayrollCustomer → NearMaturityTimeDepositCustomer',
+  ]);
+});
+
+function check(file: string, from: string, to: string, problems: string[]): void {
+  expect(rules[file]).toContain(from);
+  expect(problemsOf({ ...rules, [file]: rules[file]!.replace(from, () => to) }, file)).toEqual(problems);
+}

@@ -1,0 +1,23 @@
+rule: R-14
+campaign: IdleCashToWealth
+version: 1
+effective: {from: 2026-12-15, to: 2027-02-28}
+subject: Customer
+when:
+  all:
+    - sum:
+        link: holds
+        path: amount
+        where:
+          all:
+            - {path: ofProduct, is_a: DemandDeposit}
+        op: ">="
+        value: 100000
+      quote: "名下全部活期账户的余额加起来不低于 10 万元"
+    - not_exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: WealthProduct}
+      quote: "目前没有持有任何理财产品"
+source: {doc: campaign_docs/idle_cash_to_wealth.md, section: "二、目标客群"}

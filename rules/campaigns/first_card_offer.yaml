@@ -1,0 +1,15 @@
+rule: R-24
+campaign: FirstCardOffer
+version: 1
+effective: {from: 2026-09-01, to: 2027-02-28}
+subject: Customer
+when:
+  all:
+    - not_exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: CreditCard}
+      quote: "手里还没有我行信用卡"
+    - {is_a: PayrollCustomer, quote: "最近 60 天内要有代发工资入账"}
+source: {doc: campaign_docs/first_card_offer.md, section: "二、目标客群"}

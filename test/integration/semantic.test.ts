@@ -3,7 +3,9 @@ import { connect } from '../../src/db/client.ts';
 import { loadBindings, type TableBinding } from '../../src/semantic/bindings.ts';
 import { loadCampaigns, type Campaign } from '../../src/semantic/campaigns.ts';
 import { loadConstraints } from '../../src/semantic/constraints.ts';
+import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { findTerms, loadVocabulary, type Vocabulary } from '../../src/semantic/vocabulary.ts';
+import { FIXTURE, toJson } from '../fixtures.ts';
 import { ORACLE } from '../oracle.ts';
 
 let vocabulary: Vocabulary;
@@ -12,6 +14,10 @@ let bindings: TableBinding[];
 
 beforeAll(async () => {
   [vocabulary, campaigns, bindings] = await Promise.all([loadVocabulary(), loadCampaigns(), loadBindings()]);
+});
+
+test('单元测试用的快照和本体一致。本体改了就用 vitest -u 更新', async () => {
+  await expect(toJson(await loadSemantics())).toMatchFileSnapshot(FIXTURE);
 });
 
 describe('类闭包', () => {

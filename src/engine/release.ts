@@ -1,0 +1,139 @@
+// 发布和运行。发布是本体文件和口径文件的一份快照，一个发布加一个基准日就是一次运行。
+// 引擎只从发布运行，切换发布或基准日都要重新生成、重启 Fuseki 和 Ontop。约定见实施计划第 9.1 节。
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import type { Client } from 'pg';
+import { ONTOLOGY_DIR, ROOT } from '../config.ts';
+import { assertDate } from '../dates.ts';
+import { compileRules } from '../rules/compile.ts';
+import { generate, type ManifestCampaign } from '../rules/generate.ts';
+import { parseRules } from '../rules/load.ts';
+import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
+import { datasetAsOf } from '../synth/generate.ts';
+import { devStack, startFuseki, startOntop, stopJava, type Stack } from './processes.ts';
+
+/** 路径（相对仓库根目录）到全文。 */
+type Files = Record<string, string>;
+
+function readFiles(directory: string): Files {
+  const paths = readdirSync(join(ROOT, directory), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && !e.name.startsWith('.'))
+    .map((e) => relative(ROOT, join(e.parentPath, e.name)));
+  return Object.fromEntries(paths.sort().map((path) => [path, readFileSync(join(ROOT, path), 'utf8')]));
+}
+
+function writeFiles(directory: string, files: Files): void {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
+    writeFileSync(join(directory, path), content);
+  }
+}
+
+/** 工作目录里要存进发布的全部文件。 */
+const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules') });
+
+/** 临时起一个 Fuseki 把本体读出来，读完就停。正在运行的那个装的是已经生效的发布。 */
+async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semantics> {
+  await stopJava(stack.checker); // 上次要是中途被杀掉，留下的那个装的是旧本体
+  await startFuseki(stack.checker, ontologyDir);
+  try {
+    return await loadSemantics(stack.checker.endpoint);
+  } finally {
+    await stopJava(stack.checker);
+  }
+}
+
+/** 把工作目录存成一个发布。检查全部通过才存；内容和已有的发布相同，就用已有的。 */
+export async function createRelease(
+  client: Client, stack = devStack, names: { createdBy?: string; reviewedBy?: string } = {},
+): Promise<{ id: number; isNew: boolean }> {
+  if (names.createdBy !== undefined && names.createdBy === names.reviewedBy) throw new Error('经办和复核不能是同一个人');
+  const files = workingFiles();
+  compileRules(parseRules(files), await readSemantics(stack, ONTOLOGY_DIR), readFiles('campaign_docs'));
+  const hash = createHash('sha256').update(JSON.stringify(Object.entries(files).sort())).digest('hex');
+  const inserted = await client.query<{ release_id: number }>(
+    `INSERT INTO app.rule_release (content_hash, files, created_by, reviewed_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (content_hash) DO NOTHING RETURNING release_id`,
+    [hash, files, names.createdBy ?? null, names.reviewedBy ?? null],
+  );
+  if (inserted.rows[0]) return { id: inserted.rows[0].release_id, isNew: true };
+  const existing = await client.query<{ release_id: number }>('SELECT release_id FROM app.rule_release WHERE content_hash = $1', [hash]);
+  return { id: existing.rows[0]!.release_id, isNew: false };
+}
+
+const runDirectory = (stack: Stack, releaseId: number, asOf: string) => join(stack.releases, String(releaseId), asOf);
+
+/** 切到某个发布和基准日。生成没有问题才停掉正在运行的 Fuseki 和 Ontop。 */
+export async function activate(client: Client, releaseId: number, asOf: string, stack = devStack): Promise<void> {
+  assertDate(asOf);
+  await client.query('BEGIN');
+  try {
+    // 锁住这一行：正在跑的批量先跑完，新来的评估等切换完
+    await client.query('SELECT FROM app.active_run FOR UPDATE');
+    const release = (await client.query<{ files: Files }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0];
+    if (!release) throw new Error(`没有发布 ${releaseId}，用 pnpm release:list 看有哪些`);
+    const directory = join(stack.releases, String(releaseId));
+    const ontology = join(directory, 'ontology');
+    writeFiles(directory, release.files);
+    const semantics = await readSemantics(stack, ontology);
+    const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
+    const generated = runDirectory(stack, releaseId, asOf);
+    rmSync(generated, { recursive: true, force: true });
+    writeFiles(generated, { ...files, 'manifest.json': JSON.stringify(campaigns, null, 2) });
+
+    await Promise.all([stopJava(stack.fuseki), stopJava(stack.ontop)]);
+    await Promise.all([startFuseki(stack.fuseki, ontology), startOntop(stack.ontop, ontology, generated, client.database)]);
+    await client.query(
+      `INSERT INTO app.active_run (release_id, as_of) VALUES ($1, $2)
+       ON CONFLICT (only_row) DO UPDATE SET release_id = excluded.release_id, as_of = excluded.as_of`,
+      [releaseId, asOf],
+    );
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  }
+}
+
+/** 生效的是哪个发布和基准日。正在切换时会等到切换完。 */
+export async function currentRun(client: Client): Promise<{ releaseId: number; asOf: string } | null> {
+  const row = (await client.query<{ release_id: number; as_of: string }>('SELECT release_id, as_of FROM app.active_run FOR SHARE')).rows[0];
+  return row ? { releaseId: row.release_id, asOf: row.as_of } : null;
+}
+
+/** 起用生效的那个发布和基准日。还没有生效过的，先把工作目录存成一个发布。 */
+export async function resume(client: Client, asOf?: string, stack = devStack): Promise<void> {
+  const current = await currentRun(client);
+  const releaseId = current?.releaseId ?? (await createRelease(client, stack)).id;
+  await activate(client, releaseId, asOf ?? current?.asOf ?? (await datasetAsOf(client)), stack);
+}
+
+/** 正在运行的发布和基准日，以及为它生成的东西。 */
+export type ActiveRun = {
+  releaseId: number;
+  asOf: string;
+  /** 生成的规则、查询和清单在哪个目录。 */
+  directory: string;
+  /** Ontop 的查询地址。 */
+  endpoint: string;
+  campaigns: ManifestCampaign[];
+};
+
+/** 放在事务里调用，事务结束之前都不会被切换。 */
+export async function activeRun(client: Client, stack = devStack): Promise<ActiveRun> {
+  const current = await currentRun(client);
+  if (!current) throw new Error('还没有生效的发布，先执行 pnpm stack:up');
+  const directory = runDirectory(stack, current.releaseId, current.asOf);
+  return {
+    ...current, directory, endpoint: stack.ontop.endpoint,
+    campaigns: JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as ManifestCampaign[],
+  };
+}
+
+/** 工作目录和正在运行的发布相比，有哪些文件不一样。 */
+export async function changedFiles(client: Client): Promise<string[]> {
+  const { rows } = await client.query<{ files: Files }>('SELECT files FROM app.active_run JOIN app.rule_release USING (release_id)');
+  const [released, working] = [rows[0]?.files ?? {}, workingFiles()];
+  return [...new Set([...Object.keys(released), ...Object.keys(working)])].filter((path) => released[path] !== working[path]).sort();
+}

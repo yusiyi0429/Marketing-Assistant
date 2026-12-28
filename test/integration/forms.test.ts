@@ -1,0 +1,306 @@
+// 写法对账：口径文件里能写的每种条件，由生成器写成规则、独立查询和证据查询，圈出的客户都要和手写 SQL 相同。
+// 每条用例三样东西：中文回读、条件、SQL。SQL 照回读的意思手写，不看生成的查询。
+// 新加一种写法，先在这里加一条，通过了才能用在口径里。
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Client } from 'pg';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { stringify } from 'yaml';
+import { BUILD_DIR, ONTOLOGY_DIR, ROOT } from '../../src/config.ts';
+import { evidence } from '../../src/engine/evaluate.ts';
+import { stackOn, startOntop, stopJava } from '../../src/engine/processes.ts';
+import type { ActiveRun } from '../../src/engine/release.ts';
+import { compileRules } from '../../src/rules/compile.ts';
+import { generate } from '../../src/rules/generate.ts';
+import { parseRules } from '../../src/rules/load.ts';
+import type { Condition, Group, Op, Scalar } from '../../src/rules/schema.ts';
+import type { Campaign, Policy } from '../../src/semantic/campaigns.ts';
+import { loadSemantics, type Semantics } from '../../src/semantic/semantics.ts';
+import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
+
+const AS_OF = '2026-12-28';
+
+// ---------- 条件 ----------
+
+const is = (path: string, op: Op, value: Scalar | Scalar[]) => ({ path, op, value });
+const product = (name: string) => ({ path: 'ofProduct', is_a: name });
+const all = (...items: Condition[]): Group => ({ all: items });
+const any = (...items: Condition[]): Group => ({ any: items });
+const exists = (link: string, ...items: Condition[]): Condition => ({ exists: { link, where: all(...items) } });
+const notExists = (link: string, ...items: Condition[]): Condition => ({ not_exists: { link, where: all(...items) } });
+const phoneWithin = (days: number) => ({ link: 'hasContact', where: all(is('channel', '=', 'phone'), is('daysSinceContact', '<', days)) });
+const demand = { link: 'holds', path: 'amount', where: all(product('DemandDeposit')) };
+const recentAum = { link: 'hasMonthlyAsset', path: 'avgAum', where: all(is('monthsAgo', 'between', [1, 3])) };
+
+// ---------- SQL，都是 customer c 上的条件，算不出来按不满足 ----------
+
+const D = `DATE '${AS_OF}'`;
+const AGE = `date_part('year', age(${D}, c.birth_date))`;
+const classes = (...names: string[]) => `p.product_class IN (${names.map((n) => `'${n}'`).join(', ')})`;
+const TIME_DEPOSIT = classes('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit');
+const holdings = (select: string, where = 'true') =>
+  `(SELECT ${select} FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND ${where})`;
+const contacts = (select: string, where = 'true') => `(SELECT ${select} FROM contact t WHERE t.customer_id = c.customer_id AND ${where})`;
+const txns = (select: string, where = 'true') => `(SELECT ${select} FROM txn t WHERE t.customer_id = c.customer_id AND ${where})`;
+const assets = (select: string, where = 'true') => `(SELECT ${select} FROM asset_monthly a WHERE a.customer_id = c.customer_id AND ${where})`;
+const MONTHS_AGO = `((date_part('year', ${D}) - date_part('year', a.month)) * 12 + date_part('month', ${D}) - date_part('month', a.month))`;
+const calls = (days: number) => contacts('count(*)', `t.channel = 'phone' AND ${D} - t.contact_date < ${days}`);
+const demandTotal = holdings('coalesce(sum(h.amount), 0)', classes('DemandDeposit'));
+const averageAum = assets('avg(a.avg_aum)', `${MONTHS_AGO} BETWEEN 1 AND 3`);
+const payroll = `EXISTS ${txns('1', `t.kind = 'payroll' AND ${D} - t.txn_date < 60`)}`;
+const affluent = `coalesce(${averageAum} >= 500000, false)`;
+
+type Form = [readback: string, condition: { when: Group } | { unless: Group }, sql: string];
+const when = (...items: Condition[]) => ({ when: all(...items) });
+const unless = (...items: Condition[]) => ({ unless: any(...items) });
+
+const PAYROLL = '代发工资客户（近 60 天内有代发工资入账）';
+const AFFLUENT = '财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）';
+const CONSERVATIVE = '保守客户（风险等级不高于 2 级）';
+const ACTIVE = `活跃保守客户（属于${CONSERVATIVE}，且（近 30 天内有信用卡消费，或近 30 天内电话触达不少于 2 次））`;
+const conservative = 'coalesce(c.risk_level <= 2, false)';
+const active = `(${conservative} AND (EXISTS ${txns('1', `t.kind = 'card_spend' AND ${D} - t.txn_date < 30`)} OR ${calls(30)} >= 2))`;
+
+const FORMS: Form[] = [
+  // 客户自己的属性
+  ['风险等级不低于 2 级', when(is('riskLevel', '>=', 2)), 'c.risk_level >= 2'],
+  ['风险等级为 3 级', when(is('riskLevel', '=', 3)), 'c.risk_level = 3'],
+  ['风险等级不为 3 级', when(is('riskLevel', '!=', 3)), 'c.risk_level <> 3'],
+  ['风险等级是 1、5 级之一', when(is('riskLevel', 'in', [1, 5])), 'c.risk_level IN (1, 5)'],
+  ['风险等级在 2 至 4 级之间', when(is('riskLevel', 'between', [2, 4])), 'c.risk_level BETWEEN 2 AND 4'],
+  ['谢绝营销', when(is('marketingOptOut', '=', true)), 'c.marketing_opt_out'],
+  ['未谢绝营销', when(is('marketingOptOut', '!=', true)), 'NOT c.marketing_opt_out'],
+  ['开户日期不早于 2020-01-01', when(is('openDate', '>=', '2020-01-01')), "c.open_date >= '2020-01-01'"],
+  // 按基准日折算的属性
+  ['年龄不低于 55 周岁', when(is('age', '>=', 55)), `${AGE} >= 55`],
+  ['年龄高于 59 周岁', when(is('age', '>', 59)), `${AGE} > 59`],
+  ['年龄低于 30 周岁', when(is('age', '<', 30)), `${AGE} < 30`],
+  ['年龄不高于 25 周岁', when(is('age', '<=', 25)), `${AGE} <= 25`],
+  ['年龄为 40 周岁', when(is('age', '=', 40)), `${AGE} = 40`],
+  ['年龄不为 40 周岁', when(is('age', '!=', 40)), `${AGE} <> 40`],
+  ['年龄在 45 至 59 周岁之间', when(is('age', 'between', [45, 59])), `${AGE} BETWEEN 45 AND 59`],
+  ['年龄是 30、40、50 周岁之一', when(is('age', 'in', [30, 40, 50])), `${AGE} IN (30, 40, 50)`],
+  ['开户天数在 30 至 90 天之间', when(is('daysSinceOpen', 'between', [30, 90])), `${D} - c.open_date BETWEEN 30 AND 90`],
+  ['开户天数是 100、200、300 天之一', when(is('daysSinceOpen', 'in', [100, 200, 300])), `${D} - c.open_date IN (100, 200, 300)`],
+  // 有没有某种关联记录
+  ['持有定期存款', when(exists('holds', product('TimeDeposit'))), `EXISTS ${holdings('1', TIME_DEPOSIT)}`],
+  ['未持有理财产品', when(notExists('holds', product('WealthProduct'))), `NOT EXISTS ${holdings('1', classes('WealthProduct'))}`],
+  [
+    '持有 0 至 30 天内到期且持有金额不低于 100,000 元的整存整取',
+    when(exists('holds', product('LumpSumDeposit'), is('daysToMaturity', 'between', [0, 30]), is('amount', '>=', 100_000))),
+    `EXISTS ${holdings('1', `${classes('LumpSumDeposit')} AND h.maturity_date - ${D} BETWEEN 0 AND 30 AND h.amount >= 100000`)}`,
+  ],
+  ['近 180 天内没有交易流水', when(notExists('hasTransaction', is('daysSinceTxn', '<', 180))), `NOT EXISTS ${txns('1', `${D} - t.txn_date < 180`)}`],
+  [
+    '没有距交易天数在 0 至 60 天之间的转账', when(notExists('hasTransaction', is('kind', '=', 'transfer'), is('daysSinceTxn', 'between', [0, 60]))),
+    `NOT EXISTS ${txns('1', `t.kind = 'transfer' AND ${D} - t.txn_date BETWEEN 0 AND 60`)}`,
+  ],
+  [
+    '近 8 天内有触达渠道是电话、短信之一的触达记录', when(exists('hasContact', is('channel', 'in', ['phone', 'sms']), is('daysSinceContact', '<=', 7))),
+    `EXISTS ${contacts('1', `t.channel IN ('phone', 'sms') AND ${D} - t.contact_date <= 7`)}`,
+  ],
+  [
+    '近 10 天内有触达渠道不为电话的触达记录', when(exists('hasContact', is('channel', '!=', 'phone'), is('daysSinceContact', '<', 10))),
+    `EXISTS ${contacts('1', `t.channel <> 'phone' AND ${D} - t.contact_date < 10`)}`,
+  ],
+  [
+    '上月的月日均资产不低于 200,000 元', when(exists('hasMonthlyAsset', is('monthsAgo', '=', 1), is('avgAum', '>=', 200_000))),
+    `EXISTS ${assets('1', `${MONTHS_AGO} = 1 AND a.avg_aum >= 200000`)}`,
+  ],
+  [
+    '有距今整月数是 1、3 个月之一且月日均资产不低于 800,000 元的月资产记录',
+    when(exists('hasMonthlyAsset', is('monthsAgo', 'in', [1, 3]), is('avgAum', '>=', 800_000))),
+    `EXISTS ${assets('1', `${MONTHS_AGO} IN (1, 3) AND a.avg_aum >= 800000`)}`,
+  ],
+  [
+    '没有距今整月数不为 1 个月且月日均资产低于 200,000 元的月资产记录',
+    when(notExists('hasMonthlyAsset', is('monthsAgo', '!=', 1), is('avgAum', '<', 200_000))),
+    `NOT EXISTS ${assets('1', `${MONTHS_AGO} <> 1 AND a.avg_aum < 200000`)}`,
+  ],
+  // where 里的“或”
+  [
+    '持有（距到期天数不高于 3 天，或持有金额不低于 400,000 元）的持有记录',
+    { when: all({ exists: { link: 'holds', where: any(is('daysToMaturity', '<=', 3), is('amount', '>=', 400_000)) } }) },
+    `EXISTS ${holdings('1', `(h.maturity_date - ${D} <= 3 OR h.amount >= 400000)`)}`,
+  ],
+  [
+    '持有（持有金额不低于 400,000 元，或所持产品为基金）的持有记录',
+    { when: all({ exists: { link: 'holds', where: any(is('amount', '>=', 400_000), product('Fund')) } }) },
+    `EXISTS ${holdings('1', `(h.amount >= 400000 OR ${classes('Fund')})`)}`,
+  ],
+  // 计数，一条都没有时是 0
+  ['近 30 天内电话触达少于 2 次', when({ count: { ...phoneWithin(30), op: '<', value: 2 } }), `${calls(30)} < 2`],
+  ['近 90 天内电话触达为 0 次', when({ count: { ...phoneWithin(90), op: '=', value: 0 } }), `${calls(90)} = 0`],
+  ['近 30 天内电话触达不为 0 次', when({ count: { ...phoneWithin(30), op: '!=', value: 0 } }), `${calls(30)} <> 0`],
+  ['近 30 天内电话触达在 1 至 2 次之间', when({ count: { ...phoneWithin(30), op: 'between', value: [1, 2] } }), `${calls(30)} BETWEEN 1 AND 2`],
+  ['近 30 天内电话触达是 0、2 次之一', when({ count: { ...phoneWithin(30), op: 'in', value: [0, 2] } }), `${calls(30)} IN (0, 2)`],
+  ['定期存款不少于 2 笔', when({ count: { link: 'holds', where: all(product('TimeDeposit')), op: '>=', value: 2 } }), `${holdings('count(*)', TIME_DEPOSIT)} >= 2`],
+  // 合计，一条都没有时是 0；平均、最小、最大，一条都没有时不满足
+  ['活期存款的持有金额合计不低于 99,999.99 元', when({ sum: { ...demand, op: '>=', value: 99_999.99 } }), `${demandTotal} >= 99999.99`],
+  ['活期存款的持有金额合计低于 1,000 元', when({ sum: { ...demand, op: '<', value: 1000 } }), `${demandTotal} < 1000`],
+  [
+    '近 30 天内信用卡消费的交易金额合计在 1,000 至 5,000 元之间',
+    when({ sum: { link: 'hasTransaction', path: 'txnAmount', where: all(is('kind', '=', 'card_spend'), is('daysSinceTxn', '<', 30)), op: 'between', value: [1000, 5000] } }),
+    `${txns('coalesce(sum(t.amount), 0)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 30`)} BETWEEN 1000 AND 5000`,
+  ],
+  ['近 3 个整月的月日均资产平均不低于 500,000 元', when({ avg: { ...recentAum, op: '>=', value: 500_000 } }), `${averageAum} >= 500000`],
+  ['近 3 个整月的月日均资产平均低于 1,000 元', when({ avg: { ...recentAum, op: '<', value: 1000 } }), `${averageAum} < 1000`],
+  [
+    '定期存款的持有金额最大不低于 800,000 元', when({ max: { link: 'holds', path: 'amount', where: all(product('TimeDeposit')), op: '>=', value: 800_000 } }),
+    `${holdings('max(h.amount)', TIME_DEPOSIT)} >= 800000`,
+  ],
+  [
+    '定期存款的持有金额最小不高于 6,000 元', when({ min: { link: 'holds', path: 'amount', where: all(product('TimeDeposit')), op: '<=', value: 6000 } }),
+    `${holdings('min(h.amount)', TIME_DEPOSIT)} <= 6000`,
+  ],
+  [
+    '电话触达的距触达天数最小不高于 3 天', when({ min: { link: 'hasContact', path: 'daysSinceContact', where: all(is('channel', '=', 'phone')), op: '<=', value: 3 } }),
+    `${contacts(`min(${D} - t.contact_date)`, "t.channel = 'phone'")} <= 3`,
+  ],
+  [
+    '电话触达的距触达天数最大不低于 170 天', when({ max: { link: 'hasContact', path: 'daysSinceContact', where: all(is('channel', '=', 'phone')), op: '>=', value: 170 } }),
+    `${contacts(`max(${D} - t.contact_date)`, "t.channel = 'phone'")} >= 170`,
+  ],
+  [
+    '理财产品的距到期天数最小在 0 至 10 天之间', when({ min: { link: 'holds', path: 'daysToMaturity', where: all(product('WealthProduct')), op: 'between', value: [0, 10] } }),
+    `${holdings(`min(h.maturity_date - ${D})`, classes('WealthProduct'))} BETWEEN 0 AND 10`,
+  ],
+  [
+    '定期存款的到期日最早不早于 2028-01-01', when({ min: { link: 'holds', path: 'maturityDate', where: all(product('TimeDeposit')), op: '>=', value: '2028-01-01' } }),
+    `${holdings('min(h.maturity_date)', TIME_DEPOSIT)} >= '2028-01-01'`,
+  ],
+  [
+    '月日均资产不低于 0 元的距今整月数最大低于 3 个月', when({ max: { link: 'hasMonthlyAsset', path: 'monthsAgo', where: all(is('avgAum', '>=', 0)), op: '<', value: 3 } }),
+    `${assets(`max(${MONTHS_AGO})`, 'a.avg_aum >= 0')} < 3`,
+  ],
+  // 且和或
+  ['风险等级不低于 2 级，且持有基金', { when: all(all(is('riskLevel', '>=', 2), exists('holds', product('Fund')))) }, `c.risk_level >= 2 AND EXISTS ${holdings('1', classes('Fund'))}`],
+  ['风险等级不低于 5 级，或年龄不低于 80 周岁', { when: any(is('riskLevel', '>=', 5), is('age', '>=', 80)) }, `c.risk_level >= 5 OR ${AGE} >= 80`],
+  [
+    '持有基金，或持有理财产品', { when: any(exists('holds', product('Fund')), exists('holds', product('WealthProduct'))) },
+    `EXISTS ${holdings('1', classes('Fund', 'WealthProduct'))}`,
+  ],
+  [
+    '风险等级不低于 5 级，或近 30 天内电话触达不少于 3 次，或持有基金，或近 3 个整月的月日均资产平均不低于 500,000 元',
+    { when: any(is('riskLevel', '>=', 5), { count: { ...phoneWithin(30), op: '>=', value: 3 } }, exists('holds', product('Fund')), { avg: { ...recentAum, op: '>=', value: 500_000 } }) },
+    `c.risk_level >= 5 OR ${calls(30)} >= 3 OR EXISTS ${holdings('1', classes('Fund'))} OR ${averageAum} >= 500000`,
+  ],
+  [
+    '（风险等级为 1 级，且年龄低于 30 周岁），或（未持有基金，且活期存款的持有金额合计不低于 200,000 元）',
+    { when: any(all(is('riskLevel', '=', 1), is('age', '<', 30)), all(notExists('holds', product('Fund')), { sum: { ...demand, op: '>=', value: 200_000 } })) },
+    `(c.risk_level = 1 AND ${AGE} < 30) OR (NOT EXISTS ${holdings('1', classes('Fund'))} AND ${demandTotal} >= 200000)`,
+  ],
+  // 客群，含引用别的客群的客群
+  [`属于${PAYROLL}`, when({ is_a: 'PayrollCustomer' }), payroll],
+  [`属于${AFFLUENT}，或风险等级不低于 5 级`, { when: any({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 5)) }, `${affluent} OR c.risk_level >= 5`],
+  [
+    `属于${PAYROLL}，或近 30 天内电话触达为 0 次`, { when: any({ is_a: 'PayrollCustomer' }, { count: { ...phoneWithin(30), op: '=', value: 0 } }) },
+    `${payroll} OR ${calls(30)} = 0`,
+  ],
+  [`属于${ACTIVE}`, when({ is_a: 'ActiveConservativeCustomer' }), active],
+  // 策略写的是排除条件，回读和 SQL 都是取反之后的准入条件。缺数据的不放行
+  ['未谢绝营销', unless(is('marketingOptOut', '=', true)), 'NOT c.marketing_opt_out'],
+  ['风险等级不低于 4 级', unless({ path: 'riskLevel', op: '<', value_from: 'campaign.minRiskLevel' }), 'c.risk_level >= 4'],
+  ['风险等级低于 1 级或高于 2 级', unless(is('riskLevel', 'between', [1, 2])), 'c.risk_level NOT BETWEEN 1 AND 2'],
+  ['风险等级不是 1、2 级之一', unless(is('riskLevel', 'in', [1, 2])), 'c.risk_level NOT IN (1, 2)'],
+  [
+    '年龄不低于 18 周岁；年龄不高于 60 周岁；近 30 天内电话触达少于 2 次',
+    unless(is('age', '<', 18), is('age', '>', 60), { count: { ...phoneWithin(30), op: '>=', value: 2 } }), `${AGE} BETWEEN 18 AND 60 AND ${calls(30)} < 2`,
+  ],
+  ['风险等级不为 1 级，或年龄低于 60 周岁', { unless: all(is('riskLevel', '=', 1), is('age', '>=', 60)) }, `c.risk_level <> 1 OR ${AGE} < 60`],
+  [
+    '未持有基金，或持有理财产品', { unless: all(exists('holds', product('Fund')), notExists('holds', product('WealthProduct'))) },
+    `NOT EXISTS ${holdings('1', classes('Fund'))} OR EXISTS ${holdings('1', classes('WealthProduct'))}`,
+  ],
+  ['近 3 个整月的月日均资产平均低于 500,000 元', unless({ avg: { ...recentAum, op: '>=', value: 500_000 } }), `${averageAum} < 500000`],
+  // “不属于某客群”是补集：缺数据的客户不属于客群，所以放行
+  [`不属于${PAYROLL}`, unless({ is_a: 'PayrollCustomer' }), `NOT ${payroll}`],
+  [`不属于${AFFLUENT}`, unless({ is_a: 'AffluentCustomer' }), `NOT ${affluent}`],
+  [`不属于${CONSERVATIVE}`, unless({ is_a: 'ConservativeCustomer' }), `NOT ${conservative}`],
+  [`不属于${ACTIVE}`, unless({ is_a: 'ActiveConservativeCustomer' }), `NOT ${active}`],
+  [`不属于${AFFLUENT}，或风险等级低于 4 级`, { unless: all({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 4)) }, `NOT ${affluent} OR c.risk_level < 4`],
+];
+
+// ---------- 每条写法当成一个活动，一起编译、一起装进自己的 Ontop ----------
+
+/** 只在这里用的两个客群，其中一个引用另一个。 */
+const EXTRA_SEGMENTS: [name: string, label: string, when: Group][] = [
+  ['ConservativeCustomer', '保守客户', all(is('riskLevel', '<=', 2))],
+  ['ActiveConservativeCustomer', '活跃保守客户', all(
+    { is_a: 'ConservativeCustomer' },
+    any(exists('hasTransaction', is('kind', '=', 'card_spend'), is('daysSinceTxn', '<', 30)), { count: { ...phoneWithin(30), op: '>=', value: 2 } }),
+  )],
+];
+
+function compileForms(semantics: Semantics) {
+  const files: Record<string, string> = {};
+  for (const name of readdirSync(join(ROOT, 'rules/segments'))) files[`rules/segments/${name}`] = readFileSync(join(ROOT, 'rules/segments', name), 'utf8');
+  const classTerms = new Map(semantics.vocabulary.classes);
+  for (const [name, label, group] of EXTRA_SEGMENTS) {
+    const definedIn = `rules/segments/${name}.yaml`;
+    classTerms.set(name, { ...classTerms.get('PayrollCustomer')!, name, label, definedIn });
+    files[definedIn] = stringify({ segment: name, version: 1, subject: 'Customer', when: group });
+  }
+  const campaigns = FORMS.map(([label, form], i): Campaign => {
+    const policy: Policy = { name: `Policy${i}`, label, appliesTo: 'Campaign', definedIn: `rules/policies/form${i}.yaml` };
+    // 只试策略的，活动口径写一条人人都满足的
+    const group = 'when' in form ? form.when : all(is('daysSinceOpen', '>=', 0));
+    const quoted = (items: Condition[]) => items.map((c) => ({ ...c, quote: '-' }));
+    if ('unless' in form) files[policy.definedIn] = stringify({ policy: policy.name, applies_to: 'Campaign', version: 1, subject: 'Customer', unless: form.unless });
+    files[`rules/campaigns/form${i}.yaml`] = stringify({
+      rule: `R-${i}`, campaign: `Form${i}`, version: 1, effective: { from: AS_OF, to: AS_OF }, subject: 'Customer',
+      when: 'all' in group ? { all: quoted(group.all) } : { any: quoted(group.any) }, source: { doc: '-', section: '-' },
+    });
+    return {
+      ...semantics.campaigns[0]!, name: `Form${i}`, label, minRiskLevel: 4, validFrom: AS_OF, validTo: AS_OF,
+      definedIn: `rules/campaigns/form${i}.yaml`, policies: 'unless' in form ? [policy] : [],
+    };
+  });
+  return compileRules(parseRules(files), {
+    ...semantics, campaigns, policies: campaigns.flatMap((c) => c.policies), vocabulary: { ...semantics.vocabulary, classes: classTerms },
+  });
+}
+
+const { ontop } = stackOn('-forms', { fuseki: 0, ontop: 38081, checker: 0 }, '');
+const directory = join(BUILD_DIR, 'forms');
+let db: Client;
+let drop: () => Promise<void>;
+let run: ActiveRun;
+
+beforeAll(async () => {
+  const semantics = await loadSemantics();
+  const { campaigns, files } = generate(compileForms(semantics), semantics.vocabulary.enumValues, AS_OF);
+  mkdirSync(directory, { recursive: true });
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(directory, name), content);
+  ({ db, drop } = await temporaryDatabase('forms_test', { customers: 10_000, seed: 7, asOf: AS_OF }));
+  await stopJava(ontop);
+  await startOntop(ontop, ONTOLOGY_DIR, directory, db.database);
+  run = { releaseId: 0, asOf: AS_OF, directory, endpoint: ontop.endpoint, campaigns };
+});
+afterAll(async () => {
+  await stopJava(ontop);
+  await drop();
+  rmSync(directory, { recursive: true });
+});
+
+/** 均匀取 n 个左右。 */
+const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(ids.length / n) === 0);
+
+test.each(FORMS.map(([readback, form, sql], i) => ({ readback, layer: 'when' in form ? 'eligibility' : 'policy', sql, name: `Form${i}` })))(
+  '$readback', async ({ readback, layer, sql, name }) => {
+    const manifest = run.campaigns.find((c) => c.campaign === name)!;
+    expect(manifest.conditions.filter((c) => c.layer === layer).map((c) => c.text).join('；')).toBe(readback);
+
+    const { rows } = await db.query<{ customer_id: string; expected: boolean }>(`SELECT customer_id, coalesce(${sql}, false) AS expected FROM customer c ORDER BY customer_id`);
+    const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
+    // 人人满足或者没人满足的用例，什么也对不出来
+    expect(inside.length).toBeGreaterThan(0);
+    expect(outside.length).toBeGreaterThan(0);
+
+    expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :suitableFor :${name} }`), inside, '规则');
+    expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');
+    const sampled = [...sample(inside, 10), ...sample(outside, 10)];
+    const suitable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).suitable);
+    expectSameCustomers(sampled.filter((_, i) => suitable[i]), sample(inside, 10), '证据查询');
+  },
+);

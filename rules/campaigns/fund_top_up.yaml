@@ -1,0 +1,21 @@
+rule: R-18
+campaign: FundTopUp
+version: 1
+effective: {from: 2026-12-20, to: 2027-03-20}
+subject: Customer
+when:
+  all:
+    - exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: Fund}
+      quote: "已经持有基金"
+    - not_exists:
+        link: hasTransaction
+        where:
+          all:
+            - {path: kind, op: "=", value: fund_purchase}
+            - {path: daysSinceTxn, op: "<", value: 90}
+      quote: "最近 90 天内没有做过基金申购"
+source: {doc: campaign_docs/fund_top_up.md, section: "二、目标客群"}

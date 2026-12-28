@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { PG } from '../config.ts';
 
@@ -8,4 +9,9 @@ export async function connect(database = PG.database): Promise<pg.Client> {
   const client = new pg.Client({ ...PG, database });
   await client.connect();
   return client;
+}
+
+/** 建运行数据的表，已经有的不动。 */
+export async function createAppTables(client: pg.Client): Promise<void> {
+  await client.query(readFileSync(new URL('app.sql', import.meta.url), 'utf8'));
 }

@@ -1,0 +1,10 @@
+rule: R-12
+campaign: PensionWeek
+version: 1
+effective: {from: 2026-12-01, to: 2027-01-31}
+subject: Customer
+when:
+  all:
+    - {path: age, op: ">=", value: 55, quote: "年满 55 周岁"}
+    - {is_a: NearMaturityTimeDepositCustomer, quote: "名下定期存款将在 30 天内到期"}
+source: {doc: campaign_docs/pension_week.md, section: "二、目标客群"}

@@ -1,0 +1,2003 @@
+{
+ "vocabulary": {
+  "classes": {
+   "map": [
+    [
+     "AffluentCustomer",
+     {
+      "name": "AffluentCustomer",
+      "label": "财富客户",
+      "synonyms": [
+       "财富级客户"
+      ],
+      "comment": "近 3 个整月的月日均资产，平均不低于 50 万元。",
+      "unit": null,
+      "ancestors": [
+       "AffluentCustomer",
+       "Customer"
+      ],
+      "descendants": [
+       "AffluentCustomer"
+      ],
+      "definedIn": "rules/segments/affluent.yaml"
+     }
+    ],
+    [
+     "Campaign",
+     {
+      "name": "Campaign",
+      "label": "营销活动",
+      "synonyms": [
+       "活动"
+      ],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign"
+      ],
+      "descendants": [
+       "Campaign",
+       "CardCampaign",
+       "DepositCampaign",
+       "FundCampaign",
+       "PensionCampaign",
+       "ServiceCampaign",
+       "WealthCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "CardCampaign",
+     {
+      "name": "CardCampaign",
+      "label": "信用卡类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "CardCampaign"
+      ],
+      "descendants": [
+       "CardCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Contact",
+     {
+      "name": "Contact",
+      "label": "触达记录",
+      "synonyms": [
+       "营销触达"
+      ],
+      "comment": null,
+      "unit": "次",
+      "ancestors": [
+       "Contact"
+      ],
+      "descendants": [
+       "Contact"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "CreditCard",
+     {
+      "name": "CreditCard",
+      "label": "信用卡",
+      "synonyms": [
+       "贷记卡"
+      ],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "CreditCard",
+       "Product"
+      ],
+      "descendants": [
+       "CreditCard"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Customer",
+     {
+      "name": "Customer",
+      "label": "客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Customer"
+      ],
+      "descendants": [
+       "AffluentCustomer",
+       "Customer",
+       "NearMaturityTimeDepositCustomer",
+       "PayrollCustomer"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "DemandDeposit",
+     {
+      "name": "DemandDeposit",
+      "label": "活期存款",
+      "synonyms": [
+       "活期"
+      ],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "DemandDeposit",
+       "Product"
+      ],
+      "descendants": [
+       "DemandDeposit"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "DepositCampaign",
+     {
+      "name": "DepositCampaign",
+      "label": "存款类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "DepositCampaign"
+      ],
+      "descendants": [
+       "DepositCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Fund",
+     {
+      "name": "Fund",
+      "label": "基金",
+      "synonyms": [
+       "公募基金"
+      ],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Fund",
+       "Product"
+      ],
+      "descendants": [
+       "Fund"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "FundCampaign",
+     {
+      "name": "FundCampaign",
+      "label": "基金类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "FundCampaign",
+       "WealthCampaign"
+      ],
+      "descendants": [
+       "FundCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Holding",
+     {
+      "name": "Holding",
+      "label": "持有记录",
+      "synonyms": [],
+      "comment": "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。",
+      "unit": "笔",
+      "ancestors": [
+       "Holding"
+      ],
+      "descendants": [
+       "Holding"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "InstallmentDeposit",
+     {
+      "name": "InstallmentDeposit",
+      "label": "零存整取",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "InstallmentDeposit",
+       "Product",
+       "TimeDeposit"
+      ],
+      "descendants": [
+       "InstallmentDeposit"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "LumpSumDeposit",
+     {
+      "name": "LumpSumDeposit",
+      "label": "整存整取",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "LumpSumDeposit",
+       "Product",
+       "TimeDeposit"
+      ],
+      "descendants": [
+       "LumpSumDeposit"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "MonthlyAsset",
+     {
+      "name": "MonthlyAsset",
+      "label": "月资产记录",
+      "synonyms": [],
+      "comment": null,
+      "unit": "个月",
+      "ancestors": [
+       "MonthlyAsset"
+      ],
+      "descendants": [
+       "MonthlyAsset"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "NearMaturityTimeDepositCustomer",
+     {
+      "name": "NearMaturityTimeDepositCustomer",
+      "label": "临期定存客户",
+      "synonyms": [
+       "定期存款即将到期的客户"
+      ],
+      "comment": "持有 30 天内到期的定期存款。",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "NearMaturityTimeDepositCustomer"
+      ],
+      "descendants": [
+       "NearMaturityTimeDepositCustomer"
+      ],
+      "definedIn": "rules/segments/near_maturity_time_deposit.yaml"
+     }
+    ],
+    [
+     "PayrollCustomer",
+     {
+      "name": "PayrollCustomer",
+      "label": "代发工资客户",
+      "synonyms": [
+       "代发客户"
+      ],
+      "comment": "近 60 天有代发工资入账。",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "PayrollCustomer"
+      ],
+      "descendants": [
+       "PayrollCustomer"
+      ],
+      "definedIn": "rules/segments/payroll.yaml"
+     }
+    ],
+    [
+     "PensionCampaign",
+     {
+      "name": "PensionCampaign",
+      "label": "养老类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "PensionCampaign",
+       "WealthCampaign"
+      ],
+      "descendants": [
+       "PensionCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Policy",
+     {
+      "name": "Policy",
+      "label": "类级策略",
+      "synonyms": [
+       "策略"
+      ],
+      "comment": "挂在活动类上的排除条件，对这个类和它的子类下的所有活动生效。",
+      "unit": null,
+      "ancestors": [
+       "Policy"
+      ],
+      "descendants": [
+       "Policy"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Product",
+     {
+      "name": "Product",
+      "label": "产品",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Product"
+      ],
+      "descendants": [
+       "CreditCard",
+       "DemandDeposit",
+       "Fund",
+       "InstallmentDeposit",
+       "LumpSumDeposit",
+       "Product",
+       "TimeDeposit",
+       "WealthProduct"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "ServiceCampaign",
+     {
+      "name": "ServiceCampaign",
+      "label": "服务类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "ServiceCampaign"
+      ],
+      "descendants": [
+       "ServiceCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "TimeDeposit",
+     {
+      "name": "TimeDeposit",
+      "label": "定期存款",
+      "synonyms": [
+       "定存",
+       "定期"
+      ],
+      "comment": "大额存单直接归在这一类，不属于下面两个子类。",
+      "unit": null,
+      "ancestors": [
+       "Product",
+       "TimeDeposit"
+      ],
+      "descendants": [
+       "InstallmentDeposit",
+       "LumpSumDeposit",
+       "TimeDeposit"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Transaction",
+     {
+      "name": "Transaction",
+      "label": "交易流水",
+      "synonyms": [
+       "交易",
+       "流水"
+      ],
+      "comment": null,
+      "unit": "笔",
+      "ancestors": [
+       "Transaction"
+      ],
+      "descendants": [
+       "Transaction"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "WealthCampaign",
+     {
+      "name": "WealthCampaign",
+      "label": "理财类活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Campaign",
+       "WealthCampaign"
+      ],
+      "descendants": [
+       "FundCampaign",
+       "PensionCampaign",
+       "WealthCampaign"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "WealthProduct",
+     {
+      "name": "WealthProduct",
+      "label": "理财产品",
+      "synonyms": [
+       "理财"
+      ],
+      "comment": null,
+      "unit": null,
+      "ancestors": [
+       "Product",
+       "WealthProduct"
+      ],
+      "descendants": [
+       "WealthProduct"
+      ],
+      "definedIn": null
+     }
+    ]
+   ]
+  },
+  "properties": {
+   "map": [
+    [
+     "age",
+     {
+      "name": "age",
+      "label": "年龄",
+      "synonyms": [
+       "周岁"
+      ],
+      "comment": null,
+      "unit": "周岁",
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "birthDate",
+       "by": "yearsSince"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "amount",
+     {
+      "name": "amount",
+      "label": "持有金额",
+      "synonyms": [
+       "余额"
+      ],
+      "comment": "存款是余额，理财和基金是持有金额，信用卡是授信额度。",
+      "unit": "元",
+      "kind": "data",
+      "domain": "Holding",
+      "range": "xsd:decimal",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appliesTo",
+     {
+      "name": "appliesTo",
+      "label": "适用的活动类",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Policy",
+      "range": null,
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "assetOf",
+     {
+      "name": "assetOf",
+      "label": "资产所属客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "MonthlyAsset",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "avgAum",
+     {
+      "name": "avgAum",
+      "label": "月日均资产",
+      "synonyms": [
+       "日均资产"
+      ],
+      "comment": "当月日均资产，信用卡额度不算在内。",
+      "unit": "元",
+      "kind": "data",
+      "domain": "MonthlyAsset",
+      "range": "xsd:decimal",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "benefit",
+     {
+      "name": "benefit",
+      "label": "活动权益",
+      "synonyms": [
+       "权益"
+      ],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": null,
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "birthDate",
+     {
+      "name": "birthDate",
+      "label": "出生日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "channel",
+     {
+      "name": "channel",
+      "label": "触达渠道",
+      "synonyms": [
+       "渠道"
+      ],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Contact",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": "{}触达"
+     }
+    ],
+    [
+     "contactDate",
+     {
+      "name": "contactDate",
+      "label": "触达日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Contact",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "contactOf",
+     {
+      "name": "contactOf",
+      "label": "触达对象",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Contact",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "daysSinceContact",
+     {
+      "name": "daysSinceContact",
+      "label": "距触达天数",
+      "synonyms": [],
+      "comment": null,
+      "unit": "天",
+      "kind": "data",
+      "domain": "Contact",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "contactDate",
+       "by": "daysSince"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "daysSinceOpen",
+     {
+      "name": "daysSinceOpen",
+      "label": "开户天数",
+      "synonyms": [],
+      "comment": null,
+      "unit": "天",
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "openDate",
+       "by": "daysSince"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "daysSinceTxn",
+     {
+      "name": "daysSinceTxn",
+      "label": "距交易天数",
+      "synonyms": [],
+      "comment": null,
+      "unit": "天",
+      "kind": "data",
+      "domain": "Transaction",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "txnDate",
+       "by": "daysSince"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "daysToMaturity",
+     {
+      "name": "daysToMaturity",
+      "label": "距到期天数",
+      "synonyms": [],
+      "comment": null,
+      "unit": "天",
+      "kind": "data",
+      "domain": "Holding",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "maturityDate",
+       "by": "daysUntil"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "exclusiveGroup",
+     {
+      "name": "exclusiveGroup",
+      "label": "互斥组",
+      "synonyms": [],
+      "comment": "同一组的活动，一次只推荐排在最前的一个。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "hasContact",
+     {
+      "name": "hasContact",
+      "label": "有触达记录",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Contact",
+      "inverseOf": "contactOf",
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "hasMonthlyAsset",
+     {
+      "name": "hasMonthlyAsset",
+      "label": "有月资产记录",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "MonthlyAsset",
+      "inverseOf": "assetOf",
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "hasTransaction",
+     {
+      "name": "hasTransaction",
+      "label": "有交易",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Transaction",
+      "inverseOf": "transactionOf",
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "heldBy",
+     {
+      "name": "heldBy",
+      "label": "持有人",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Holding",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "holds",
+     {
+      "name": "holds",
+      "label": "持有",
+      "synonyms": [
+       "名下有"
+      ],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Holding",
+      "inverseOf": "heldBy",
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "kind",
+     {
+      "name": "kind",
+      "label": "交易种类",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Transaction",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": "{}"
+     }
+    ],
+    [
+     "mandatoryDisclosure",
+     {
+      "name": "mandatoryDisclosure",
+      "label": "必须披露语",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": null,
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "marketingOptOut",
+     {
+      "name": "marketingOptOut",
+      "label": "谢绝营销",
+      "synonyms": [
+       "拒绝营销",
+       "营销免打扰"
+      ],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:boolean",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "maturityDate",
+     {
+      "name": "maturityDate",
+      "label": "到期日",
+      "synonyms": [],
+      "comment": "活期、基金、信用卡没有到期日，为空。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Holding",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "minRiskLevel",
+     {
+      "name": "minRiskLevel",
+      "label": "最低风险等级",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "month",
+     {
+      "name": "month",
+      "label": "月份",
+      "synonyms": [],
+      "comment": "记为当月 1 日。",
+      "unit": null,
+      "kind": "data",
+      "domain": "MonthlyAsset",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "monthsAgo",
+     {
+      "name": "monthsAgo",
+      "label": "距今整月数",
+      "synonyms": [],
+      "comment": "上个月是 1。",
+      "unit": "个月",
+      "kind": "data",
+      "domain": "MonthlyAsset",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "month",
+       "by": "monthsSince"
+      },
+      "recordName": null
+     }
+    ],
+    [
+     "ofProduct",
+     {
+      "name": "ofProduct",
+      "label": "所持产品",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Holding",
+      "range": "Product",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": "{}"
+     }
+    ],
+    [
+     "openDate",
+     {
+      "name": "openDate",
+      "label": "开户日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "priority",
+     {
+      "name": "priority",
+      "label": "优先级",
+      "synonyms": [],
+      "comment": "数字大的排前面。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "riskLevel",
+     {
+      "name": "riskLevel",
+      "label": "风险等级",
+      "synonyms": [
+       "风险承受能力",
+       "风险测评等级"
+      ],
+      "comment": "1 级最保守，5 级最激进。没有做过测评的客户为空。",
+      "unit": "级",
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "suitableFor",
+     {
+      "name": "suitableFor",
+      "label": "适合的活动",
+      "synonyms": [],
+      "comment": "由规则推出，这里只做声明。",
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "transactionOf",
+     {
+      "name": "transactionOf",
+      "label": "交易客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Transaction",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "txnAmount",
+     {
+      "name": "txnAmount",
+      "label": "交易金额",
+      "synonyms": [],
+      "comment": null,
+      "unit": "元",
+      "kind": "data",
+      "domain": "Transaction",
+      "range": "xsd:decimal",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "txnDate",
+     {
+      "name": "txnDate",
+      "label": "交易日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Transaction",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "validFrom",
+     {
+      "name": "validFrom",
+      "label": "开始日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "validTo",
+     {
+      "name": "validTo",
+      "label": "结束日期",
+      "synonyms": [],
+      "comment": "含当天。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ]
+   ]
+  },
+  "enumValues": [
+   {
+    "name": "AppChannel",
+    "label": "手机银行推送",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "channel",
+    "code": "app"
+   },
+   {
+    "name": "CardSpendTxn",
+    "label": "信用卡消费",
+    "synonyms": [
+     "刷卡消费"
+    ],
+    "comment": null,
+    "unit": null,
+    "property": "kind",
+    "code": "card_spend"
+   },
+   {
+    "name": "FundPurchaseTxn",
+    "label": "基金申购",
+    "synonyms": [
+     "申购基金"
+    ],
+    "comment": null,
+    "unit": null,
+    "property": "kind",
+    "code": "fund_purchase"
+   },
+   {
+    "name": "PayrollTxn",
+    "label": "代发工资入账",
+    "synonyms": [
+     "代发工资",
+     "工资入账"
+    ],
+    "comment": null,
+    "unit": null,
+    "property": "kind",
+    "code": "payroll"
+   },
+   {
+    "name": "PhoneChannel",
+    "label": "电话",
+    "synonyms": [
+     "外呼",
+     "电话外呼"
+    ],
+    "comment": null,
+    "unit": null,
+    "property": "channel",
+    "code": "phone"
+   },
+   {
+    "name": "SmsChannel",
+    "label": "短信",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "channel",
+    "code": "sms"
+   },
+   {
+    "name": "TransferTxn",
+    "label": "转账",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "kind",
+    "code": "transfer"
+   }
+  ]
+ },
+ "constraints": [
+  {
+   "class": "Contact",
+   "property": "channel",
+   "required": true,
+   "oneOf": [
+    "app",
+    "phone",
+    "sms"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Contact",
+   "property": "contactDate",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Customer",
+   "property": "birthDate",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Customer",
+   "property": "marketingOptOut",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Customer",
+   "property": "openDate",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Customer",
+   "property": "riskLevel",
+   "required": false,
+   "oneOf": null,
+   "min": 1,
+   "max": 5
+  },
+  {
+   "class": "Holding",
+   "property": "amount",
+   "required": true,
+   "oneOf": null,
+   "min": 0,
+   "max": null
+  },
+  {
+   "class": "Holding",
+   "property": "maturityDate",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "MonthlyAsset",
+   "property": "avgAum",
+   "required": true,
+   "oneOf": null,
+   "min": 0,
+   "max": null
+  },
+  {
+   "class": "MonthlyAsset",
+   "property": "month",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Transaction",
+   "property": "kind",
+   "required": true,
+   "oneOf": [
+    "card_spend",
+    "fund_purchase",
+    "payroll",
+    "transfer"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Transaction",
+   "property": "txnAmount",
+   "required": true,
+   "oneOf": null,
+   "min": 0,
+   "max": null
+  },
+  {
+   "class": "Transaction",
+   "property": "txnDate",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  }
+ ],
+ "bindings": [
+  {
+   "class": "MonthlyAsset",
+   "table": "asset_monthly",
+   "columns": {
+    "map": [
+     [
+      "avgAum",
+      "avg_aum"
+     ],
+     [
+      "month",
+      "month"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "assetOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Contact",
+   "table": "contact",
+   "columns": {
+    "map": [
+     [
+      "channel",
+      "channel"
+     ],
+     [
+      "contactDate",
+      "contact_date"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "contactOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Customer",
+   "table": "customer",
+   "columns": {
+    "map": [
+     [
+      "birthDate",
+      "birth_date"
+     ],
+     [
+      "marketingOptOut",
+      "marketing_opt_out"
+     ],
+     [
+      "openDate",
+      "open_date"
+     ],
+     [
+      "riskLevel",
+      "risk_level"
+     ]
+    ]
+   },
+   "links": {
+    "map": []
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Holding",
+   "table": "holding",
+   "columns": {
+    "map": [
+     [
+      "amount",
+      "amount"
+     ],
+     [
+      "maturityDate",
+      "maturity_date"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "heldBy",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ],
+     [
+      "ofProduct",
+      "https://example.org/bank-marketing/product/{product_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Product",
+   "table": "product",
+   "columns": {
+    "map": []
+   },
+   "links": {
+    "map": []
+   },
+   "classColumn": "product_class"
+  },
+  {
+   "class": "Transaction",
+   "table": "txn",
+   "columns": {
+    "map": [
+     [
+      "kind",
+      "kind"
+     ],
+     [
+      "txnAmount",
+      "amount"
+     ],
+     [
+      "txnDate",
+      "txn_date"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "transactionOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  }
+ ],
+ "campaigns": [
+  {
+   "name": "AffluentWealthInvite",
+   "label": "财富客户专属理财",
+   "class": "WealthCampaign",
+   "minRiskLevel": 3,
+   "benefit": "开放财富客户专属理财产品的认购额度，并配备专属客户经理",
+   "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
+   "priority": 88,
+   "exclusiveGroup": null,
+   "validFrom": "2026-12-01",
+   "validTo": "2027-02-28",
+   "definedIn": "rules/campaigns/affluent_wealth_invite.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "CardInstallment",
+   "label": "账单分期优惠",
+   "class": "CardCampaign",
+   "minRiskLevel": null,
+   "benefit": "账单分期 6 期及以上，分期利息七折",
+   "mandatoryDisclosure": "分期会产生利息，折算的年化利率以办理页面展示为准，请理性消费、按时还款。",
+   "priority": 45,
+   "exclusiveGroup": "card_spending",
+   "validFrom": "2026-12-01",
+   "validTo": "2027-01-31",
+   "definedIn": "rules/campaigns/card_installment.yaml",
+   "policies": [
+    {
+     "name": "CardContactPolicy",
+     "label": "信用卡类年龄限制和频控",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "CardReactivation",
+   "label": "信用卡消费唤醒",
+   "class": "CardCampaign",
+   "minRiskLevel": null,
+   "benefit": "活动期内消费满 3 笔，赠送 20 元刷卡金",
+   "mandatoryDisclosure": "请理性消费、按时还款。",
+   "priority": 40,
+   "exclusiveGroup": null,
+   "validFrom": "2026-11-15",
+   "validTo": "2027-02-15",
+   "definedIn": "rules/campaigns/card_reactivation.yaml",
+   "policies": [
+    {
+     "name": "CardContactPolicy",
+     "label": "信用卡类年龄限制和频控",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "DormantWakeup",
+   "label": "睡眠客户唤醒",
+   "class": "ServiceCampaign",
+   "minRiskLevel": null,
+   "benefit": "重新登录手机银行并完成一笔转账，赠送 10 元话费",
+   "mandatoryDisclosure": null,
+   "priority": 30,
+   "exclusiveGroup": null,
+   "validFrom": "2026-11-01",
+   "validTo": "2027-04-30",
+   "definedIn": "rules/campaigns/dormant_wakeup.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "FirstCardOffer",
+   "label": "首卡礼遇",
+   "class": "CardCampaign",
+   "minRiskLevel": null,
+   "benefit": "首次申办信用卡，核卡后 30 天内消费一笔，赠送 100 元刷卡金",
+   "mandatoryDisclosure": "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。",
+   "priority": 62,
+   "exclusiveGroup": null,
+   "validFrom": "2026-09-01",
+   "validTo": "2027-02-28",
+   "definedIn": "rules/campaigns/first_card_offer.yaml",
+   "policies": [
+    {
+     "name": "CardContactPolicy",
+     "label": "信用卡类年龄限制和频控",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "FrequentSpenderCashback",
+   "label": "高频消费返现",
+   "class": "CardCampaign",
+   "minRiskLevel": null,
+   "benefit": "当月信用卡消费每满 10 笔返现 10 元，每月最高 50 元",
+   "mandatoryDisclosure": "请理性消费、按时还款。",
+   "priority": 45,
+   "exclusiveGroup": "card_spending",
+   "validFrom": "2026-12-01",
+   "validTo": "2026-12-31",
+   "definedIn": "rules/campaigns/frequent_spender_cashback.yaml",
+   "policies": [
+    {
+     "name": "CardContactPolicy",
+     "label": "信用卡类年龄限制和频控",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "FundAutoInvest",
+   "label": "基金定投启航",
+   "class": "FundCampaign",
+   "minRiskLevel": 3,
+   "benefit": "新开基金定投计划，前 3 期申购费一折",
+   "mandatoryDisclosure": "基金有风险，投资须谨慎；定投不能规避基金投资固有的风险，也不保证获得收益。",
+   "priority": 50,
+   "exclusiveGroup": null,
+   "validFrom": "2026-12-01",
+   "validTo": "2027-06-30",
+   "definedIn": "rules/campaigns/fund_auto_invest.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "FundTopUp",
+   "label": "基金加仓季",
+   "class": "FundCampaign",
+   "minRiskLevel": 3,
+   "benefit": "再次申购指定基金，申购费一折",
+   "mandatoryDisclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+   "priority": 55,
+   "exclusiveGroup": null,
+   "validFrom": "2026-12-20",
+   "validTo": "2027-03-20",
+   "definedIn": "rules/campaigns/fund_top_up.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "IdleCashToWealth",
+   "label": "活期闲钱理财",
+   "class": "WealthCampaign",
+   "minRiskLevel": 2,
+   "benefit": "首次购买指定现金管理类理财产品满 1 万元，赠送 30 元立减金",
+   "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
+   "priority": 70,
+   "exclusiveGroup": "idle_cash",
+   "validFrom": "2026-12-15",
+   "validTo": "2027-02-28",
+   "definedIn": "rules/campaigns/idle_cash_to_wealth.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "LargeCertificate",
+   "label": "大额存单专享",
+   "class": "DepositCampaign",
+   "minRiskLevel": null,
+   "benefit": "优先预约本期大额存单额度，20 万元起购",
+   "mandatoryDisclosure": "大额存单额度有限，利率以购买当日公示为准。",
+   "priority": 78,
+   "exclusiveGroup": "idle_cash",
+   "validFrom": "2026-12-10",
+   "validTo": "2027-01-20",
+   "definedIn": "rules/campaigns/large_certificate.yaml",
+   "policies": [
+    {
+     "name": "DepositContactPolicy",
+     "label": "存款类频控",
+     "appliesTo": "DepositCampaign",
+     "definedIn": "rules/policies/deposit_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "NewCustomerDeposit",
+   "label": "新客存款礼",
+   "class": "DepositCampaign",
+   "minRiskLevel": null,
+   "benefit": "首次存入定期存款满 5 万元，赠送 100 元立减金",
+   "mandatoryDisclosure": null,
+   "priority": 60,
+   "exclusiveGroup": "first_time_deposit",
+   "validFrom": "2026-07-01",
+   "validTo": "2027-06-30",
+   "definedIn": "rules/campaigns/new_customer_deposit.yaml",
+   "policies": [
+    {
+     "name": "DepositContactPolicy",
+     "label": "存款类频控",
+     "appliesTo": "DepositCampaign",
+     "definedIn": "rules/policies/deposit_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "PayrollBenefits",
+   "label": "代发客户权益包",
+   "class": "ServiceCampaign",
+   "minRiskLevel": null,
+   "benefit": "每月 3 笔跨行转账免手续费，每季度领取一张观影券",
+   "mandatoryDisclosure": null,
+   "priority": 35,
+   "exclusiveGroup": null,
+   "validFrom": "2026-01-01",
+   "validTo": "2026-12-31",
+   "definedIn": "rules/campaigns/payroll_benefits.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "PayrollTimeDeposit",
+   "label": "代发客户定存加息",
+   "class": "DepositCampaign",
+   "minRiskLevel": null,
+   "benefit": "新存一年期定期存款，利率在挂牌利率基础上加 0.10 个百分点",
+   "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
+   "priority": 65,
+   "exclusiveGroup": "first_time_deposit",
+   "validFrom": "2026-12-01",
+   "validTo": "2027-03-31",
+   "definedIn": "rules/campaigns/payroll_time_deposit.yaml",
+   "policies": [
+    {
+     "name": "DepositContactPolicy",
+     "label": "存款类频控",
+     "appliesTo": "DepositCampaign",
+     "definedIn": "rules/policies/deposit_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "PensionAccountGift",
+   "label": "个人养老金开户礼",
+   "class": "PensionCampaign",
+   "minRiskLevel": 2,
+   "benefit": "首次开立个人养老金资金账户并缴存满 1,000 元，赠送 50 元立减金",
+   "mandatoryDisclosure": "个人养老金资金账户封闭运行，达到国家规定的领取条件前不能提前支取；投资产品不保证本金和收益。",
+   "priority": 75,
+   "exclusiveGroup": null,
+   "validFrom": "2026-11-01",
+   "validTo": "2027-03-31",
+   "definedIn": "rules/campaigns/pension_account_gift.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "PensionWeek",
+   "label": "养老理财体验周",
+   "class": "PensionCampaign",
+   "minRiskLevel": 2,
+   "benefit": "认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询",
+   "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
+   "priority": 90,
+   "exclusiveGroup": "maturing_deposit",
+   "validFrom": "2026-12-01",
+   "validTo": "2027-01-31",
+   "definedIn": "rules/campaigns/pension_week.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "PlatinumUpgrade",
+   "label": "白金卡升级",
+   "class": "CardCampaign",
+   "minRiskLevel": null,
+   "benefit": "免费升级白金信用卡，首年免年费，并享 6 次机场贵宾厅",
+   "mandatoryDisclosure": "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。",
+   "priority": 68,
+   "exclusiveGroup": null,
+   "validFrom": "2026-12-01",
+   "validTo": "2027-05-31",
+   "definedIn": "rules/campaigns/platinum_upgrade.yaml",
+   "policies": [
+    {
+     "name": "CardContactPolicy",
+     "label": "信用卡类年龄限制和频控",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "SeniorDepositCare",
+   "label": "长辈存款关怀",
+   "class": "DepositCampaign",
+   "minRiskLevel": null,
+   "benefit": "到网点办理存取款优先叫号，并赠送一次防诈骗知识讲座名额",
+   "mandatoryDisclosure": null,
+   "priority": 58,
+   "exclusiveGroup": null,
+   "validFrom": "2026-10-15",
+   "validTo": "2027-01-31",
+   "definedIn": "rules/campaigns/senior_deposit_care.yaml",
+   "policies": [
+    {
+     "name": "DepositContactPolicy",
+     "label": "存款类频控",
+     "appliesTo": "DepositCampaign",
+     "definedIn": "rules/policies/deposit_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "TimeDepositRenewal",
+   "label": "定期到期续存礼",
+   "class": "DepositCampaign",
+   "minRiskLevel": null,
+   "benefit": "到期后续存一年及以上定期存款，每满 1 万元赠送 500 积分",
+   "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
+   "priority": 80,
+   "exclusiveGroup": "maturing_deposit",
+   "validFrom": "2026-10-01",
+   "validTo": "2027-09-30",
+   "definedIn": "rules/campaigns/time_deposit_renewal.yaml",
+   "policies": [
+    {
+     "name": "DepositContactPolicy",
+     "label": "存款类频控",
+     "appliesTo": "DepositCampaign",
+     "definedIn": "rules/policies/deposit_campaign.yaml"
+    },
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "WealthCheckup",
+   "label": "财富体检",
+   "class": "ServiceCampaign",
+   "minRiskLevel": null,
+   "benefit": "由理财经理提供一次免费的资产配置分析",
+   "mandatoryDisclosure": null,
+   "priority": 52,
+   "exclusiveGroup": null,
+   "validFrom": "2026-12-01",
+   "validTo": "2027-02-28",
+   "definedIn": "rules/campaigns/wealth_checkup.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    }
+   ]
+  },
+  {
+   "name": "WealthMaturityRenewal",
+   "label": "理财到期续接",
+   "class": "WealthCampaign",
+   "minRiskLevel": 2,
+   "benefit": "到期后 7 天内续购指定理财产品，认购费五折",
+   "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
+   "priority": 85,
+   "exclusiveGroup": null,
+   "validFrom": "2026-10-01",
+   "validTo": "2027-03-31",
+   "definedIn": "rules/campaigns/wealth_maturity_renewal.yaml",
+   "policies": [
+    {
+     "name": "MarketingOptOutPolicy",
+     "label": "谢绝营销的客户不触达",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
+     "name": "WealthContactPolicy",
+     "label": "理财类适当性和频控",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_campaign.yaml"
+    }
+   ]
+  }
+ ],
+ "policies": [
+  {
+   "name": "CardContactPolicy",
+   "label": "信用卡类年龄限制和频控",
+   "appliesTo": "CardCampaign",
+   "definedIn": "rules/policies/card_campaign.yaml"
+  },
+  {
+   "name": "DepositContactPolicy",
+   "label": "存款类频控",
+   "appliesTo": "DepositCampaign",
+   "definedIn": "rules/policies/deposit_campaign.yaml"
+  },
+  {
+   "name": "MarketingOptOutPolicy",
+   "label": "谢绝营销的客户不触达",
+   "appliesTo": "Campaign",
+   "definedIn": "rules/policies/campaign.yaml"
+  },
+  {
+   "name": "WealthContactPolicy",
+   "label": "理财类适当性和频控",
+   "appliesTo": "WealthCampaign",
+   "definedIn": "rules/policies/wealth_campaign.yaml"
+  }
+ ]
+}

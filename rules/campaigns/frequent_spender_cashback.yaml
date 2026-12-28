@@ -1,0 +1,17 @@
+rule: R-28
+campaign: FrequentSpenderCashback
+version: 1
+effective: {from: 2026-12-01, to: 2026-12-31}
+subject: Customer
+when:
+  all:
+    - count:
+        link: hasTransaction
+        where:
+          all:
+            - {path: kind, op: "=", value: card_spend}
+            - {path: daysSinceTxn, op: "<", value: 30}
+        op: ">="
+        value: 5
+      quote: "最近 30 天信用卡消费达到 5 笔"
+source: {doc: campaign_docs/frequent_spender_cashback.md, section: "二、目标客群"}
