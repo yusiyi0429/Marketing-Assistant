@@ -1,0 +1,68 @@
+{
+  "campaign": {
+    "name": "CardCommute",
+    "class": "CardCampaign",
+    "label": "刷卡通勤礼",
+    "validFrom": "2027-01-01",
+    "validTo": "2027-03-31",
+    "minRiskLevel": null,
+    "benefit": "用信用卡乘坐地铁、公交，单笔立减 1 元，每月最高 20 元",
+    "mandatoryDisclosure": "请理性消费、按时还款。",
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "用信用卡乘坐地铁、公交，单笔立减 1 元，每月最高 20 元。",
+      "mandatoryDisclosure": "请理性消费、按时还款。"
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "exists": {
+            "link": "holds",
+            "where": {
+              "all": [
+                {
+                  "path": "ofProduct",
+                  "is_a": "CreditCard"
+                }
+              ]
+            }
+          },
+          "quote": "持有我行信用卡"
+        },
+        {
+          "count": {
+            "link": "hasTransaction",
+            "where": {
+              "all": [
+                {
+                  "path": "kind",
+                  "op": "=",
+                  "value": "card_spend"
+                },
+                {
+                  "path": "daysSinceTxn",
+                  "op": "<",
+                  "value": 30
+                }
+              ]
+            },
+            "op": ">=",
+            "value": 3
+          },
+          "quote": "最近 30 天信用卡消费不少于 3 笔"
+        },
+        {
+          "path": "age",
+          "op": "<=",
+          "value": 50,
+          "quote": "超过 50 周岁的客户另有专门的用卡活动，本次不邀请"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

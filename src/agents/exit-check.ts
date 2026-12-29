@@ -72,7 +72,7 @@ const squash = (text: string, digits: string) => text.replace(/[\s\p{P}]/gu, '')
 /** 说到这些，就是在说能得到什么。 */
 const GIVES = /[送赠免折返]|减金|加息|优惠|权益|优先预约|基础上加/;
 /** 对坐席说的“您”。提示词要求称呼坐席用“你”，模型有时还是会写“已经帮您记下”。 */
-const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
+export const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
 
 /**
  * 在介绍哪些活动：照着说了权益的；提到它的那句话在说能得到什么的；对客户说话（“您”）时提到的。
@@ -93,7 +93,7 @@ export function introduced(text: string, { campaigns }: Names): Offer[] {
 }
 
 /** 披露语要逐字在场，最后的标点不算：放在句子中间时，句号会写成分号。 */
-const discloses = (text: string, disclosure: string) => text.includes(disclosure.replace(/\p{P}$/u, ''));
+export const discloses = (text: string, disclosure: string) => text.includes(disclosure.replace(/\p{P}$/u, ''));
 type Undisclosed = { label: string; disclosure: string };
 const missing = ({ label, disclosure }: Undisclosed) => `介绍了“${label}”，没有把它的必须披露语写全：${disclosure}`;
 

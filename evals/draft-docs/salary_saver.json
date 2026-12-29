@@ -1,0 +1,61 @@
+{
+  "campaign": {
+    "name": "PaydaySaver",
+    "class": "DepositCampaign",
+    "label": "发薪日存一笔",
+    "validFrom": "2027-01-01",
+    "validTo": "2027-04-30",
+    "minRiskLevel": null,
+    "benefit": "活动期内每新存一笔 5,000 元及以上的定期存款，赠送 200 积分",
+    "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "活动期内每新存一笔 5,000 元及以上的定期存款，赠送 200 积分。",
+      "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。"
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "is_a": "PayrollCustomer",
+          "quote": "最近 60 天内有代发工资入账"
+        },
+        {
+          "path": "age",
+          "op": "between",
+          "value": [
+            22,
+            45
+          ],
+          "quote": "年龄在 22 至 45 周岁之间"
+        },
+        {
+          "count": {
+            "link": "hasContact",
+            "where": {
+              "all": [
+                {
+                  "path": "channel",
+                  "op": "=",
+                  "value": "phone"
+                },
+                {
+                  "path": "daysSinceContact",
+                  "op": "<",
+                  "value": 30
+                }
+              ]
+            },
+            "op": "<",
+            "value": 2
+          },
+          "quote": "近 30 天内已经电话联系过 2 次的客户，先不联系"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

@@ -1,0 +1,66 @@
+{
+  "campaign": {
+    "name": "EducationDeposit",
+    "class": "DepositCampaign",
+    "label": "教育金存款计划",
+    "validFrom": "2027-01-10",
+    "validTo": "2027-05-31",
+    "minRiskLevel": null,
+    "benefit": "新存三年期定期存款满 5 万元，赠送一次亲子阅读课名额",
+    "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "新存三年期定期存款满 5 万元，赠送一次亲子阅读课名额。",
+      "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。"
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "path": "age",
+          "op": "between",
+          "value": [
+            30,
+            50
+          ],
+          "quote": "30 至 50 周岁"
+        },
+        {
+          "sum": {
+            "link": "holds",
+            "path": "amount",
+            "where": {
+              "all": [
+                {
+                  "path": "ofProduct",
+                  "is_a": "DemandDeposit"
+                }
+              ]
+            },
+            "op": ">=",
+            "value": 50000
+          },
+          "quote": "名下活期存款合计在 5 万元及以上"
+        },
+        {
+          "not_exists": {
+            "link": "holds",
+            "where": {
+              "all": [
+                {
+                  "path": "ofProduct",
+                  "is_a": "WealthProduct"
+                }
+              ]
+            }
+          },
+          "quote": "名下已经有理财产品的客户，由理财经理另行联系，不在本次名单里"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

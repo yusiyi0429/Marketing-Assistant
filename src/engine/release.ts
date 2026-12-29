@@ -70,24 +70,29 @@ async function saveWorkingFiles(client: Client, names: Signatures | null, stack:
 
 const runDirectory = (stack: Stack, releaseId: number, asOf: string) => join(stack.releases, String(releaseId), asOf);
 
+/** 把一个发布展开成文件，按基准日生成规则、查询和清单。 */
+async function prepare(client: Client, releaseId: number, asOf: string, stack: Stack) {
+  assertDate(asOf);
+  const release = (await client.query<{ files: Files }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0];
+  if (!release) throw new Error(`没有发布 ${releaseId}，用 pnpm release:list 看有哪些`);
+  const directory = join(stack.releases, String(releaseId));
+  const ontology = join(directory, 'ontology');
+  writeFiles(directory, release.files);
+  const semantics = await readSemantics(stack, ontology);
+  const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
+  const generated = runDirectory(stack, releaseId, asOf);
+  rmSync(generated, { recursive: true, force: true });
+  writeFiles(generated, { ...files, 'manifest.json': JSON.stringify(campaigns, null, 2) });
+  return { ontology, generated, campaigns, semantics };
+}
+
 /** 切到某个发布和基准日。生成没有问题才停掉正在运行的 Fuseki 和 Ontop。 */
 export async function activate(client: Client, releaseId: number, asOf: string, stack = devStack): Promise<void> {
-  assertDate(asOf);
   await client.query('BEGIN');
   try {
     // 锁住这一行：正在跑的批量先跑完，新来的评估等切换完
     await client.query('SELECT FROM app.active_run FOR UPDATE');
-    const release = (await client.query<{ files: Files }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0];
-    if (!release) throw new Error(`没有发布 ${releaseId}，用 pnpm release:list 看有哪些`);
-    const directory = join(stack.releases, String(releaseId));
-    const ontology = join(directory, 'ontology');
-    writeFiles(directory, release.files);
-    const semantics = await readSemantics(stack, ontology);
-    const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
-    const generated = runDirectory(stack, releaseId, asOf);
-    rmSync(generated, { recursive: true, force: true });
-    writeFiles(generated, { ...files, 'manifest.json': JSON.stringify(campaigns, null, 2) });
-
+    const { ontology, generated } = await prepare(client, releaseId, asOf, stack);
     await Promise.all([stopJava(stack.fuseki), stopJava(stack.ontop)]);
     await Promise.all([startFuseki(stack.fuseki, ontology), startOntop(stack.ontop, ontology, generated, client.database)]);
     await client.query(
@@ -135,6 +140,20 @@ export async function activeRun(client: Client, stack = devStack): Promise<Activ
     ...current, directory, endpoint: stack.ontop.endpoint,
     campaigns: JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as ManifestCampaign[],
   };
+}
+
+/** 在 stack 上另起一个 Ontop 跑某个发布和基准日，做完就停。生效的发布不变，正在运行的进程不受影响。 */
+export async function temporaryRun<T>(
+  client: Client, releaseId: number, asOf: string, stack: Stack, work: (run: ActiveRun, semantics: Semantics) => Promise<T>,
+): Promise<T> {
+  const { ontology, generated, campaigns, semantics } = await prepare(client, releaseId, asOf, stack);
+  await stopJava(stack.ontop); // 上次要是中途被杀掉，留下的那个装的是别的发布
+  await startOntop(stack.ontop, ontology, generated, client.database);
+  try {
+    return await work({ releaseId, asOf, directory: generated, endpoint: stack.ontop.endpoint, campaigns }, semantics);
+  } finally {
+    await stopJava(stack.ontop);
+  }
 }
 
 /** 正在运行的发布里的全部文件。还没有生效过的发布时是空的。 */

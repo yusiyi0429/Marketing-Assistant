@@ -3,7 +3,7 @@
 import type { ChatCompletionFunctionTool } from 'openai/resources';
 import type { Client, Pool } from 'pg';
 import * as z from 'zod';
-import type { Results } from '../api.ts';
+import type { Recommendations, Results } from '../api.ts';
 import { evidence, ranking, recommendation, TOP_N, withRun } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
 import type { ActiveRun } from '../engine/release.ts';
@@ -16,8 +16,22 @@ type Context = { client: Client; session: Session; run: ActiveRun; semantics: Se
 type Tool<A, R> = { description: string; args: z.ZodType<A>; run: (args: A, context: Context) => Promise<R> };
 const tool = <A, R>(t: Tool<A, R>) => t;
 
-const factsOf = ({ semantics }: Context, name: string) => semantics.campaigns.find((c) => c.name === name)!;
-const labelOf = ({ run }: Context, name: string | null) => run.campaigns.find((c) => c.campaign === name)?.label ?? null;
+type Release = Pick<Context, 'run' | 'semantics'>;
+const factsOf = ({ semantics }: Release, name: string) => semantics.campaigns.find((c) => c.name === name)!;
+const labelOf = ({ run }: Release, name: string | null) => run.campaigns.find((c) => c.campaign === name)?.label ?? null;
+
+export type Card = Pick<Recommendations, 'items' | 'suppressed'>;
+/** 推荐卡片：引擎的推荐，加上权益和必须披露语。每次推荐存的是它，重放时再算一遍的也是它。 */
+export async function cardOf(release: Release, customerId: string, topN: number): Promise<Card> {
+  const { items, suppressed } = await recommendation(release.run, customerId, topN);
+  return {
+    items: items.map(({ campaign, label, rank, conditions }) => {
+      const { benefit, mandatoryDisclosure: disclosure } = factsOf(release, campaign);
+      return { campaign, label, rank, conditions, benefit, disclosure };
+    }),
+    suppressed: suppressed.map((s) => ({ ...s, by: labelOf(release, s.by) })),
+  };
+}
 
 /** 活动名是枚举，取自正在运行的发布。 */
 function toolsFor(campaigns: string[]) {
@@ -29,16 +43,11 @@ function toolsFor(campaigns: string[]) {
       args: z.strictObject({ top_n: z.int().min(1).max(campaigns.length).optional().describe(`最多推荐几个，不写就是 ${TOP_N} 个`) }),
       run: async ({ top_n: topN = TOP_N }, context): Promise<Results['recommend']> => {
         const { client, session, run } = context;
-        const { items, suppressed } = await recommendation(run, session.customerId, topN);
-        const shown = items.map(({ campaign: name, label, rank, conditions }) => {
-          const { benefit, mandatoryDisclosure: disclosure } = factsOf(context, name);
-          return { campaign: name, label, rank, conditions, benefit, disclosure };
-        });
-        const held = suppressed.map((s) => ({ ...s, by: labelOf(context, s.by) }));
+        const { items, suppressed } = await cardOf(context, session.customerId, topN);
         const { rows } = await client.query<Results['recommend']>(
           `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed) VALUES ($1, $2, $3, $4, $5, $6)
            RETURNING recommendation_id, as_of, release_id AS release, items, suppressed`,
-          [session.id, session.customerId, run.asOf, run.releaseId, JSON.stringify(shown), JSON.stringify(held)],
+          [session.id, session.customerId, run.asOf, run.releaseId, JSON.stringify(items), JSON.stringify(suppressed)],
         );
         return rows[0]!;
       },

@@ -63,9 +63,10 @@ async function expected(campaign: string, asOf: string): Promise<string[]> {
 const matchQuery = (directory: string, campaign: string) => readFileSync(join(directory, `${campaign}.match.rq`), 'utf8');
 
 describe('圈客结果', () => {
-  test.each(CAMPAIGNS)('%s：规则、独立查询、手写 SQL 圈出的人相同', async (campaign) => {
+  test.for(CAMPAIGNS)('%s：规则、独立查询、手写 SQL 圈出的人相同', async (campaign, { task }) => {
     const byRule = (await matches(batch.runId)).get(campaign) ?? [];
     const bySql = await expected(campaign, AS_OF);
+    task.meta.customers = bySql.length;
     expect(bySql.length).toBeGreaterThan(0);
     expect(batch.counts[campaign]).toBe(bySql.length);
     expectSameCustomers(byRule, bySql, '规则');

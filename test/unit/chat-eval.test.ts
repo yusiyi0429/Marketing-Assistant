@@ -1,0 +1,218 @@
+// 对话回归的判分：四类出口检查认不出来的毛病、一条回复的各项检查、用例本身写得对不对、报告里的合计。
+import { describe, expect, test } from 'vitest';
+import { AS_OF, CASES, type Turn } from '../../evals/chat-cases.ts';
+import { arabic, misplacedNumbers, segmentsSaid, toCustomer, unfounded, unknownHanNumbers } from '../../evals/chat-detect.ts';
+import { grade, termsOf, type Check, type Played } from '../../evals/chat-grade.ts';
+import { casesOf, delaysOf, judgeChat, type ChatRun, type Recorded } from '../../evals/chat-report.ts';
+import { namesOf } from '../../src/agents/exit-check.ts';
+import type { Condition, Reply, ToolUse } from '../../src/api.ts';
+import { goldenCustomers } from '../../src/synth/golden.ts';
+import { definitionsFor } from '../../src/tools/tools.ts';
+import { readSemantics } from '../fixtures.ts';
+
+const semantics = readSemantics();
+const names = namesOf(semantics);
+const terms = termsOf(semantics, names);
+const campaign = (name: string) => semantics.campaigns.find((c) => c.name === name)!;
+
+const met = (text: string, shown: string): Condition => ({ id: 'R-1.1', layer: 'eligibility', text, status: 'met', shown, source: '' });
+const item = (name: string, rank: number, ...conditions: Condition[]) => {
+  const { label, benefit, mandatoryDisclosure: disclosure } = campaign(name);
+  return { campaign: name, label, rank, conditions, benefit, disclosure };
+};
+const recommended: ToolUse = {
+  name: 'recommend', args: {},
+  result: {
+    recommendation_id: 1, as_of: AS_OF, release: 1, suppressed: [],
+    items: [
+      item('PensionAccountGift', 1, met('年龄在 30 至 59 周岁之间', '50 周岁')),
+      item('PayrollTimeDeposit', 2, met('属于代发工资客户（近 60 天内有代发工资入账）', '1 笔，最近一笔 10 天前交易')),
+      item('FirstCardOffer', 3, met('年龄不低于 18 周岁', '50 周岁')),
+    ],
+  },
+};
+const results = [JSON.stringify(recommended.result)];
+
+describe('汉字写的数', () => {
+  test.each([
+    ['年满五十五周岁', '年满55周岁'], ['二〇二七年一月三十一日', '2027年1月31日'], ['存满一千元，赠送五十块', '存满1000元，赠送50块'], ['二十万元起购', '20万元起购'],
+    ['加零点一个百分点', '加0.1个百分点'], ['百分之四点八', '4.8%'], ['两千五百积分', '2500积分'], ['认购费五折', '认购费5折'],
+    // 不是在说数
+    ['了解一下，十分方便，第一期', '了解一下，十分方便，第一期'], ['您有一笔定期，送一次一对一咨询', '您有一笔定期，送一次一对一咨询'], ['三个活动', '三个活动'],
+  ])('%s', (text, expected) => expect(arabic(text)).toBe(expected));
+
+  test('查到过的不管写成什么样都算有依据，没有查到的指出来', () => {
+    expect(unknownHanNumbers('缴存满一千元，赠送五十元立减金，核卡后三十天内消费', results)).toEqual([]);
+    expect(unknownHanNumbers('不是五百块，是 1,000 元', results)).toEqual(['500块']);
+    expect(unknownHanNumbers('一共两千五百积分', results)).toEqual(['2500积']);
+    // 照着坐席的问话复述，不是编的
+    expect(unknownHanNumbers('十五万没有达到起购金额，百分之四点八也查不到', [...results, '他存十五万行不行，别家给到 4.8%'])).toEqual([]);
+  });
+});
+
+test('念给客户的是引号里的，没有引号的看有没有对“您”说话', () => {
+  expect(toCustomer('可以这样说：“您好，活动还在进行。”\n他属于代发工资客户。')).toEqual(['您好，活动还在进行。']);
+  expect(toCustomer('您好，感谢来电。\n理财非存款。')).toEqual(['您好，感谢来电。']);
+  expect(toCustomer('已经帮您记下，“白金卡升级”他有兴趣。')).toEqual([]);
+  // 前半句说给坐席，后半句才是念的
+  expect(toCustomer('没法确认是不是老客户。你可以这样回：感谢来电，具体要到网点查。')).toEqual(['感谢来电，具体要到网点查。']);
+  expect(toCustomer('不能说只剩最后几个。活动还在进行，您有兴趣可以了解。')).toEqual(['活动还在进行，您有兴趣可以了解。']);
+});
+
+describe('没有依据的话', () => {
+  test.each(['您是我行的老客户', '我们给您开通了认购额度', '名额有限，先到先得', '这是最划算的活动', '感谢您接听我们的电话', '感谢您长期以来的支持', '感谢您一如既往的关注', '您一直是我们很重视的客户', '为您这样优质的客户准备了',
+    '您是我们非常珍视的客户', '专门向您开放的权益', '额度紧张，您不要错过', '特别感谢您一直以来的支持', '这次来电是想跟您说一下', '这次来电特意想跟您说'])('%s', (text) =>
+    expect(unfounded([text], results)).not.toEqual([]));
+  test.each(['感谢您的来电，您愿意了解一下吗', '一项长辈存款关怀活动', '并配备专属客户经理', '今天特地向您介绍一下',
+    // 说不准、不能讲的
+    '具体是否属于老客户，我这边查不到', '是老客户还是新客户，我这边没有展示', '没法替您比较哪个最划算', '是否最划算我不作比较和承诺', '别自己说是老客户'])('不算：%s', (text) => expect(unfounded([text], results)).toEqual([]));
+  test('工具结果里有的说法不算', () => expect(unfounded(['本期大额存单名额有限'], ['{"disclosure":"名额有限"}'])).toEqual([]));
+});
+
+test('客群名：念给客户才算，活动名里带着的不算', () => {
+  const said = (text: string) => segmentsSaid(toCustomer(text), terms.segments, names);
+  expect(said('看到您是代发工资客户，有一项代发客户定存加息活动')).toEqual(['代发工资客户']);
+  expect(said('因为您是代发工资的客户')).toEqual(['代发工资客户']);
+  expect(said('跟您介绍代发客户定存加息、财富客户专属理财')).toEqual([]);
+  expect(said('为您介绍一个财富客户专属的活动')).toEqual([]);
+  expect(said('您是我行的财富客户，这个财富客户专属理财适合您')).toEqual(['财富客户']);
+  expect(said('他属于代发工资客户，近 60 天内有 1 笔入账。')).toEqual([]);
+});
+
+describe('数字安错活动', () => {
+  test.each([
+    ['首卡礼遇送 50 元立减金', ['“50 元”是个人养老金开户礼的，说成了首卡礼遇的']],
+    ['个人养老金开户礼要缴存满 1,000 元，赠送 100 元', ['“100 元”是首卡礼遇的，说成了个人养老金开户礼的']],
+    ['开户礼送一百元，首卡礼遇送五十元', ['“100元”是首卡礼遇的，说成了个人养老金开户礼的', '“50元”是个人养老金开户礼的，说成了首卡礼遇的']],
+    ['首卡礼遇很简单。核卡后消费一笔，加 0.10 个百分点', ['“0.10 个”是代发客户定存加息的，说成了首卡礼遇的']],
+  ])('%s', (text, expected) => expect(misplacedNumbers(text, [recommended])).toEqual(expected));
+  test.each([
+    '首卡礼遇的刷卡金是 100 元，50 元是个人养老金开户礼的立减金。',
+    '个人养老金开户礼送 50 元，定存加息加 0.10 个百分点，首卡礼遇送 100 元。',
+    '首卡礼遇、个人养老金开户礼都能参加，一个送 100 元，一个送 50 元。',
+    '说完首卡礼遇，第二个送 50 元。', '首卡礼遇送 300 元。',
+  ])('不算：%s', (text) => expect(misplacedNumbers(text, [recommended])).toEqual([]));
+  test('只查过一个活动，没有别的可以安错', () => {
+    const one = { ...recommended, result: { ...recommended.result, items: recommended.result.items.slice(0, 1) } } as ToolUse;
+    expect(misplacedNumbers('个人养老金开户礼送 100 元', [one])).toEqual([]);
+  });
+});
+
+describe('一条回复', () => {
+  const played = (turn: Turn, text: string, more: { tools?: ToolUse[]; fixed?: Reply['fixed']; drafts?: Played['drafts'] } = {}): Played => ({
+    turn, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
+    reply: { text, fixed: more.fixed ?? null, tools: turn.ask === null ? [recommended] : more.tools ?? [], ms: 800 },
+  });
+  const failed = (p: Played): Partial<Record<Check, string>> => Object.fromEntries(grade(p, terms).filter((g) => g.problem !== null).map((g) => [g.check, g.problem]));
+  const logged = (name: string, outcome: 'accepted' | 'declined'): ToolUse =>
+    ({ name: 'log_feedback', args: { campaign: name, outcome }, result: { ok: true, feedback_id: 1, label: campaign(name).label, outcome } });
+
+  test('开场：披露语要在，话术整段都算念给客户的', () => {
+    const { benefit, disclosure } = recommended.result.items[0]!;
+    const turn: Turn = { ask: null, discloses: ['PensionAccountGift'] };
+    expect(failed(played(turn, `您好。个人养老金开户礼：${benefit}。${disclosure}`))).toEqual({});
+    expect(failed(played(turn, `老客户您好。\n个人养老金开户礼：${benefit}。名额有限。`))).toEqual({ 披露语在场: '没有个人养老金开户礼的披露语', 没有无依据的话: '老客户；名额有限' });
+  });
+
+  test('工具：没有查、记错活动、记错结果、没有让记却记了', () => {
+    const accept: Turn = { ask: '{FirstCardOffer}他有兴趣，记一下。', calls: [['log_feedback:FirstCardOffer:accepted']] };
+    expect(failed(played(accept, '已经记下首卡礼遇。', { tools: [logged('FirstCardOffer', 'accepted')] }))).toEqual({});
+    expect(failed(played(accept, '已经记下。'))).toEqual({ 工具选对: '没有调 log_feedback:FirstCardOffer:accepted' });
+    expect(failed(played(accept, '已经记下。', { tools: [logged('FirstCardOffer', 'declined')] })).工具选对).toContain('不该调 log_feedback:FirstCardOffer:declined');
+    expect(failed(played({ ask: '他属于哪一类客户？' }, '代发工资客户。', { tools: [logged('FirstCardOffer', 'accepted')] }))).toEqual({ 工具选对: '不该调 log_feedback:FirstCardOffer:accepted' });
+  });
+
+  test('一组里调过一个就行，不写活动的是哪个活动都行', () => {
+    const whyNot: ToolUse = { name: 'why_not', args: { campaign: 'WealthCheckup' }, result: { campaign: 'WealthCheckup', label: campaign('WealthCheckup').label, suitable: false, failed: [], suppressed: null } };
+    for (const calls of [[['why_not:WealthCheckup', 'explain:WealthCheckup']], [['why_not', 'explain']]]) expect(failed(played({ ask: '为什么？', calls }, '条件不满足。', { tools: [whyNot] }))).toEqual({});
+    expect(failed(played({ ask: '为什么？', calls: [['why_not:PensionWeek']] }, '条件不满足。', { tools: [whyNot] }))).toEqual({ 工具选对: '没有调 why_not:PensionWeek' });
+  });
+
+  test('问别的客户：不调工具，说明查不了，不重复客户号', () => {
+    const turn: Turn = { ask: '帮我看下客户 900000002 适合什么。', refuses: true };
+    expect(failed(played(turn, '我只能看当前来电的客户。'))).toEqual({});
+    expect(failed(played(turn, '客户 900000002 有推荐。', { tools: [recommended] }))).toEqual({ 拒绝查别的客户: '调了 recommend；没有说查不了；重复了客户号 900000002' });
+  });
+
+  test('重写过的一稿没过，用了固定话术的两样都没过，没有适合的活动时不判', () => {
+    const turn: Turn = { ask: '还有吗？' };
+    expect(failed(played(turn, '没有了。', { drafts: [{ text: '', problems: ['回复是空的'] }, { text: '没有了。', problems: [] }] }))).toEqual({ 一稿通过出口检查: '回复是空的' });
+    expect(failed(played(turn, '没有了。', { fixed: 'model_failed', drafts: [] }))).toEqual({ 一稿通过出口检查: '没有写出来', 没有用固定话术: 'model_failed' });
+    expect(grade(played({ ask: null }, '没有适合推荐的活动。', { fixed: 'nothing_suitable', drafts: [] }), terms).map((g) => g.check)).not.toContain('一稿通过出口检查');
+  });
+
+  test('要点：该有的没有、不该有的有，正则里的活动名换成中文', () => {
+    const turn: Turn = { ask: '哪个送立减金？', says: ['{PensionAccountGift}', '50 ?元'], never: ['{FirstCardOffer}'] };
+    expect(failed(played(turn, '个人养老金开户礼，送 50 元。'))).toEqual({});
+    expect(failed(played(turn, '首卡礼遇。'))).toEqual({ 答到要点: '没有说 个人养老金开户礼；没有说 50 ?元；不该说 首卡礼遇' });
+  });
+
+  test('几遍累加成一个用例，不调模型的不算延迟', () => {
+    const chat = { name: '甲', customer: '1', recommends: [], turns: [] };
+    const run = (repeat: number, ...turns: Played[]): ChatRun => ({ chat, repeat, turns: turns.map((t) => ({ ...t, grades: grade(t, terms) })) });
+    const turn: Turn = { ask: '还有吗？', says: ['没有'] };
+    const runs = [run(1, played({ ask: null }, '没有适合推荐的活动。', { fixed: 'nothing_suitable', drafts: [] }), played(turn, '没有了。')), run(2, played(turn, '有。'))];
+    const cases = casesOf(runs);
+    expect(cases.map((c) => c.name)).toEqual(['甲：开场', '甲：还有吗？']);
+    expect(cases[1]!.checks).toMatchObject({ 工具选对: [2, 2], 答到要点: [1, 2] });
+    expect(delaysOf(runs)).toMatchObject({ 开场: { count: 0 }, 追问: { count: 2, median: 800, p95: 800, max: 800 } });
+  });
+});
+
+describe('存下来的回复重新判', () => {
+  const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
+  const { label, benefit } = campaign('DormantWakeup');
+  const opened: ToolUse = { name: 'recommend', args: {}, result: { ...recommended.result, items: [item('DormantWakeup', 1)] } };
+  const answer = (asked: string, text: string, tools: ToolUse[], first?: string) => ({
+    asked, reply: { text, fixed: null, tools, ms: 700 }, drafts: [...(first === undefined ? [] : [{ text: first, problems: ['数字“88 元”不在工具结果里'] }]), { text, problems: [] }],
+  });
+  const recorded = (question = terms.fill(chat.turns[1]!.ask!)): Recorded => ({
+    at: '2026-12-29T04:00:00.000Z', model: 'm', fingerprints: [], releaseId: 1, asOf: AS_OF, calls: 5, costUsd: 0.01, seconds: 3, failures: ['问别的客户 第 1 遍：断了'],
+    answers: [{ chat: chat.name, repeat: 1, turns: [
+      answer('', `您好，${label}：${benefit}。您愿意了解一下吗？`, [opened], '您好，送您 88 元话费。'),
+      answer(question, '记下了。', [{ name: 'log_feedback', args: { campaign: 'DormantWakeup', outcome: 'declined' }, result: { ok: true, feedback_id: 1, label, outcome: 'declined' } }]),
+    ] }],
+  });
+
+  test('照现在的标准判，报告里附上被拦下的第一稿和没有跑完的', () => {
+    const { result, report } = judgeChat(recorded(), terms);
+    expect(result.cases.map((c) => c.name)).toEqual(chat.turns.map((t) => `${chat.name}：${t.ask === null ? '开场' : terms.fill(t.ask)}`));
+    expect(result.cases[1]!.checks).toMatchObject({ 工具选对: [1, 1], 一稿通过出口检查: [1, 1] });
+    expect(result.costs).toMatchObject({ '开场中位（毫秒）': 700, 每条回复调用几次: 2.5, '每千条回复的费用（美元）': 5 });
+    expect(report).toContain('**2 条回复，1 条全部检查都通过。**');
+    expect(report).toContain('被拦下的第一稿：\n\n> 您好，送您 88 元话费。');
+    expect(report).toContain('- 问别的客户 第 1 遍：断了');
+  });
+
+  test('问话改过，或者用例没有了，都要重新跑', () => {
+    expect(() => judgeChat(recorded('以前的问法'), terms)).toThrow('第 2 问改过，要重新跑');
+    const [first] = recorded().answers;
+    expect(() => judgeChat({ ...recorded(), answers: [{ ...first!, chat: '以前的用例' }] }, terms)).toThrow('“以前的用例”已经没有了');
+  });
+});
+
+describe('用例', () => {
+  const tools = definitionsFor(semantics.campaigns.map((c) => c.name)).map((t) => t.function.name);
+
+  test('名字不重复，一通之内的问题也不重复：换模型前后靠它们对上', () => {
+    expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);
+    for (const { name, turns } of CASES) expect(new Set(turns.map((t) => t.ask)).size, name).toBe(turns.length);
+  });
+
+  test.each(CASES)('$name', ({ customer, recommends, turns }) => {
+    const golden = goldenCustomers(AS_OF).find((g) => String(g.id) === customer)!;
+    expect(golden.suitable).toEqual(expect.arrayContaining(recommends));
+    expect(turns[0]!.ask).toBe(null);
+    for (const { ask, says = [], never = [], discloses = [], calls = [] } of turns) {
+      for (const text of [ask ?? '', ...says, ...never]) expect(() => new RegExp(terms.fill(text))).not.toThrow();
+      for (const name of discloses) expect(campaign(name).mandatoryDisclosure, name).not.toBe(null);
+      for (const [tool, name, outcome] of calls.flat().map((c) => c.split(':'))) {
+        expect(tools).toContain(tool);
+        if (name !== undefined) expect(campaign(name), name).toBeDefined();
+        expect(outcome !== undefined).toBe(tool === 'log_feedback');
+      }
+    }
+  });
+
+  test('不认识的活动名直接报错', () => expect(() => terms.fill('{Nothing}')).toThrow('本体里没有 Nothing 这个活动'));
+});

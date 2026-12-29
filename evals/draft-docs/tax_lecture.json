@@ -1,0 +1,36 @@
+{
+  "campaign": {
+    "name": "TaxLecture",
+    "class": "ServiceCampaign",
+    "label": "个税汇算讲座",
+    "validFrom": "2027-02-15",
+    "validTo": "2027-05-31",
+    "minRiskLevel": null,
+    "benefit": "免费参加一场个税年度汇算讲座，现场解答填报问题",
+    "mandatoryDisclosure": null,
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "免费参加一场个税年度汇算讲座，现场解答填报问题。",
+      "mandatoryDisclosure": null
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "is_a": "PayrollCustomer",
+          "quote": "代发工资客户，也就是近 60 天内有代发工资入账的客户"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [
+    {
+      "phrase": "去年参加过本讲座的客户，今年不再邀请",
+      "why": "词汇表里没有客户参加过哪些活动",
+      "proposed_ttl": ":attended a owl:ObjectProperty ; rdfs:domain :Customer ; rdfs:label \"参加过\"@zh ."
+    }
+  ],
+  "golden_cases": []
+}

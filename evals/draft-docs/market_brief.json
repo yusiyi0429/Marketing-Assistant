@@ -1,0 +1,52 @@
+{
+  "campaign": {
+    "name": "MarketBrief",
+    "class": "ServiceCampaign",
+    "label": "每周市场简报",
+    "validFrom": "2027-01-04",
+    "validTo": "2027-06-30",
+    "minRiskLevel": null,
+    "benefit": "免费订阅每周市场简报",
+    "mandatoryDisclosure": "简报内容仅供参考，不构成投资建议。",
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "免费订阅每周市场简报，在手机银行里查看，随时可以退订。",
+      "mandatoryDisclosure": "简报内容仅供参考，不构成投资建议。"
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "exists": {
+            "link": "hasMonthlyAsset",
+            "where": {
+              "all": [
+                {
+                  "path": "monthsAgo",
+                  "op": "=",
+                  "value": 1
+                },
+                {
+                  "path": "avgAum",
+                  "op": ">=",
+                  "value": 100000
+                }
+              ]
+            }
+          },
+          "quote": "上个自然月的月日均资产不低于 10 万元"
+        },
+        {
+          "path": "riskLevel",
+          "op": ">=",
+          "value": 3,
+          "quote": "风险测评在 3 级以下或者没有做过测评的客户，不开通"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

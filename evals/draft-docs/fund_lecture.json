@@ -1,0 +1,60 @@
+{
+  "campaign": {
+    "name": "FundLecture",
+    "class": "ServiceCampaign",
+    "label": "基金投教讲座",
+    "validFrom": "2027-01-05",
+    "validTo": "2027-03-15",
+    "minRiskLevel": null,
+    "benefit": "免费参加一场线上基金投教讲座，并可提前提交一个问题",
+    "mandatoryDisclosure": null,
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "免费参加一场线上基金投教讲座，并可提前提交一个问题。",
+      "mandatoryDisclosure": null
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "exists": {
+            "link": "holds",
+            "where": {
+              "all": [
+                {
+                  "path": "ofProduct",
+                  "is_a": "Fund"
+                }
+              ]
+            }
+          },
+          "quote": "名下持有基金的客户"
+        },
+        {
+          "not_exists": {
+            "link": "hasContact",
+            "where": {
+              "all": [
+                {
+                  "path": "channel",
+                  "op": "=",
+                  "value": "phone"
+                },
+                {
+                  "path": "daysSinceContact",
+                  "op": "<",
+                  "value": 60
+                }
+              ]
+            }
+          },
+          "quote": "近 60 天内已经接到过我行电话的客户，本期不再邀请"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

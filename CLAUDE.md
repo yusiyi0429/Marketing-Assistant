@@ -16,8 +16,14 @@
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
 | `pnpm dev` | 起坐席接口（8787）和页面 http://127.0.0.1:5173 ，要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
 | `pnpm chat <客户号>` | 在命令行里模拟一通来电：推荐、开场话术、追问，也可以从管道进问题。真的调用模型，一问 1 到 4 次 |
+| `pnpm recommendation:replay <推荐编号>` | 编号在 `pnpm chat` 的输出里。用那条推荐自己的发布号和基准日重算，逐条件和记录比。加 `--all` 重放全部。有不一致时退出码为 1，造数之前的报“重放不了” |
+| `pnpm feedback:adoption` | 坐席反馈按活动和规则汇总成采纳率 |
 | `pnpm online:measure` | 量在线评估和证据查询的耗时 |
-| `pnpm eval:draft [--model deepseek-v4-pro]` | 20 份文档的起草评测，和手写口径比。真的调用模型，20 到 60 次，跑之前先跟用户说 |
+| `pnpm eval:rules` | 规则回归：核对规则的测试单独跑一遍，写成报告。不调用模型，约 40 秒 |
+| `pnpm eval:draft [--model deepseek-v4-pro]` | 起草回归：26 份文档起草 42 遍，和参考答案比。真的调用模型，42 到 126 次，跑之前先跟用户说次数和费用 |
+| `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：19 通写好的来电，各三遍。真的调用模型，约 280 次，跑之前先跟用户说次数和费用 |
+| `pnpm eval:regrade` | 改了判分标准或参考答案，拿存着的模型输出重新判。不调用模型 |
+| `pnpm eval:compare draft` | 最近两次起草回归放在一起，看哪里变差；`rules`、`chat` 同理，也可以写明两次的目录名。不调用模型 |
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
 | `pnpm data:generate` | 重新生成合成数据，替换原有业务表，清掉批量结果，并重启 Fuseki 和 Ontop。可带 `--customers 1000000 --seed 42 --as-of 2026-12-28`，默认 10 万客户 |
 | `pnpm data:check` | 数据质量检查，结果写进 app.dq_result，有不合格时退出码为 1 |
@@ -33,6 +39,7 @@
 - 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务（src/server/）、坐席页面（web/）
 - 口径写在 rules/ 的 YAML 里。src/rules/ 把它编译成 Ontop 的规则和查询，src/engine/ 管发布、切换、批量、在线评估和草稿的影响预览。build/ 下都是生成物，不手改
 - 起草流水线在 src/agents/，提示词在 prompts/draft/，模型调用只经过 src/llm/。单元测试用 src/llm/scripted.ts，不联网
+- 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
 - 坐席助手的对话循环、出口检查、固定话术也在 src/agents/，五个工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
 - 坐席页面的状态和请求都在 web/src/call.ts。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它

@@ -17,6 +17,9 @@ import { reviewReport } from './draft-report.ts';
 /** 每份文档最多调几次模型。 */
 export const MAX_CALLS = 3;
 
+/** 从内容上看不出来，重新判存着的输出时要照抄。 */
+export const CUT_SHORT = '输出在中途断了';
+
 export type Attempt = Outcome & { content: string; usage: Usage; ms: number };
 export type DraftRun = {
   doc: ActivityDoc;
@@ -49,7 +52,7 @@ export async function draftRule(llm: Llm, model: string, doc: ActivityDoc, base:
     const { message, complete, usage, ms } = await llm({ purpose: 'draft', model, messages, thinking: true, json: true });
     const content = message.content ?? '';
     const outcome = checkDraft(content, doc, base);
-    if (!complete) outcome.problems.unshift('输出在中途断了');
+    if (!complete) outcome.problems.unshift(CUT_SHORT);
     attempts.push({ ...outcome, content, usage, ms });
     if (outcome.problems.length === 0) return { doc, model, status: outcome.draft!.missing_terms.length > 0 ? 'missing_terms' : 'ready', attempts };
     if (attempts.length === MAX_CALLS) return { doc, model, status: 'needs_human', attempts };

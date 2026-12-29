@@ -1,0 +1,206 @@
+// 评测与审计：重放推荐，汇总采纳率，对话回归和起草回归的前提、用假模型走一遍的流程。用自己的一套进程和临时库，不碰开发用的那一套。
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Client, Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { AS_OF, CASES } from '../../evals/chat-cases.ts';
+import { grade, play, termsOf, withTurns } from '../../evals/chat-grade.ts';
+import { hiddenDocs, loadExams } from '../../evals/draft-docs.ts';
+import { judgeDrafts, type Drafted } from '../../evals/draft-report.ts';
+import { allPassed } from '../../evals/result.ts';
+import { assistant } from '../../src/agents/assistant.ts';
+import type { Draft } from '../../src/agents/draft-check.ts';
+import { draftRule, loadBase, review } from '../../src/agents/draft.ts';
+import { namesOf } from '../../src/agents/exit-check.ts';
+import { adoption } from '../../src/audit/adoption.ts';
+import { replay } from '../../src/audit/replay.ts';
+import type { Outcome, Recommendations } from '../../src/api.ts';
+import { BUILD_DIR } from '../../src/config.ts';
+import { openPool } from '../../src/db/client.ts';
+import { recommend } from '../../src/engine/evaluate.ts';
+import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
+import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
+import { scripted } from '../../src/llm/scripted.ts';
+import { openSession, type Session } from '../../src/session.ts';
+import { generate } from '../../src/synth/generate.ts';
+import { toolbox, type Toolbox } from '../../src/tools/tools.ts';
+import { temporaryDatabase } from './helpers.ts';
+
+const DATASET = { customers: 2_000, seed: 5, asOf: AS_OF };
+const CALLER = '900000111'; // 60 周岁，有一笔 10 天后到期的定期：推两个，另有一个被同组的挡住
+const OPTED_OUT = '900000002'; // 谢绝营销，什么都不推
+
+const stack = stackOn('-audit-test', { fuseki: 33037, ontop: 38087, checker: 33038 }, join(BUILD_DIR, 'audit-test-releases'));
+const spare = stackOn('-audit-test-replay', { fuseki: 0, ontop: 38088, checker: 33039 }, join(BUILD_DIR, 'audit-test-replay'));
+let db: Client;
+let drop: () => Promise<void>;
+let pool: Pool;
+let tools: Toolbox;
+let releaseId: number;
+
+beforeAll(async () => {
+  ({ db, drop } = await temporaryDatabase('audit_test', DATASET));
+  releaseId = (await createRelease(db, { createdBy: '经办人', reviewedBy: '复核人' }, stack)).id;
+  await activate(db, releaseId, AS_OF, stack);
+  pool = openPool('audit_test');
+  tools = toolbox(pool, stack);
+});
+afterAll(async () => {
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, spare.ontop, spare.checker].map(stopJava));
+  await pool.end();
+  await drop();
+  for (const s of [stack, spare]) rmSync(s.releases, { recursive: true, force: true });
+});
+
+const recommended = async (customerId: string, args = {}): Promise<Recommendations> => tools.call(await openSession(pool, customerId), 'recommend', args);
+const again = (...ids: number[]) => replay(db, ids, stack, spare);
+
+// 放在最前面：后面的测试会换发布、重新生成数据
+describe('对话回归', () => {
+  test('前提：每位客户现在的推荐和用例写的相同', async () => {
+    for (const { name, customer, recommends } of CASES) {
+      expect((await recommended(customer)).items.map((i) => i.campaign), name).toEqual(recommends);
+    }
+  });
+
+  test('从头问到尾，每一问都有回复、稿子和查到的东西，判得出哪一项没过', async () => {
+    const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
+    const { semantics } = await tools.catalog();
+    const terms = termsOf(semantics, namesOf(semantics));
+    const { llm, requests } = scripted([
+      '您好，送您 88 元话费。', '您好，感谢来电。重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
+      { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '记下了，睡眠客户唤醒：采纳。',
+    ]);
+    const played = withTurns(chat, await play(pool, assistant(pool, tools, llm), chat, terms), terms);
+    expect(requests).toHaveLength(4);
+    expect(played.map((p) => [p.asked, p.reply.fixed, p.drafts.length, p.uses.map((u) => u.name)])).toEqual([
+      ['', null, 2, ['recommend']], ['客户说不用了，记一下。', null, 1, ['recommend', 'log_feedback']],
+    ]);
+    expect(played.map((p) => grade(p, terms).filter((g) => g.problem !== null))).toEqual([
+      [{ check: '一稿通过出口检查', problem: '数字“88 元”不在可以念给客户的内容里' }],
+      [{ check: '工具选对', problem: '没有调 log_feedback:DormantWakeup:declined；不该调 log_feedback:DormantWakeup:accepted' }],
+    ]);
+  });
+});
+
+describe('起草回归', () => {
+  test('每份都考得出来：答案原样交上去全对，藏着的那条没有写、没有报的，都看得出来', async () => {
+    const [base, run] = [await loadBase(db, stack), await activeRun(db, stack)];
+    const { exams, skipped } = await loadExams(base, run, []); // 漏掉那一条要是圈出的人也一样，这里就会报错
+    expect([exams.length, skipped]).toEqual([26, []]);
+
+    const directory = join(stack.releases, 'draft-eval');
+    const submit = async (name: string, output: string, answer: Draft): Promise<Drafted> => {
+      const exam = exams.find((e) => e.name === name)!;
+      const draft = await draftRule(scripted([JSON.stringify(answer)]).llm, 'm', exam.doc, base);
+      await review(db, draft, base, { drafts: join(directory, output), report: join(directory, `${output}.md`) }, stack);
+      return { exam, output, draft };
+    };
+    const [right, wrong]: [Drafted[], Drafted[]] = [[], []];
+    for (const { name, answer, careless } of hiddenDocs()) {
+      right.push(await submit(name, name, answer));
+      wrong.push(await submit(name, `${name}-2`, careless ?? { ...answer, missing_terms: [] }));
+    }
+    const meta = { at: new Date().toISOString(), model: 'm', fingerprints: [] };
+    expect((await judgeDrafts(meta, right, [], run)).result.cases.filter((c) => !allPassed(c))).toEqual([]);
+    const { scores, report } = await judgeDrafts(meta, [...right, ...wrong], [], run);
+    expect(scores.slice(right.length).map((s) => [s.output, s.passed, s.hidden!.outcome])).toEqual(hiddenDocs().map((d) => [`${d.name}-2`, true, '悄悄漏了']));
+    expect(report).toContain('| 藏着的要求没有漏 | 6/12 | 50% |');
+    expect(report).toContain('| fund_lecture | 1/2 | 写对了、悄悄漏了 |');
+    expect(report).toContain('| tax_lecture | 1/2 | 报了缺词、悄悄漏了 |');
+  });
+});
+
+describe('重放', () => {
+  test('正在运行的就是那个发布：重算的和记录一致，只取前几个的、什么都没推的也一样', async () => {
+    const records = [await recommended(CALLER), await recommended(CALLER, { top_n: 1 }), await recommended(OPTED_OUT), await recommended('900000121')];
+    expect(records.map((r) => [r.items.length, r.suppressed.map((s) => s.reason)])).toEqual([[2, ['exclusive_group']], [1, ['exclusive_group', 'top_n']], [0, []], [3, []]]);
+    const replays = await again(...records.map((r) => r.recommendation_id));
+    expect(replays).toMatchObject(records.map((r) => ({ id: r.recommendation_id, status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
+  });
+
+  test('换过发布和基准日：另起一个，按记录自己的算，正在运行的不受影响', async () => {
+    const before = await recommended('900000007'); // 今天刚满 55 周岁
+    const { rows } = await db.query<{ release_id: number }>(
+      `INSERT INTO app.rule_release (content_hash, files)
+       SELECT 'changed', jsonb_set(files, '{rules/campaigns/pension_week.yaml}', to_jsonb(replace(files->>'rules/campaigns/pension_week.yaml', 'value: 55', 'value: 60')))
+       FROM app.rule_release WHERE release_id = $1 RETURNING release_id`, [releaseId],
+    );
+    const now = { releaseId: rows[0]!.release_id, asOf: '2027-01-02' };
+    await activate(db, now.releaseId, now.asOf, stack);
+    const after = await recommended('900000007');
+    expect([before, after].map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal']]);
+
+    const replays = await again(before.recommendation_id, after.recommendation_id);
+    expect(replays).toMatchObject([
+      { status: 'same', release: releaseId, asOf: AS_OF, replayed: { items: before.items } },
+      { status: 'same', release: now.releaseId, asOf: now.asOf, replayed: { items: after.items } },
+    ]);
+    expect(await currentRun(db)).toEqual(now);
+    expect((await recommend(db, '900000007', 3, stack)).items.map((i) => i.campaign)).toEqual(['TimeDepositRenewal']);
+    expect(await isUp(spare.ontop)).toBe(false);
+    await activate(db, releaseId, AS_OF, stack);
+  });
+
+  test('记录和重算的不一样，指得出是哪一项', async () => {
+    const { recommendation_id: id } = await recommended(CALLER);
+    const change = (path: string, value: unknown) => db.query('UPDATE app.recommendation SET items = jsonb_set(items, $2::text[], $3::jsonb) WHERE recommendation_id = $1', [id, path, JSON.stringify(value)]);
+    await change('{0,conditions,0,shown}', '61 周岁');
+    await change('{0,disclosure}', '投资有风险。');
+    await db.query("UPDATE app.recommendation SET items = items - 1, suppressed = '[]' WHERE recommendation_id = $1", [id]);
+    expect(await again(id)).toMatchObject([{ status: 'different', differences: [
+      { where: '推荐 PensionWeek 必须披露语', recorded: '投资有风险。', replayed: '理财非存款，产品有风险，投资须谨慎。' },
+      { where: '推荐 PensionWeek R-12.1 实际值', recorded: '61 周岁', replayed: '60 周岁' },
+      { where: '推荐 SeniorDepositCare', recorded: undefined, replayed: { rank: 2 } },
+      { where: '适合但没有推 TimeDepositRenewal', recorded: undefined, replayed: { by: '养老理财体验周' } },
+    ] }]);
+  });
+
+  test('没有这条推荐', async () => {
+    await expect(again(999)).rejects.toThrow('没有推荐 999');
+  });
+
+  test('推荐之后重新生成过业务数据：说明重放不了的原因，不算不一致。之后的照样能重放', async () => {
+    const { recommendation_id: old } = await recommended(CALLER);
+    // 客户号相同，人已经不是原来那位了，照着算只会得出不一致
+    await generate(db, { ...DATASET, seed: 6 });
+    await activate(db, releaseId, AS_OF, stack);
+    const { recommendation_id: fresh } = await recommended(CALLER);
+    const [first, second] = await again(old, fresh);
+    expect(first).toMatchObject({ id: old, status: 'impossible', reason: expect.stringMatching(/^业务数据在 .+ 重新生成过，这条推荐是 .+ 给的，当时的数据已经没有了$/) });
+    expect(first).not.toHaveProperty('differences');
+    expect(second).toMatchObject({ id: fresh, status: 'same' });
+  });
+});
+
+describe('采纳率', () => {
+  const feedback = (session: Session, campaign: string, outcome: Outcome) => tools.call(session, 'log_feedback', { campaign, outcome });
+  beforeAll(() => db.query('DELETE FROM app.feedback')); // 前面的对话回归也记了一条
+
+  test('没有反馈时是空的', async () => {
+    expect(await adoption(db)).toEqual({ rows: [], recorded: 0, calls: 0, from: null, to: null });
+  });
+
+  test('同一通来电里一个活动只算最后记的那条；未提及的不进分母；规则的每一版分开算', async () => {
+    const [a, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => openSession(pool, CALLER))) as [Session, Session, Session, Session];
+    await feedback(a, 'PensionWeek', 'declined');
+    await feedback(a, 'SeniorDepositCare', 'not_mentioned');
+    await feedback(a, 'PensionWeek', 'accepted');
+    await feedback(b, 'PensionWeek', 'accepted');
+    await feedback(b, 'PensionWeek', 'not_mentioned');
+    await feedback(c, 'PensionWeek', 'callback');
+    await feedback(d, 'PensionWeek', 'declined');
+    // 按编号认先后，不按时间：同一个事务里记的几条，时间是一样的
+    await db.query("UPDATE app.feedback SET created_at = now() - feedback_id * interval '1 minute'");
+    await db.query("INSERT INTO app.feedback (session_id, campaign, rule_id, rule_version, outcome) VALUES ($1, 'WealthCheckup', 'R-30', 1, 'accepted'), ($2, 'WealthCheckup', 'R-30', 2, 'declined')", [a.id, b.id]);
+
+    const { rows, recorded, calls } = await adoption(db);
+    expect({ recorded, calls }).toEqual({ recorded: 9, calls: 4 });
+    expect(rows).toEqual([
+      { campaign: 'PensionWeek', rule: 'R-12', version: 1, accepted: 1, declined: 1, callback: 1, not_mentioned: 1, rate: 1 / 3 },
+      { campaign: 'SeniorDepositCare', rule: 'R-23', version: 1, accepted: 0, declined: 0, callback: 0, not_mentioned: 1, rate: null },
+      { campaign: 'WealthCheckup', rule: 'R-30', version: 1, accepted: 1, declined: 0, callback: 0, not_mentioned: 0, rate: 1 },
+      { campaign: 'WealthCheckup', rule: 'R-30', version: 2, accepted: 0, declined: 1, callback: 0, not_mentioned: 0, rate: 0 },
+    ]);
+  });
+});

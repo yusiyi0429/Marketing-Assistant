@@ -22,8 +22,8 @@ try {
   const tools = toolbox(pool);
   const { open, ask } = assistant(pool, tools, deepseek(recordCall(pool)));
   const session = await openSession(pool, customerId);
-  const { items, suppressed, as_of: asOf, release } = await tools.call(session, 'recommend', {});
-  console.log(`会话 ${session.id}，发布 ${release}，基准日 ${asOf}`);
+  const { recommendation_id: id, items, suppressed, as_of: asOf, release } = await tools.call(session, 'recommend', {});
+  console.log(`会话 ${session.id}，推荐 ${id}，发布 ${release}，基准日 ${asOf}`);
   for (const item of items) console.log(`${item.rank}. ${item.label}：${item.conditions.map((c) => c.shown ?? '没有数据').join('，')}`);
   for (const s of suppressed) console.log(`适合但不推：${s.label}，${s.reason === 'top_n' ? '名额满了' : `和${s.by}一次只推一个`}`);
   print(await open(session));
