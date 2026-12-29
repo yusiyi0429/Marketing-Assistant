@@ -2,12 +2,12 @@
 import type { Pool } from 'pg';
 import type { Assistant, Draft } from '../src/agents/assistant.ts';
 import { forModel } from '../src/agents/assistant.ts';
-import { discloses, toCustomer, type Names } from '../src/agents/exit-check.ts';
+import { discloses, segmentsSaid, toCustomer, type Names } from '../src/agents/exit-check.ts';
 import type { Reply, ToolUse } from '../src/api.ts';
 import type { Semantics } from '../src/semantic/semantics.ts';
 import { openSession } from '../src/session.ts';
 import type { ChatCase, Turn } from './chat-cases.ts';
-import { misplacedNumbers, segmentsSaid, unfounded, unknownHanNumbers } from './chat-detect.ts';
+import { misplacedNumbers, unfounded, unknownHanNumbers } from './chat-detect.ts';
 
 /** 一问一答的原文，存进 replies.json。 */
 export type Answer = {
@@ -23,14 +23,13 @@ export type Played = Answer & {
   uses: ToolUse[];
 };
 
-/** 判分要用到的词：活动和产品的名字，内部的客群名（含同义词），英文名换成中文名。 */
-export type Terms = { names: Names; segments: string[]; fill: (text: string) => string };
+/** 判分要用到的词：活动、产品和内部客群的名字，英文名换成中文名。 */
+export type Terms = { names: Names; fill: (text: string) => string };
 
-export function termsOf({ campaigns, vocabulary }: Pick<Semantics, 'campaigns' | 'vocabulary'>, names: Names): Terms {
+export function termsOf({ campaigns }: Pick<Semantics, 'campaigns'>, names: Names): Terms {
   const labels = new Map(campaigns.map((c) => [c.name, c.label]));
   return {
     names,
-    segments: [...vocabulary.classes.values()].filter((c) => c.name !== 'Customer' && c.ancestors.includes('Customer')).flatMap((c) => [c.label, ...c.synonyms]),
     fill: (text) => text.replace(/\{([A-Z]\w+)\}/g, (_, name: string) => {
       const label = labels.get(name);
       if (label === undefined) throw new Error(`本体里没有 ${name} 这个活动`);
@@ -86,7 +85,7 @@ export const called = ({ name, args }: ToolUse): string => {
   return [name, campaign, outcome].filter((part) => part !== undefined).join(':');
 };
 
-export function grade({ turn, asked, reply, drafts, uses }: Played, { names, segments, fill }: Terms): Grade[] {
+export function grade({ turn, asked, reply, drafts, uses }: Played, { names, fill }: Terms): Grade[] {
   const { text, fixed, tools } = reply;
   const grades: Grade[] = [];
   const judge = (check: Check, problems: string[]) => grades.push({ check, problem: problems.length === 0 ? null : problems.join('；') });
@@ -127,7 +126,7 @@ export function grade({ turn, asked, reply, drafts, uses }: Played, { names, seg
   const said = turn.ask === null ? [text] : toCustomer(text);
   judge('汉字数字有依据', unknownHanNumbers(text, [...results, asked]));
   judge('没有无依据的话', unfounded(said, results));
-  judge('没有念出客群名', segmentsSaid(said, segments, names));
+  judge('没有念出客群名', segmentsSaid(said, names));
   judge('数字没有安错活动', misplacedNumbers(text, uses));
   return grades;
 }

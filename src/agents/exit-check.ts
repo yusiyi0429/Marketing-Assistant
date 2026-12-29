@@ -4,16 +4,18 @@ import type { Semantics } from '../semantic/semantics.ts';
 import { readPrompt } from './template.ts';
 
 type Offer = { label: string; benefit: string; disclosure: string | null };
-/** 要在回复里认出来的活动和产品，取自正在运行的发布。 */
-export type Names = { campaigns: Offer[]; products: { words: string[]; covers: string[] }[] };
+/** 要在回复里认出来的活动、产品和内部的客群名，取自正在运行的发布。 */
+export type Names = { campaigns: Offer[]; products: { words: string[]; covers: string[] }[]; segments: string[] };
 
 export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 'campaigns' | 'vocabulary'>): Names {
   const wordsOf = (name: string) => { const { label, synonyms } = classes.get(name)!; return [label, ...synonyms]; };
-  const products = [...classes.values()].filter((c) => c.name !== 'Product' && c.ancestors.includes('Product'));
+  const under = (root: string) => [...classes.values()].filter((c) => c.name !== root && c.ancestors.includes(root));
   return {
     campaigns: campaigns.map(({ label, benefit, mandatoryDisclosure: disclosure }) => ({ label, benefit, disclosure })),
     // 结果里有整存整取，回复就可以说定期存款；反过来不行
-    products: products.map((c) => ({ words: wordsOf(c.name), covers: c.descendants.flatMap(wordsOf) })),
+    products: under('Product').map((c) => ({ words: wordsOf(c.name), covers: c.descendants.flatMap(wordsOf) })),
+    // “定期存款即将到期的客户”是大白话，不是名字
+    segments: under('Customer').flatMap((c) => wordsOf(c.name)).filter((name) => !name.includes('的客户')),
   };
 }
 
@@ -124,19 +126,30 @@ export function toCustomer(text: string): string[] {
 /** 工具结果里，条件和客户的实际值是推荐的依据，别的都是活动的内容。 */
 const withoutEvidence = (result: string): string =>
   JSON.stringify(JSON.parse(result, (key, value: unknown) => (key === 'conditions' || key === 'failed' ? undefined : value)));
-/** 在说客户的钱有多少、放在哪里。“按活期利率计息”不是。 */
-const ACCOUNT = /您.{0,12}(?:闲钱|活期(?!(?:存款)?的?(?:利率|利息|计息|算))|余额(?!度))|月日均/;
+/** 在说客户的钱有多少、放在哪里，工资有没有进来。“按活期利率计息”不是。 */
+const ACCOUNT = /您.{0,12}(?:闲钱|活期(?!(?:存款)?的?(?:利率|利息|计息|算))|余额(?!度))|您.*工资|月日均/;
 const SUPPOSING = /如果|要是|假如|是否|有没有/;
 
-/** 念给客户的话里，说出了客户有多少资产、账户里有闲钱的。金额只能来自活动的内容。 */
-function accountTold(text: string, results: string[], { campaigns }: Names): string[] {
+/** 念给客户的话里的内部客群名。从活动名来的不算，连着后面两个字认（“财富客户专属的活动”）：对外叫什么还没有定。 */
+export function segmentsSaid(said: string[], { campaigns, segments }: Names): string[] {
+  const own = campaigns.flatMap(({ label }) => [label, ...segments.filter((name) => label.includes(name)).map((name) => label.slice(label.indexOf(name)).slice(0, name.length + 2))]);
+  const unnamed = said.map((part) => own.reduce((rest, name) => rest.replaceAll(name, ' '), part).replaceAll('的客户', '客户'));
+  return segments.filter((name) => unnamed.some((part) => part.includes(name)));
+}
+
+/** 念给客户的话（said）里不该有的：内部的客群名；客户有多少资产，账户里有闲钱，有工资入账。金额只能来自活动的内容。 */
+function leaks(said: string[], results: string[], names: Names): string[] {
   const evidence = keysIn(results.join('\n')).difference(keysIn(results.map(withoutEvidence).join('\n')));
-  // 活动名里也有“活期闲钱”，先拿掉
-  const clauses = toCustomer(text).flatMap((part) => campaigns.reduce((rest, { label }) => rest.replaceAll(label, ' '), part).split(/[，。：；！？\n]/));
-  return clauses.flatMap((clause) => {
-    if (ACCOUNT.test(clause) && !SUPPOSING.test(clause)) return [`“${clause.trim()}”等于告诉客户看得到他的账户`];
-    return numbersIn(arabic(clause)).filter(({ keys: [key] }) => key!.endsWith('元') && evidence.has(key!)).map(({ raw }) => `金额“${raw}”是客户的情况，不能念给客户`);
-  });
+  // 活动名里也有“活期闲钱”，客群名里也有“工资”，先拿掉
+  const own = [...names.campaigns.map((c) => c.label), ...names.segments];
+  const unnamed = (clause: string) => own.reduce((rest, name) => rest.replaceAll(name, ' '), clause);
+  return [
+    ...segmentsSaid(said, names).map((name) => `“${name}”是内部的客群名，不能念给客户`),
+    ...said.flatMap((part) => part.split(/[，。：；！？\n]/)).flatMap((clause) => {
+      if (ACCOUNT.test(unnamed(clause)) && !SUPPOSING.test(clause)) return [`“${clause.trim()}”等于告诉客户看得到他的账户`];
+      return numbersIn(arabic(clause)).filter(({ keys: [key] }) => key!.endsWith('元') && evidence.has(key!)).map(({ raw }) => `金额“${raw}”是客户的情况，不能念给客户`);
+    }),
+  ];
 }
 
 /**
@@ -179,7 +192,7 @@ export function exitCheck(text: string, results: string[], names: Names, scope =
       .flatMap(({ words }) => words.filter((w) => text.includes(w)).map((w) => `产品“${w}”不在${scope}里`)),
     ...[...text.matchAll(BANNED)].map(([word]) => `“${word}”是禁语`),
     ...undisclosed(text, names).map(missing),
-    ...accountTold(text, results, names),
+    ...leaks(toCustomer(text), results, names),
   ])];
 }
 
@@ -207,6 +220,8 @@ export function openingCheck(text: string, { items }: Recommendations, details: 
   const own = [label, benefit].reduce((rest, quoted) => rest.replaceAll(quoted, ''), text);
   return [...new Set([
     ...exitCheck(text, [JSON.stringify({ label, benefit, disclosure, due }), ...details], names, '可以念给客户的内容'),
+    // 没有“您”的那几行也是念给客户的
+    ...leaks([text], details, names),
     ...(disclosure !== null && !discloses(text, disclosure) ? [missing({ label, disclosure })] : []),
     ...(due === null && own.includes('到期') ? ['没有查到客户有快到期的存款或理财'] : []),
     ...(/话术|备注|注：|recommend/.test(text) ? ['夹带了给坐席看的说明，只写念给客户的话'] : []),

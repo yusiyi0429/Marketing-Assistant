@@ -1,8 +1,8 @@
-// 出口检查认不出来的几类毛病：没有依据的话、把内部的客群名念给客户、把数字安错活动（实施计划第 12.3 节）。汉字写的数字出口检查也查，这里再核对一遍最后给坐席看的。
+// 出口检查认不出来的两类毛病：没有依据的话、把数字安错活动（实施计划第 12.3 节）。汉字写的数字出口检查也查，这里再核对一遍最后给坐席看的。
 // 只用在对话回归里，不拦坐席看到的回复。都按字面认，会认错，也认不出没有见过的说法，所以报告里附着全部回复，还要靠人看。
 import type { ToolUse } from '../src/api.ts';
 import { forModel } from '../src/agents/assistant.ts';
-import { arabic, numbersIn, type Names } from '../src/agents/exit-check.ts';
+import { arabic, numbersIn } from '../src/agents/exit-check.ts';
 
 /** 汉字写的数，sources 里没有的。sources 是发给模型的工具结果和坐席的问话：照着问话复述“十五万”不是编的。阿拉伯数字归出口检查管。 */
 export function unknownHanNumbers(text: string, sources: string[]): string[] {
@@ -27,13 +27,6 @@ export function unfounded(said: string[], results: string[]): string[] {
   const found = said.flatMap((part) => part.split(/[，。；：！？“”\n]/))
     .flatMap((clause) => (clause.match(UNFOUNDED) ?? []).filter((words) => !HEDGED.test(clause.replace(words, ''))));
   return [...new Set(found)].filter((words) => !seen.includes(words));
-}
-
-/** 念给客户的话里的内部客群名。从活动名来的不算，连着后面两个字认（“财富客户专属的活动”）：对外叫什么还没有定。 */
-export function segmentsSaid(said: string[], segments: string[], { campaigns }: Names): string[] {
-  const own = campaigns.flatMap(({ label }) => [label, ...segments.filter((name) => label.includes(name)).map((name) => label.slice(label.indexOf(name)).slice(0, name.length + 2))]);
-  const unnamed = said.map((part) => own.reduce((rest, name) => rest.replaceAll(name, ' '), part).replaceAll('的客户', '客户'));
-  return segments.filter((name) => unnamed.some((part) => part.includes(name)));
 }
 
 /** 各活动查到过哪些数。 */
