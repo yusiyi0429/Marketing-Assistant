@@ -254,6 +254,13 @@ describe('发布和切换', () => {
     expect((await explain(db, '900000111', 'PensionWeek', stack)).suitable).toBe(true);
   });
 
+  test('引擎起不来的发布也切不过去，换回原来的', async () => {
+    const broken = await saveRelease('unstartable', (files) => replace(files, 'ontology/mapping.ttl', '"birth_date"', '"no_such_column"'));
+    await expect(activate(db, broken, AS_OF, stack)).rejects.toThrow(/ontop-test 没有启动成功[\s\S]*no_such_column/);
+    expect(await currentRun(db)).toEqual({ releaseId, asOf: AS_OF });
+    expect((await explain(db, '900000111', 'PensionWeek', stack)).suitable).toBe(true);
+  });
+
   test('换基准日：切换期间的请求等到切换完再答；过了生效期的活动不再圈人，说得出原因', async () => {
     const asOf = '2027-01-01';
     const other = await connect(db.database);

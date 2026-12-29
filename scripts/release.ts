@@ -22,7 +22,7 @@ const { values, positionals: [command, id] } = parseArgs({
 async function use(client: Client, releaseId: number): Promise<void> {
   const asOf = values['as-of'] ?? (await datasetAsOf(client));
   await activate(client, releaseId, asOf).catch((e: unknown) => {
-    console.error('没有切换成功，生效的仍是原来的发布。进程要是停了，用 pnpm stack:up 起回来');
+    console.error('没有切换成功，生效的仍是原来的发布。进程要是停了，用 node scripts/stack.ts up 起回来');
     throw e;
   });
   console.log(`现在是发布 ${releaseId}，基准日 ${asOf}`);

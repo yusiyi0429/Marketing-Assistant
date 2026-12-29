@@ -1,0 +1,85 @@
+# 四个容器：应用、Fuseki、Ontop、数据库。只有应用的端口开给本机，别的只有容器之间连得到。
+# 先在 .env.local 里写两行：DEEPSEEK_API_KEY，和自己定的 DB_PASSWORD（只用字母和数字）。
+#   docker compose --env-file .env.local up --build --wait
+name: marketing-assistant
+
+x-common: &common
+  restart: unless-stopped
+  init: true # 没有它，Node 是 1 号进程，不理停止信号，只能等着被强杀
+
+# 引擎由各自容器里的看护起停，要用的文件由应用发过来。上一次的文件存在卷里：崩了，或者换了新容器，看护用它自己起回来
+x-engine: &engine
+  <<: *common
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:33000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    interval: 1m
+    start_period: 2m
+    start_interval: 1s
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?.env.local 里要有 DB_PASSWORD，命令要带 --env-file .env.local}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --no-locale # 和开发库相同，排序才一样
+    command: postgres -c shared_buffers=1GB -c work_mem=64MB
+    shm_size: 1gb # 并行查询用，Docker 默认只给 64 MB
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      # 走 TCP：初始化时临时起的那个只听套接字文件，不能算起来了
+      test: [CMD, pg_isready, --host=127.0.0.1, --username=dev, --dbname=postgres]
+      interval: 2s
+      retries: 30
+
+  fuseki:
+    <<: *engine
+    build: { context: ., target: fuseki }
+    image: marketing-assistant-fuseki
+    volumes:
+      - fuseki:/app/.local/keeper
+
+  ontop:
+    <<: *engine
+    build: { context: ., target: ontop }
+    image: marketing-assistant-ontop
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Taipei
+    volumes:
+      - ontop:/app/.local/keeper
+    depends_on:
+      db: { condition: service_healthy }
+
+  app:
+    <<: *common
+    build: { context: ., target: app }
+    image: marketing-assistant
+    env_file: .env.local
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      FUSEKI_HOST: fuseki
+      ONTOP_HOST: ontop
+      TZ: Asia/Taipei
+    ports:
+      - 127.0.0.1:8787:8787 # 应用没有登录，不要对外开放
+    depends_on:
+      db: { condition: service_healthy }
+      # 不等引擎健康：记着的文件要是起不来，得靠应用发新的过去
+      fuseki: { condition: service_started }
+      ontop: { condition: service_started }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8787/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 1m
+      start_period: 2m
+      start_interval: 1s
+
+volumes:
+  pgdata:
+  fuseki:
+  ontop:

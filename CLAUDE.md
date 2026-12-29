@@ -15,6 +15,9 @@
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检 |
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
 | `pnpm dev` | 起坐席接口（8787）和页面 http://127.0.0.1:5173 ，要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
+| `docker compose --env-file .env.local up --build --wait` | 打镜像，起四个容器（应用、Fuseki、Ontop、数据库），页面在 http://127.0.0.1:8787 。先在 .env.local 里写 DEEPSEEK_API_KEY 和 DB_PASSWORD。停：`docker compose --env-file .env.local down`，数据还在；后面加 `--volumes` 会连数据一起删。和 `pnpm dev` 用同一个端口，不能同时起 |
+| `docker compose --env-file .env.local exec app node scripts/release.ts list` | 在容器里执行脚本，别的脚本同理 |
+| `pnpm build:web` | 打包页面到 build/web/，有它时 8787 端口也提供页面。容器用，开发不用 |
 | `pnpm chat <客户号>` | 在命令行里模拟一通来电：推荐、开场话术、追问，也可以从管道进问题。真的调用模型，一问 1 到 4 次 |
 | `pnpm recommendation:replay <推荐编号>` | 编号在 `pnpm chat` 的输出里。用那条推荐自己的发布号和基准日重算，逐条件和记录比。加 `--all` 重放全部。有不一致时退出码为 1，造数之前的报“重放不了” |
 | `pnpm feedback:adoption` | 坐席反馈按活动和规则汇总成采纳率 |
@@ -37,6 +40,7 @@
 ## 结构
 
 - 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务（src/server/）、坐席页面（web/）
+- 容器有四个：应用、Fuseki、Ontop 出自 Dockerfile，数据库用官方的 postgres:18，见 compose.yaml 和实施计划第 3.5 节。两个引擎容器里各有一个看护（src/engine/keeper.ts），应用把发布的文件发给它，由它起停引擎。DB_HOST、DB_PORT、DB_PASSWORD、FUSEKI_HOST、ONTOP_HOST、LISTEN_HOST 六个环境变量不写，就是本机开发的样子
 - 口径写在 rules/ 的 YAML 里。src/rules/ 把它编译成 Ontop 的规则和查询，src/engine/ 管发布、切换、批量、在线评估和草稿的影响预览。build/ 下都是生成物，不手改
 - 起草流水线在 src/agents/，提示词在 prompts/draft/，模型调用只经过 src/llm/。单元测试用 src/llm/scripted.ts，不联网
 - 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
@@ -66,7 +70,7 @@
 - pg 默认把 DATE 转成本地时区的 Date 对象。连接一律用 src/db/client.ts，它按字符串取回
 - Java 进程退出途中 ps 已经看不到它的命令行，端口却还没放开。判断停没停要看 pid 和端口
 - Ontop 查到一半出错时，状态码仍是 200，异常文字直接接在已经发出的内容后面。取大结果用 src/sparql.ts 的 streamKeys，它逐行核对格式
-- PostgreSQL 重启后，Ontop 的连接不会自己恢复，要重启 Ontop。`pnpm stack:up` 会处理
+- PostgreSQL 重启后，Ontop 的连接会不会自己恢复，两次实测不同：M1 时不会，2026-12-29 在容器里会，原因没有查。`pnpm stack:up` 仍然会重启 Ontop
 - Ontop 对空集合求平均得 0，不是没有值。要另取记录数来判断
 - 客户这一层的“或”，每一支写一个子查询再 UNION，不要合成 FILTER(EXISTS … || EXISTS …)：旁边有频控这类 OPTIONAL 取的值时，Ontop 5.5.0 会圈错人，不报错（实施计划第 8.2 节）
 - Ontop 的 JDBC 地址里 `autosave=always` 不能去掉。没有它，一条查询在 PostgreSQL 里报错后，那条连接带着中止的事务回到连接池，别的查询轮到它也会失败

@@ -1,0 +1,13 @@
+# 只放进镜像要用的。别的都不给：密钥（.env.local）、本机的数据库、生成物
+*
+!package.json
+!pnpm-lock.yaml
+!tsconfig.json
+!src
+!scripts
+!web
+!prompts
+!ontology
+!rules
+!campaign_docs
+**/.DS_Store

@@ -24,6 +24,7 @@
     "dev": "pnpm run \"/^dev:/\"",
     "dev:api": "node --watch --watch-preserve-output --env-file-if-exists=.env.local scripts/serve.ts",
     "dev:web": "vite web",
+    "build:web": "vite build web",
     "online:measure": "node scripts/measure-online.ts",
     "eval:rules": "node evals/rules.ts",
     "eval:chat": "node --env-file-if-exists=.env.local evals/chat.ts",

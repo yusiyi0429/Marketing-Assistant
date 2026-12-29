@@ -1,8 +1,9 @@
-// 起停三个本地进程。用法：pnpm stack:up | stack:down | stack:status
+// 起停三个本地进程。数据库用现成的（写了 DB_HOST）时，只起停另外两个；引擎在别的容器里时，请那边的看护起停。
+// 用法：pnpm stack:up | stack:down | stack:status
 import type { Client } from 'pg';
 import { connect, createAppTables } from '../src/db/client.ts';
 import { DEFAULT_DATASET, generate } from '../src/synth/generate.ts';
-import { PG } from '../src/config.ts';
+import { PG, PG_EXTERNAL } from '../src/config.ts';
 import { devStack, isUp, postgresRunning, startPostgres, stopJava, stopPostgres } from '../src/engine/processes.ts';
 import { changedFiles, currentRun, resume } from '../src/engine/release.ts';
 
@@ -17,8 +18,10 @@ async function ensureDataset(client: Client): Promise<void> {
 
 async function up(client: Client, postgresRestarted: boolean): Promise<void> {
   await ensureDataset(client);
+  // 引擎在别的容器里时总要重新换一遍：它们用着的文件，可能是上一版应用生成的
+  const isReady = fuseki.keeper === undefined && (await currentRun(client)) && (await isUp(fuseki)) && (await isUp(ontop));
   // PostgreSQL 重启过，Ontop 手里的连接就全断了，而且不会自己恢复
-  if (!postgresRestarted && (await currentRun(client)) && (await isUp(fuseki)) && (await isUp(ontop))) return;
+  if (isReady && !postgresRestarted) return;
   const started = performance.now();
   await resume(client);
   console.log(`生成规则、启动 fuseki 和 ontop 用了 ${((performance.now() - started) / 1000).toFixed(1)} 秒`);
@@ -32,13 +35,17 @@ async function printRun(client: Client): Promise<void> {
   if (changed.length > 0) console.log(`工作目录里有 ${changed.length} 个文件和这个发布不同，要生效先执行 pnpm release:create --by <经办> --reviewed-by <复核> --use：\n  ${changed.join('\n  ')}`);
 }
 
+/** 自己起的看进程，现成的只能连一下试试。 */
+const postgresUp = async (): Promise<boolean> =>
+  (PG_EXTERNAL ? connect().then((client) => client.end().then(() => true), () => false) : postgresRunning());
+
 async function status(): Promise<boolean> {
   const services = [
-    { name: 'postgres', port: PG.port, up: postgresRunning() },
+    { name: 'postgres', host: PG.host, port: PG.port, up: await postgresUp() },
     { ...fuseki, up: await isUp(fuseki) },
     { ...ontop, up: await isUp(ontop) },
   ];
-  for (const s of services) console.log(`${s.up ? '运行中' : '未运行'}  ${s.name.padEnd(8)}  127.0.0.1:${s.port}`);
+  for (const s of services) console.log(`${s.up ? '运行中' : '未运行'}  ${s.name.padEnd(8)}  ${s.host}:${s.port}`);
   return services.every((s) => s.up);
 }
 
@@ -54,17 +61,17 @@ async function withClient(work: (client: Client) => Promise<void>): Promise<void
 
 const command = process.argv[2];
 if (command === 'up') {
-  const restarted = await startPostgres();
+  const restarted = PG_EXTERNAL ? false : await startPostgres();
   await withClient((client) => up(client, restarted));
   if (!(await status())) process.exitCode = 1;
   await withClient(printRun);
 } else if (command === 'down') {
   await Promise.all([stopJava(ontop), stopJava(fuseki)]);
-  stopPostgres();
+  if (!PG_EXTERNAL) stopPostgres();
   await status();
 } else if (command === 'status') {
   if (!(await status())) process.exitCode = 1;
-  if (postgresRunning()) await withClient(printRun);
+  if (await postgresUp()) await withClient(printRun);
 } else {
   console.error('用法：node scripts/stack.ts up | down | status');
   process.exitCode = 2;

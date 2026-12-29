@@ -35,7 +35,6 @@ const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rul
 
 /** 临时起一个 Fuseki 把本体读出来，读完就停。正在运行的那个装的是已经生效的发布。 */
 async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semantics> {
-  await stopJava(stack.checker); // 上次要是中途被杀掉，留下的那个装的是旧本体
   await startFuseki(stack.checker, ontologyDir);
   try {
     return await loadSemantics(stack.checker.endpoint);
@@ -68,6 +67,7 @@ async function saveWorkingFiles(client: Client, names: Signatures | null, stack:
   return { id: existing.rows[0]!.release_id, isNew: false };
 }
 
+const ontologyDirectory = (stack: Stack, releaseId: number) => join(stack.releases, String(releaseId), 'ontology');
 const runDirectory = (stack: Stack, releaseId: number, asOf: string) => join(stack.releases, String(releaseId), asOf);
 
 /** 把一个发布展开成文件，按基准日生成规则、查询和清单。 */
@@ -75,9 +75,8 @@ async function prepare(client: Client, releaseId: number, asOf: string, stack: S
   assertDate(asOf);
   const release = (await client.query<{ files: Files }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0];
   if (!release) throw new Error(`没有发布 ${releaseId}，用 pnpm release:list 看有哪些`);
-  const directory = join(stack.releases, String(releaseId));
-  const ontology = join(directory, 'ontology');
-  writeFiles(directory, release.files);
+  const ontology = ontologyDirectory(stack, releaseId);
+  writeFiles(dirname(ontology), release.files);
   const semantics = await readSemantics(stack, ontology);
   const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
   const generated = runDirectory(stack, releaseId, asOf);
@@ -86,15 +85,35 @@ async function prepare(client: Client, releaseId: number, asOf: string, stack: S
   return { ontology, generated, campaigns, semantics };
 }
 
-/** 切到某个发布和基准日。生成没有问题才停掉正在运行的 Fuseki 和 Ontop。 */
+/** 两个引擎都换成某个发布和基准日的。有一个没起来，也等另一个有了结果再报错，不然接着换回去时两边会撞上。 */
+async function switchEngines(stack: Stack, releaseId: number, asOf: string, database: string | undefined): Promise<void> {
+  const ontology = ontologyDirectory(stack, releaseId);
+  const results = await Promise.allSettled([
+    startFuseki(stack.fuseki, ontology), startOntop(stack.ontop, ontology, runDirectory(stack, releaseId, asOf), database),
+  ]);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/** 切到某个发布和基准日。生成没有问题才动正在运行的 Fuseki 和 Ontop，它们没有起来就换回原来的。 */
 export async function activate(client: Client, releaseId: number, asOf: string, stack = devStack): Promise<void> {
+  // 停在半路，引擎是新的，记的还是原来的发布，推荐就会记错出处。所以 Ctrl+C 要等切换做完
+  const hold = () => console.error('正在切换发布，做完才能停');
   await client.query('BEGIN');
+  process.on('SIGINT', hold);
   try {
     // 锁住这一行：正在跑的批量先跑完，新来的评估等切换完
     await client.query('SELECT FROM app.active_run FOR UPDATE');
-    const { ontology, generated } = await prepare(client, releaseId, asOf, stack);
-    await Promise.all([stopJava(stack.fuseki), stopJava(stack.ontop)]);
-    await Promise.all([startFuseki(stack.fuseki, ontology), startOntop(stack.ontop, ontology, generated, client.database)]);
+    const before = await currentRun(client);
+    await prepare(client, releaseId, asOf, stack);
+    try {
+      await switchEngines(stack, releaseId, asOf, client.database);
+    } catch (e) {
+      const isSame = before?.releaseId === releaseId && before.asOf === asOf;
+      // 原来的也起不来时，要报的仍是前面那个错
+      if (before && !isSame) await switchEngines(stack, before.releaseId, before.asOf, client.database).catch(() => {});
+      throw e;
+    }
     await client.query(
       `INSERT INTO app.active_run (release_id, as_of) VALUES ($1, $2)
        ON CONFLICT (only_row) DO UPDATE SET release_id = excluded.release_id, as_of = excluded.as_of`,
@@ -104,6 +123,8 @@ export async function activate(client: Client, releaseId: number, asOf: string, 
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
+  } finally {
+    process.off('SIGINT', hold);
   }
 }
 
@@ -147,7 +168,6 @@ export async function temporaryRun<T>(
   client: Client, releaseId: number, asOf: string, stack: Stack, work: (run: ActiveRun, semantics: Semantics) => Promise<T>,
 ): Promise<T> {
   const { ontology, generated, campaigns, semantics } = await prepare(client, releaseId, asOf, stack);
-  await stopJava(stack.ontop); // 上次要是中途被杀掉，留下的那个装的是别的发布
   await startOntop(stack.ontop, ontology, generated, client.database);
   try {
     return await work({ releaseId, asOf, directory: generated, endpoint: stack.ontop.endpoint, campaigns }, semantics);

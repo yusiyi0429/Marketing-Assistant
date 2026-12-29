@@ -1,4 +1,4 @@
-// 坐席页面用的 HTTP 接口，见实施计划第 10.2 节。没有登录，只听 127.0.0.1。
+// 坐席页面用的 HTTP 接口，见实施计划第 10.2 节。没有登录，默认只听 127.0.0.1（LISTEN_HOST）。
 import { Hono, type Context } from 'hono';
 import type { Pool } from 'pg';
 import * as z from 'zod';
