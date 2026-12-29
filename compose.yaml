@@ -24,7 +24,7 @@ services:
       POSTGRES_USER: dev
       POSTGRES_PASSWORD: ${DB_PASSWORD:?.env.local 里要有 DB_PASSWORD，命令要带 --env-file .env.local}
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --no-locale # 和开发库相同，排序才一样
-    command: postgres -c shared_buffers=1GB -c work_mem=64MB
+    command: postgres -c shared_buffers=256MB -c work_mem=64MB
     shm_size: 1gb # 并行查询用，Docker 默认只给 64 MB
     volumes:
       - pgdata:/var/lib/postgresql
