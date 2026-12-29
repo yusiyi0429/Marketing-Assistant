@@ -24,6 +24,9 @@ export type Recommendation = {
   suppressed: Suppressed[];
 };
 
+/** 默认推荐几个。 */
+export const TOP_N = 3;
+
 /** 客户号直接拼进查询，所以只接受数字。 */
 function assertCustomerId(customerId: string): string {
   if (!/^\d+$/.test(customerId)) throw new Error(`客户号只能是数字：${customerId}`);
@@ -55,17 +58,39 @@ export async function evidence(run: ActiveRun, customerId: string, campaign: str
   return { campaign, label: c.label, suitable: conditions.every((k) => k.status === 'met'), conditions };
 }
 
-/** 切换发布或重启时有几秒连不上 Ontop，等它回来从头再做，因为发布可能已经换了。 */
-async function withRun<T>(client: Client, stack: Stack, work: (run: ActiveRun) => Promise<T>): Promise<T> {
+/** 规则判定适合的，排序后取前 N 个，其余的说明为什么不推。 */
+export async function ranking(run: ActiveRun, customerId: string, topN: number) {
+  const names = await suitableCampaigns(run, customerId);
+  return rank(run.campaigns.filter((c) => names.includes(c.campaign)), topN);
+}
+
+/** 该给这位客户推荐什么，各带证据。 */
+export async function recommendation(run: ActiveRun, customerId: string, topN: number): Promise<Recommendation> {
+  const { chosen, suppressed } = await ranking(run, customerId, topN);
+  const items = await Promise.all(chosen.map((c) => evidence(run, customerId, c.campaign)));
+  const contradicted = items.find((i) => !i.suitable);
+  if (contradicted) throw new Error(`规则判定客户 ${customerId} 适合 ${contradicted.campaign}，证据却不满足`);
+  return { asOf: run.asOf, release: run.releaseId, items: items.map((item, i) => ({ rank: i + 1, ...item })), suppressed };
+}
+
+/**
+ * 在正在运行的发布上做一件事。放在一个事务里，做完之前不会切换发布，前后几次查询出自同一个发布。
+ * 切换或重启时有几秒连不上，放开锁等它回来，从头再做，因为发布可能已经换了。
+ */
+export async function withRun<T>(client: Client, stack: Stack, work: (run: ActiveRun) => Promise<T>): Promise<T> {
   const deadline = performance.now() + 15_000;
   for (;;) {
+    await client.query('BEGIN');
     try {
-      return await work(await activeRun(client, stack));
+      const result = await work(await activeRun(client, stack));
+      await client.query('COMMIT');
+      return result;
     } catch (e) {
+      await client.query('ROLLBACK');
       const unreachable = e instanceof TypeError && e.cause !== undefined; // fetch 连不上或中途断开时抛的就是它
       if (!unreachable || performance.now() > deadline) throw e;
-      await new Promise((resolve) => setTimeout(resolve, 200));
     }
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
 
@@ -73,13 +98,6 @@ async function withRun<T>(client: Client, stack: Stack, work: (run: ActiveRun) =
 export const explain = (client: Client, customerId: string, campaign: string, stack = devStack): Promise<Explanation> =>
   withRun(client, stack, (run) => evidence(run, customerId, campaign));
 
-/** 该给这位客户推荐什么：规则判定适合的，排序后取前 N 个，各带证据。 */
-export const recommend = (client: Client, customerId: string, topN = 3, stack = devStack): Promise<Recommendation> =>
-  withRun(client, stack, async (run) => {
-    const names = await suitableCampaigns(run, customerId);
-    const { chosen, suppressed } = rank(run.campaigns.filter((c) => names.includes(c.campaign)), topN);
-    const items = await Promise.all(chosen.map((c) => evidence(run, customerId, c.campaign)));
-    const contradicted = items.find((i) => !i.suitable);
-    if (contradicted) throw new Error(`规则判定客户 ${customerId} 适合 ${contradicted.campaign}，证据却不满足`);
-    return { asOf: run.asOf, release: run.releaseId, items: items.map((item, i) => ({ rank: i + 1, ...item })), suppressed };
-  });
+/** 推荐前 N 个。 */
+export const recommend = (client: Client, customerId: string, topN = TOP_N, stack = devStack): Promise<Recommendation> =>
+  withRun(client, stack, (run) => recommendation(run, customerId, topN));

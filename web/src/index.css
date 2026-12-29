@@ -1,0 +1,80 @@
+/* 组件来自 shadcn/ui 的 Luma 风格，在 ui/ 里。颜色和字体来自设计系统 Yoshi，写在这里，组件里只用变量名。 */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./ui.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@font-face { font-family: "Archivo"; font-weight: 400 600; font-display: swap; src: url(fonts/Archivo.woff2) format("woff2") }
+@font-face { font-family: "Archivo Expanded"; font-weight: 400 600; font-display: swap; src: url(fonts/ArchivoExpanded.woff2) format("woff2") }
+/* 中文的引号、破折号和省略号用中文字体，Archivo 画的只有半个字宽 */
+@font-face { font-family: "Yoshi Han Punct"; font-weight: 400 500; src: local("PingFangSC-Regular"), local("NotoSansSC-Regular"), local("Noto Sans SC Regular"), local("NotoSansCJKsc-Regular"), local("MicrosoftYaHei"); unicode-range: U+2014, U+2018-2019, U+201C-201D, U+2026 }
+
+:root {
+  color-scheme: light;
+  --background: #f4f2ed; --foreground: #14161a;
+  --card: #fffdfa; --card-foreground: #14161a; --popover: #fffdfa; --popover-foreground: #14161a;
+  --primary: #14161a; --primary-foreground: #f4f2ed;
+  --secondary: #ece7de; --secondary-foreground: #14161a;
+  --muted: #ece7de; --muted-foreground: #5f6168;
+  --accent: #ece7de; --accent-foreground: #14161a;
+  /* 橙色一屏只有一处，指着这一刻最要紧的：接听、必须照念的话、最后的挂断 */
+  --brand: #d95d25; --brand-foreground: #14161a; --brand-soft: #fbeadb;
+  --destructive: #ae4511;
+  --border: #d9d5cc; --input: #d9d5cc; --ring: #14161a;
+  --island: #14161a; --island-foreground: #f4f2ed;
+  --shade: #14161a;
+  --radius: 0.625rem;
+}
+.dark {
+  color-scheme: dark;
+  --background: #14161a; --foreground: #f4f2ed;
+  --card: #1e2126; --card-foreground: #f4f2ed; --popover: #1e2126; --popover-foreground: #f4f2ed;
+  --primary: #f4f2ed; --primary-foreground: #14161a;
+  --secondary: #2e3138; --secondary-foreground: #f4f2ed;
+  --muted: #2e3138; --muted-foreground: #9a9ca3;
+  --accent: #2e3138; --accent-foreground: #f4f2ed;
+  --brand: #f8824c; --brand-foreground: #14161a; --brand-soft: #46301f;
+  --destructive: #f8824c;
+  --border: #2e3138; --input: #3b3f47; --ring: #f4f2ed;
+  --island: #2e3138; --island-foreground: #f4f2ed;
+  --shade: #000;
+}
+
+@theme inline {
+  --font-sans: "Yoshi Han Punct", "Archivo", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-heading: "Yoshi Han Punct", "Archivo Expanded", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-background: var(--background); --color-foreground: var(--foreground);
+  --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
+  --color-brand: var(--brand); --color-brand-foreground: var(--brand-foreground); --color-brand-soft: var(--brand-soft);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-island: var(--island); --color-island-foreground: var(--island-foreground);
+  --color-shade: var(--shade);
+  --radius-sm: calc(var(--radius) * 0.6); --radius-md: calc(var(--radius) * 0.8); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8); --radius-3xl: calc(var(--radius) * 2.2); --radius-4xl: calc(var(--radius) * 2.6);
+  /* 弹一下就停的弹簧，按钮和滑块用 */
+  --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --animate-ring: ring 700ms ease-in-out;
+  --animate-wait: wait 4.5s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  --animate-shake: shake 360ms ease-in-out;
+  @keyframes ring { 20%, 60% { rotate: 14deg } 40%, 80% { rotate: -14deg } }
+  @keyframes wait { from { opacity: 0; outline-offset: -4px } 20% { opacity: 1 } to { opacity: 0; outline-offset: 40px } }
+  @keyframes shake { 20%, 60% { translate: -6px } 40%, 80% { translate: 6px } }
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; scrollbar-width: thin; scrollbar-color: var(--border) transparent }
+  html { @apply font-sans tabular-nums }
+  body { @apply bg-background text-foreground antialiased; text-spacing-trim: trim-start }
+  button:not(:disabled), [role=button]:not([aria-disabled=true]) { cursor: pointer }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important }
+}

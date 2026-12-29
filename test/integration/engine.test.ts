@@ -16,6 +16,7 @@ import { parseRules, RuleProblems } from '../../src/rules/load.ts';
 import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { generate as generateData } from '../../src/synth/generate.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
+import { select } from '../../src/sparql.ts';
 import { ORACLE } from '../oracle.ts';
 import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
 
@@ -151,6 +152,13 @@ describe('一致性', () => {
     const wrong = pairs.filter(({ id, campaign }, i) => suitable[i] !== byCampaign.get(campaign)!.includes(id));
     expect(wrong).toEqual([]);
   });
+});
+
+test('一条查询在数据库里报错，后面的查询不受牵连', async () => {
+  // 折不出合法日期的门槛，生成前的检查会拦住，这里绕过去
+  const bad = 'SELECT ?c WHERE { ?c a :Customer ; :birthDate ?b . FILTER(?b <= "-7971-12-28"^^xsd:date) }';
+  await expect(select(run.endpoint, bad)).rejects.toThrow('HTTP 500');
+  for (let i = 0; i < 60; i++) expect(await suitableCampaigns(run, '900000111')).toHaveLength(3);
 });
 
 describe('推荐', () => {

@@ -20,14 +20,18 @@ export const FUSEKI_PORT = 33030;
 export const ONTOP_PORT = 38080;
 /** 检查还没有生效的本体时临时起的 Fuseki。 */
 export const CHECK_FUSEKI_PORT = 33031;
+/** 坐席用的 HTTP 服务和页面。 */
+export const API_PORT = 8787;
+export const WEB_PORT = 5173;
 export const fusekiSparql = (port: number) => `http://127.0.0.1:${port}/ont/sparql`;
 export const ontopSparql = (port: number) => `http://127.0.0.1:${port}/sparql`;
 export const FUSEKI_SPARQL = fusekiSparql(FUSEKI_PORT);
 export const ONTOP_SPARQL = ontopSparql(ONTOP_PORT);
 
-/** 大模型的地址和起草默认用的模型。行内落地换成私有化部署时只改这里。密钥读环境变量 DEEPSEEK_API_KEY。 */
+/** 大模型的地址，起草和坐席助手默认用的模型。行内落地换成私有化部署时只改这里。密钥读环境变量 DEEPSEEK_API_KEY。 */
 export const LLM_BASE_URL = 'https://api.deepseek.com';
 export const DRAFT_MODEL = 'deepseek-flash';
+export const ASSISTANT_MODEL = 'deepseek-flash';
 
 /** 词汇的命名空间。口径文件里的名字就是它后面的那一段。 */
 export const NS = 'https://example.org/bank-marketing#';

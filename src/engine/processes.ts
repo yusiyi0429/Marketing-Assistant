@@ -168,7 +168,8 @@ export function startOntop(service: JavaService, ontologyDir: string, generatedD
   mkdirSync(RUN_DIR, { recursive: true });
   writeFileSync(ontology, ['bank.ttl', 'campaigns.ttl'].map((f) => readFileSync(join(ontologyDir, f), 'utf8')).join('\n'));
   writeFileSync(properties, [
-    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}`,
+    // autosave：一条查询在数据库里报错时，只回滚这一条。不加的话，那条连接带着中止的事务回到连接池，后面轮到它的查询都会失败
+    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}?autosave=always`,
     'jdbc.driver=org.postgresql.Driver',
     `jdbc.user=${PG.user}`,
     'jdbc.password=',

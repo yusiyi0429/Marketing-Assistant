@@ -1,0 +1,140 @@
+// 五个工具。参数用 Zod 定义一次，模型调用和 HTTP 接口共用，见实施计划第 10.1 节。
+// 客户号不在任何参数里：它由会话注入，模型和坐席都改不了。
+import type { ChatCompletionFunctionTool } from 'openai/resources';
+import type { Client, Pool } from 'pg';
+import * as z from 'zod';
+import type { Results } from '../api.ts';
+import { evidence, ranking, recommendation, TOP_N, withRun } from '../engine/evaluate.ts';
+import { devStack } from '../engine/processes.ts';
+import type { ActiveRun } from '../engine/release.ts';
+import { Rejected } from '../rejected.ts';
+import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
+import type { Session } from '../session.ts';
+
+/** 一次调用里用到的东西都出自同一个发布。 */
+type Context = { client: Client; session: Session; run: ActiveRun; semantics: Semantics };
+type Tool<A, R> = { description: string; args: z.ZodType<A>; run: (args: A, context: Context) => Promise<R> };
+const tool = <A, R>(t: Tool<A, R>) => t;
+
+const factsOf = ({ semantics }: Context, name: string) => semantics.campaigns.find((c) => c.name === name)!;
+const labelOf = ({ run }: Context, name: string | null) => run.campaigns.find((c) => c.campaign === name)?.label ?? null;
+
+/** 活动名是枚举，取自正在运行的发布。 */
+function toolsFor(campaigns: string[]) {
+  const campaign = z.enum(campaigns).describe('活动的英文名');
+  return {
+    recommend: tool({
+      description: '这位客户适合哪些活动，按推荐的先后排，带每个条件的实际值、权益和必须披露语（disclosure）。'
+        + 'suppressed 是适合但这次不推的：exclusive_group 是和 by 同一组，一次只推一个；top_n 是名额满了',
+      args: z.strictObject({ top_n: z.int().min(1).max(campaigns.length).optional().describe(`最多推荐几个，不写就是 ${TOP_N} 个`) }),
+      run: async ({ top_n: topN = TOP_N }, context): Promise<Results['recommend']> => {
+        const { client, session, run } = context;
+        const { items, suppressed } = await recommendation(run, session.customerId, topN);
+        const shown = items.map(({ campaign: name, label, rank, conditions }) => {
+          const { benefit, mandatoryDisclosure: disclosure } = factsOf(context, name);
+          return { campaign: name, label, rank, conditions, benefit, disclosure };
+        });
+        const held = suppressed.map((s) => ({ ...s, by: labelOf(context, s.by) }));
+        const { rows } = await client.query<Results['recommend']>(
+          `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed) VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING recommendation_id, as_of, release_id AS release, items, suppressed`,
+          [session.id, session.customerId, run.asOf, run.releaseId, JSON.stringify(shown), JSON.stringify(held)],
+        );
+        return rows[0]!;
+      },
+    }),
+
+    explain: tool({
+      description: '某个活动的每个条件，这位客户满不满足，实际值是多少，出处在哪里',
+      args: z.strictObject({ campaign }),
+      run: async ({ campaign: name }, { session, run }): Promise<Results['explain']> => evidence(run, session.customerId, name),
+    }),
+
+    why_not: tool({
+      description: '某个活动为什么没有推荐给这位客户：没有满足的条件（failed），或者适合但被挡掉的原因（suppressed，含义同 recommend）。两样都是空的，说明已经推荐了',
+      args: z.strictObject({ campaign }),
+      run: async ({ campaign: name }, context): Promise<Results['why_not']> => {
+        const { session, run } = context;
+        const { label, suitable, conditions } = await evidence(run, session.customerId, name);
+        const held = suitable ? (await ranking(run, session.customerId, TOP_N)).suppressed.find((s) => s.campaign === name) : undefined;
+        return {
+          campaign: name, label, suitable, failed: conditions.filter((c) => c.status !== 'met'),
+          suppressed: held ? { reason: held.reason, by: labelOf(context, held.by) } : null,
+        };
+      },
+    }),
+
+    campaign_detail: tool({
+      description: '活动本身的内容：权益、起止日期、必须披露语（disclosure）、最低风险等级。不看客户适不适合',
+      args: z.strictObject({ campaign }),
+      run: async ({ campaign: name }, context): Promise<Results['campaign_detail']> => {
+        const c = factsOf(context, name);
+        return {
+          campaign: name, label: c.label, class: context.semantics.vocabulary.classes.get(c.class)!.label, valid_from: c.validFrom, valid_to: c.validTo,
+          benefit: c.benefit, disclosure: c.mandatoryDisclosure, min_risk_level: c.minRiskLevel,
+        };
+      },
+    }),
+
+    log_feedback: tool({
+      description: '记下这位客户对某个活动的处理结果。只在坐席明确说了结果时用',
+      args: z.strictObject({
+        campaign,
+        outcome: z.enum(['accepted', 'declined', 'callback', 'not_mentioned'])
+          .describe('accepted 采纳，客户有意向；declined 婉拒；callback 回拨，客户要求以后再联系；not_mentioned 这次没有提到'),
+        note: z.string().max(500).optional().describe('坐席补充的说明'),
+      }),
+      run: async ({ campaign: name, outcome, note }, { client, session, run }): Promise<Results['log_feedback']> => {
+        const { rule, version, label } = run.campaigns.find((c) => c.campaign === name)!;
+        const { rows } = await client.query<{ feedback_id: number }>(
+          'INSERT INTO app.feedback (session_id, campaign, rule_id, rule_version, outcome, note) VALUES ($1, $2, $3, $4, $5, $6) RETURNING feedback_id',
+          [session.id, name, rule, version, outcome, note],
+        );
+        return { ok: true, feedback_id: rows[0]!.feedback_id, label, outcome };
+      },
+    }),
+  };
+}
+
+export function definitionsFor(campaigns: string[]): ChatCompletionFunctionTool[] {
+  return Object.entries(toolsFor(campaigns)).map(([name, { description, args }]) =>
+    ({ type: 'function', function: { name, description, parameters: z.toJSONSchema(args, { io: 'input' }) as Record<string, unknown> } }));
+}
+
+/** 五个工具，接在一个库和一套进程上。 */
+export function toolbox(pool: Pool, stack = devStack) {
+  // 活动事实和词汇在一个发布里不会变，换了发布才重新读
+  let known: { releaseId: number; semantics: Semantics } | null = null;
+
+  async function within<T>(work: (context: Omit<Context, 'session'>) => Promise<T> | T): Promise<T> {
+    const client = await pool.connect();
+    try {
+      return await withRun(client, stack, async (run) => {
+        if (known?.releaseId !== run.releaseId) known = { releaseId: run.releaseId, semantics: await loadSemantics(stack.fuseki.endpoint) };
+        return work({ client, run, semantics: known.semantics });
+      });
+    } finally {
+      client.release();
+    }
+  }
+
+  return {
+    /** 给模型的工具定义，和提示词、出口检查要用的词汇、活动。 */
+    catalog: () => within(({ run, semantics }) => ({
+      definitions: definitionsFor(run.campaigns.map((c) => c.campaign)),
+      campaigns: run.campaigns.map(({ campaign, label }) => ({ name: campaign, label })), semantics,
+    })),
+
+    /** 调一个工具。名字或参数不对时抛 Rejected，说明里有可以写什么。 */
+    call: <N extends keyof Results>(session: Session, name: N, args: unknown): Promise<Results[N]> => within((context) => {
+      const tools = toolsFor(context.run.campaigns.map((c) => c.campaign));
+      if (!Object.hasOwn(tools, name)) throw new Rejected(400, `没有 ${name} 这个工具，可以用 ${Object.keys(tools).join('、')}`);
+      const { args: schema, run } = tools[name] as unknown as Tool<unknown, Results[N]>;
+      const parsed = schema.safeParse(args);
+      if (!parsed.success) throw new Rejected(400, z.prettifyError(parsed.error));
+      return run(parsed.data, { ...context, session });
+    }),
+  };
+}
+export type Toolbox = ReturnType<typeof toolbox>;
+export type Catalog = Awaited<ReturnType<Toolbox['catalog']>>;

@@ -2,18 +2,18 @@
 // 系统提示词在同一个发布下每次都一样，又放在对话最前面，这样前缀缓存才能命中。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROMPTS_DIR, ROOT } from '../config.ts';
+import { ROOT } from '../config.ts';
 import { TYPES } from '../rules/compile.ts';
 import type { RuleSet } from '../rules/load.ts';
 import { boundNames, hasData } from '../semantic/bindings.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm, Term, Vocabulary } from '../semantic/vocabulary.ts';
+import { fill, readPrompt } from './template.ts';
 
 /** 做示例的两个活动，写的是文档的文件名。答案就在提示词里，评测时不计分。 */
 export const EXAMPLES = ['pension_week', 'wealth_checkup'];
 
-const read = (name: string) => readFileSync(join(PROMPTS_DIR, 'draft', name), 'utf8');
-const fill = (template: string, values: Record<string, string>) => template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name]!);
+const read = (name: string) => readPrompt(join('draft', name));
 
 export const retryPrompt = (problems: string[]): string => fill(read('retry.md'), { problems: problems.join('\n') });
 

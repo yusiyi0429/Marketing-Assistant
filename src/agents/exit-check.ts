@@ -1,0 +1,148 @@
+// 出口检查：给坐席看的回复，先和本次会话的工具结果核对，见实施计划第 12.3 节。
+import type { RecommendedItem, Recommendations } from '../api.ts';
+import type { Semantics } from '../semantic/semantics.ts';
+import { readPrompt } from './template.ts';
+
+type Offer = { label: string; benefit: string; disclosure: string | null };
+/** 要在回复里认出来的活动和产品，取自正在运行的发布。 */
+export type Names = { campaigns: Offer[]; products: { words: string[]; covers: string[] }[] };
+
+export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 'campaigns' | 'vocabulary'>): Names {
+  const wordsOf = (name: string) => { const { label, synonyms } = classes.get(name)!; return [label, ...synonyms]; };
+  const products = [...classes.values()].filter((c) => c.name !== 'Product' && c.ancestors.includes('Product'));
+  return {
+    campaigns: campaigns.map(({ label, benefit, mandatoryDisclosure: disclosure }) => ({ label, benefit, disclosure })),
+    // 结果里有整存整取，回复就可以说定期存款；反过来不行
+    products: products.map((c) => ({ words: wordsOf(c.name), covers: c.descendants.flatMap(wordsOf) })),
+  };
+}
+
+/** 日期，年和日可以不写；或者一个数，后面是区间符号或单位。单位取一个字，“个”再多取一个，好分清个月和个百分点。 */
+const NUMBER = new RegExp([
+  '(?:(?<year>\\d{4})\\s*年\\s*)?(?<month>\\d{1,2})\\s*月(?:\\s*(?<day>\\d{1,2})\\s*[日号])?',
+  '(?<number>\\d[\\d,]*(?:\\.\\d+)?)\\s*(?<scale>[千万亿])?(?:(?<range>(?=\\s*[至到~～—–-]\\s*\\d))|\\s*(?<unit>%|个\\p{Script=Han}|\\p{Script=Han}|[A-Za-z]+)|)',
+].join('|'), 'gu');
+const SCALES: Record<string, number> = { 千: 1e3, 万: 1e4, 亿: 1e8 };
+
+/**
+ * 文字里的阿拉伯数字，写成统一的样子，相同才算相同：80 万元、80 万、800,000 元都是“800000元”，“0 至 30 天”的 0 也算天。
+ * 日期不拆开，有几种说法，说得最全的在最前：结果里是 2027-01-31，回复可以说 1 月 31 日、2027 年 1 月，反过来不行。
+ */
+export function numbersIn(text: string): { raw: string; keys: string[] }[] {
+  const plain = text
+    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+    .replaceAll('％', '%').replaceAll('周岁', '岁')
+    .replace(/百分之\s*(\d[\d.]*)/g, '$1%')
+    .replace(/个(?:完整|整|自然)月/g, '个月')
+    .replace(/(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?!\d)/g, '$1 年 $3 月 $4 日');
+  let next = ''; // 后面那个数的单位，区间的前一个数用它
+  return [...plain.matchAll(NUMBER)].reverse().map(({ 0: whole, groups }) => {
+    const { year, month, day, number, scale, range, unit = '' } = groups!;
+    const raw = whole.replace(/(?<=个)\p{Script=Han}$/u, '').trim();
+    if (month !== undefined) {
+      next = '月';
+      const [y, m, d] = [year ? `${year}年` : '', `${Number(month)}月`, day ? `${Number(day)}日` : ''];
+      return { raw, keys: [y + m + d, m + d, y + m, m, y] };
+    }
+    const own = unit === '日' ? '天' : unit === '块' ? '元' : unit;
+    // “20 万起购”“50 万的门槛”说的是钱
+    next = range !== undefined ? next : scale !== undefined && !/^[元%个份股人位户笔次积]/.test(own) ? '元' : own;
+    return { raw, keys: [`${Number((Number(number!.replaceAll(',', '')) * (SCALES[scale ?? ''] ?? 1)).toFixed(6))}${next}`] };
+  }).reverse();
+}
+
+const banned = readPrompt('assistant/banned.txt').split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+/**
+ * 否定的不算：“非保本”“不能跟客户说保本”“保本这种话不能讲”是在提示风险。要么否定紧挨着，要么是“不能……说、承诺”，中间不能断句或转折：
+ * “不仅保本”“不会亏，保本”“不要错过这个保本机会”照样拦。“没有风险等级”说的是测评，也不算。
+ */
+const SPAN = '[^，。；：！？\\n但却而]';
+const FORBIDDEN = '不能|不可以|不得(?!不)|不要|不该|不准|不允许|不宜|不建议|没办法|没法|无法|禁止|严禁|请勿|切勿|避免|(?<![特分区个级类])别';
+const SAY = '说|讲|用|提(?!前)|写|承诺|保证|答应|答复|告诉|强调|暗示|以为|当成';
+const DENIED = [
+  '不|非|不会|不能|没有|不是|不算|不等于|不代表|不意味着|不存在',
+  `不(?:承诺|保证)${SPAN}{0,12}`,
+  `(?:${FORBIDDEN})${SPAN}{0,8}(?:(?=承诺|保证)|(?:${SAY})${SPAN}{0,12})`,
+].join('|');
+const BANNED = new RegExp(`(?<!${DENIED})(?:${banned.join('|')})(?!等级|评级|测评|评估|承受|${SPAN}{0,12}(?:${FORBIDDEN})${SPAN}{0,4}(?:${SAY}))`, 'g');
+
+/** 和权益有这么多个字连着相同，就是在说这个活动的权益。数字不算：几个活动都“赠送 100 元”。 */
+const SAME_RUN = 6;
+const squash = (text: string, digits: string) => text.replace(/[\s\p{P}]/gu, '').replace(/\d+/g, digits);
+/** 说到这些，就是在说能得到什么。 */
+const GIVES = /[送赠免折返]|减金|加息|优惠|权益|优先预约|基础上加/;
+/** 对坐席说的“您”。提示词要求称呼坐席用“你”，模型有时还是会写“已经帮您记下”。 */
+const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
+
+/**
+ * 在介绍哪些活动：照着说了权益的；提到它的那句话在说能得到什么的；对客户说话（“您”）时提到的。
+ * 坐席问条件、问时间、让记反馈时，回复里也会有活动名，那不是介绍。
+ */
+export function introduced(text: string, { campaigns }: Names): Offer[] {
+  // 名字里也有“优惠”“返现”“专属理财”，先拿掉
+  const unnamed = (part: string) => campaigns.reduce((rest, { label }) => rest.replaceAll(label, ' '), part);
+  const toCustomer = unnamed(text).replace(TO_AGENT, '').includes('您');
+  const giving = text.split(/[。；！？\n]/).filter((sentence) => GIVES.test(unnamed(sentence)));
+  // 两边的数字换成不同的符号，永远对不上
+  const said = squash(unnamed(text), '+');
+  return campaigns.filter(({ label, benefit }) => {
+    if (text.includes(label) && (toCustomer || giving.some((sentence) => sentence.includes(label)))) return true;
+    const told = squash(benefit, '=');
+    return Array.from({ length: told.length - SAME_RUN + 1 }, (_, i) => told.slice(i, i + SAME_RUN)).some((run) => said.includes(run));
+  });
+}
+
+/** 披露语要逐字在场，最后的标点不算：放在句子中间时，句号会写成分号。 */
+const discloses = (text: string, disclosure: string) => text.includes(disclosure.replace(/\p{P}$/u, ''));
+type Undisclosed = { label: string; disclosure: string };
+const missing = ({ label, disclosure }: Undisclosed) => `介绍了“${label}”，没有把它的必须披露语写全：${disclosure}`;
+
+/** 介绍了，却没有把必须披露语写全的活动。 */
+export const undisclosed = (text: string, names: Names): Undisclosed[] => introduced(text, names).flatMap(({ label, disclosure }) =>
+  (disclosure === null || discloses(text, disclosure) ? [] : [{ label, disclosure }]));
+
+/** 问题列表，没有问题就是空的。results 是发给模型的工具结果，JSON 文本；scope 说明它们是什么，写在问题里。 */
+export function exitCheck(text: string, results: string[], names: Names, scope = '工具结果'): string[] {
+  if (text.trim() === '') return ['回复是空的'];
+  const seen = results.join('\n');
+  const known = new Set(numbersIn(seen).flatMap((n) => n.keys));
+  return [...new Set([
+    // 行首的编号不算
+    ...numbersIn(text.replace(/^\s*[（(]?\d{1,2}[)）.、](?!\d)/gm, '')).filter((n) => !known.has(n.keys[0]!)).map((n) => `数字“${n.raw}”不在${scope}里`),
+    ...names.campaigns.filter(({ label }) => text.includes(label) && !seen.includes(label)).map(({ label }) => `活动“${label}”不在${scope}里`),
+    ...names.products.filter(({ covers }) => !covers.some((w) => seen.includes(w)))
+      .flatMap(({ words }) => words.filter((w) => text.includes(w)).map((w) => `产品“${w}”不在${scope}里`)),
+    ...[...text.matchAll(BANNED)].map(([word]) => `“${word}”是禁语`),
+    ...undisclosed(text, names).map(missing),
+  ])];
+}
+
+/**
+ * 推荐的依据里，快到期的存款或理财，写成能对客户说的话：“1 笔定期存款 10 天后到期”。开场时能说的客户情况只有这一样。
+ * 不照抄条件的原文，不然“0 至 30 天内到期”“临期定存客户”这些内部的说法也会被念出来。
+ */
+export function dueFact(items: RecommendedItem[]): string | null {
+  for (const { status, text, shown } of items.flatMap((i) => i.conditions)) {
+    const product = /天内到期的([^（）；，]+)/.exec(text)?.[1];
+    const [, count, day] = /([\d,]+ 笔)，最近一笔( [\d,]+ 天后|今天)到期/.exec(shown ?? '') ?? [];
+    if (status === 'met' && product && count) return count === '1 笔' ? `1 笔${product}${day}到期` : `${count}${product}快到期，最近一笔${day}到期`;
+  }
+  return null;
+}
+
+/**
+ * 开场话术照着念给客户听，查得更严：数字和名字只能来自排第一的活动，和快到期的那一笔，年龄、余额这些就念不出去；
+ * 活动的披露语一定要有，换了说法认不出是在介绍它也一样；没有快到期的不能说有；不能夹带给坐席看的说明。
+ * details 是写话术时另外查的，排第一的活动的内容。
+ */
+export function openingCheck(text: string, { items }: Recommendations, details: string[], names: Names): string[] {
+  const { label, benefit, disclosure } = items[0]!;
+  const due = dueFact(items);
+  const own = [label, benefit].reduce((rest, quoted) => rest.replaceAll(quoted, ''), text);
+  return [...new Set([
+    ...exitCheck(text, [JSON.stringify({ label, benefit, disclosure, due }), ...details], names, '可以念给客户的内容'),
+    ...(disclosure !== null && !discloses(text, disclosure) ? [missing({ label, disclosure })] : []),
+    ...(due === null && own.includes('到期') ? ['没有查到客户有快到期的存款或理财'] : []),
+    ...(/话术|备注|注：|recommend/.test(text) ? ['夹带了给坐席看的说明，只写念给客户的话'] : []),
+  ])];
+}

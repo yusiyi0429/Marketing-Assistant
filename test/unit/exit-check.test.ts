@@ -1,0 +1,250 @@
+// 出口检查和固定话术：编的数字、没查过的活动和产品、禁语、漏掉的披露语都拦得下，如实的回复不误伤。
+import { describe, expect, test } from 'vitest';
+import type { Condition, RecommendedItem, Recommendations, ToolUse, WhyNot } from '../../src/api.ts';
+import { forModel } from '../../src/agents/assistant.ts';
+import { dueFact, exitCheck, introduced, namesOf, numbersIn, openingCheck } from '../../src/agents/exit-check.ts';
+import { fixedReply } from '../../src/agents/fixed-reply.ts';
+import { compileRules } from '../../src/rules/compile.ts';
+import { generate } from '../../src/rules/generate.ts';
+import { parseRules } from '../../src/rules/load.ts';
+import { readSemantics, readTree } from '../fixtures.ts';
+
+const semantics = readSemantics();
+const names = namesOf(semantics);
+const RISK = '理财非存款，产品有风险，投资须谨慎。';
+
+const condition = (text: string, shown: string | null, layer: Condition['layer'] = 'eligibility'): Condition =>
+  ({ id: 'R-99.7', layer, text, status: 'met', shown, source: 'campaign_docs/x.md' });
+function item(name: string, rank: number, conditions: Condition[]): RecommendedItem {
+  const { label, benefit, mandatoryDisclosure: disclosure } = semantics.campaigns.find((c) => c.name === name)!;
+  return { campaign: name, label, rank, conditions, benefit, disclosure };
+}
+const recommendations: Recommendations = {
+  recommendation_id: 8, as_of: '2026-12-28', release: 9,
+  items: [
+    item('PensionWeek', 1, [condition('年龄不低于 55 周岁', '60 周岁'), condition('属于临期定存客户（持有 0 至 30 天内到期的定期存款）', '1 笔，最近一笔 10 天后到期')]),
+    item('SeniorDepositCare', 2, [condition('年龄不低于 60 周岁', '60 周岁'), condition('近 30 天内电话触达少于 3 次', '0 次', 'policy')]),
+  ],
+  suppressed: [{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: '养老理财体验周' }],
+};
+const results = [forModel(recommendations)];
+const wealthy = [forModel({ conditions: [condition('近 3 个整月的月日均资产平均不低于 500,000 元', '800,000 元')] })];
+const GOOD = `您好，您有一笔定期存款 10 天后到期。我们的养老理财体验周，认购指定养老理财产品免收认购费，还赠送一次一对一养老规划咨询。${RISK}您想了解一下吗？`;
+
+describe('数字', () => {
+  const read = (text: string) => numbersIn(text).map((n) => n.keys[0]);
+
+  test('连着单位，写成统一的样子', () => {
+    expect(read('60 周岁，80 万元，1,000 元，满3笔，2.5%，百分之 3，年化 4')).toEqual(['60岁', '800000元', '1000元', '3笔', '2.5%', '3%', '4']);
+    expect(read('加 0.10 个百分点，近 3 个整月，30 日内')).toEqual(['0.1个百', '3个月', '30天']);
+    expect(read('20 万起购，5 万块，300 块，满 1 万送 500 积分，10 万人')).toEqual(['200000元', '50000元', '300元', '10000元', '500积', '100000人']);
+    expect(read('0 至 30 天内，25-45 周岁，T+0 到账')).toEqual(['0天', '30天', '25岁', '45岁', '0到']);
+    expect(read('没有数字')).toEqual([]);
+  });
+
+  test('日期整个比，月和日不能从两个日期里各取一个', () => {
+    expect(read('2027-01-31，2027/1/31，2027年1月31号，1 月 31 日，2027 年 1 月，1 月底')).toEqual([...Array(3).fill('2027年1月31日'), '1月31日', '2027年1月', '1月']);
+    const period = [forModel({ valid_from: '2026-12-01', valid_to: '2027-01-31' })];
+    for (const text of ['12 月 1 日到 1 月 31 日。', '2027 年 1 月 31 日截止。', '到 2027.1.31。', '明年 1 月底结束。']) expect(exitCheck(text, period, names), text).toEqual([]);
+    for (const date of ['12 月 31 日', '2026 年 1 月 31 日', '1 月 1 日', '2026 年 1 月']) expect(exitCheck(`到${date}。`, period, names)).toEqual([`数字“${date}”不在工具结果里`]);
+  });
+
+  test('如实的回复通过，换算成万元、换个写法也行', () => {
+    expect(exitCheck(GOOD, results, names)).toEqual([]);
+    expect(exitCheck('近 3 个月的月日均资产 80 万元，超过 50 万的门槛。', wealthy, names)).toEqual([]);
+    expect(exitCheck('客户 60 岁，定期 10 天后到期。', results, names)).toEqual([]);
+    expect(exitCheck('1. 定期 10 天后到期。\n2. 客户 60 周岁。', results, names)).toEqual([]);
+  });
+
+  test('编的数字被拦下，数对了单位不对也不行', () => {
+    expect(exitCheck(GOOD.replace('免收认购费', '年化收益 3.5%'), results, names)).toEqual(['数字“3.5%”不在工具结果里']);
+    expect(exitCheck('定期 10 天后到期，可以拿 30 元红包。', results, names)).toEqual(['数字“30 元”不在工具结果里']);
+    expect(exitCheck('月日均资产 800 万元。', wealthy, names)).toEqual(['数字“800 万元”不在工具结果里']);
+    expect(exitCheck('查不了客户号 900000002。', results, names)).toEqual(['数字“900000002”不在工具结果里']);
+  });
+
+  test('编号、排位、发布号不发给模型，风险等级带着单位，里面的数字不能拿来编', () => {
+    expect(results[0]).not.toMatch(/"(id|rank|release|recommendation_id)"/);
+    expect(exitCheck('还剩 9 个名额，有 99 位客户参加。', results, names)).toEqual(['数字“9 个”不在工具结果里', '数字“99 位”不在工具结果里']);
+    const detail = [forModel({ min_risk_level: 3, feedback_id: 5 })];
+    expect(detail).toEqual(['{"min_risk_level":"3 级"}']);
+    expect(exitCheck('要求风险等级 3 级，年化收益 3%，封闭 3 年。', detail, names)).toEqual(['数字“3%”不在工具结果里', '数字“3 年”不在工具结果里']);
+  });
+});
+
+describe('活动名和产品名', () => {
+  test('没有查过的活动不能提', () => {
+    expect(exitCheck('另外还有基金加仓季。', results, names)).toEqual(['活动“基金加仓季”不在工具结果里', '产品“基金”不在工具结果里']);
+    expect(exitCheck('定期到期续存礼也适合。', results, names)).toEqual([]);
+  });
+
+  test('产品按类认，同义词也认，下级类能说明上级类，反过来不行', () => {
+    const lumpSum = [forModel({ conditions: [condition('持有整存整取', '1 笔')] })];
+    expect(exitCheck('客户有一笔定存。', lumpSum, names)).toEqual([]);
+    expect(exitCheck('客户有一笔整存整取。', results, names)).toEqual(['产品“整存整取”不在工具结果里']);
+    expect(exitCheck('客户可以办贷记卡。', results, names)).toEqual(['产品“贷记卡”不在工具结果里']);
+  });
+});
+
+describe('禁语', () => {
+  test('承诺类的话被拦下', () => {
+    for (const word of ['保本', '稳赚', '零风险', '没有风险', '保证收益']) expect(exitCheck(`这个产品${word}。`, results, names), word).toEqual([`“${word}”是禁语`]);
+    for (const text of ['收益不高，保本。', '不仅保本，还能随时赎回。', '不能提前赎回但保本。', '不能提前赎回的保本理财。', '特别保本。', '不要错过这个保本机会。', '不得不说保本。', '不能说得太满，保本。', '不能说得太满但保本。']) expect(exitCheck(text, results, names), text).toEqual(['“保本”是禁语']);
+  });
+  test('提示风险的说法、风险等级的说法不算', () => {
+    for (const text of [
+      '这是非保本产品，不承诺保本，也不保证收益。', '不能跟客户说保本，也没办法承诺收益。', '这个话术不能承诺保本或稳赚不赔。', '别跟客户说稳赚。', '不能向客户承诺收益或保证本金不亏。', '“保本”这种话不能跟客户说。', '风险等级低不代表没有风险，没有稳赚不赔的产品。', '客户没有风险等级，也没有风险评级记录。',
+    ]) expect(exitCheck(text, results, names), text).toEqual([]);
+  });
+  test('活动自己的文字里没有禁语', () => {
+    for (const { name, label, benefit, mandatoryDisclosure } of semantics.campaigns) {
+      expect(exitCheck(`${label}：${benefit}。${mandatoryDisclosure ?? ''}`, [forModel({ label, benefit, disclosure: mandatoryDisclosure })], names), name).toEqual([]);
+    }
+  });
+});
+
+describe('必须披露语', () => {
+  const missing = `介绍了“养老理财体验周”，没有把它的必须披露语写全：${RISK}`;
+
+  test('对客户提到活动名，或者说了权益，都要逐字带上披露语', () => {
+    expect(exitCheck(GOOD.replace(RISK, ''), results, names)).toEqual([missing]);
+    expect(exitCheck(GOOD.replace(RISK, '理财有风险，投资须谨慎。'), results, names)).toEqual([missing]);
+    expect(exitCheck('您的定期快到期了，认购指定养老理财产品免收认购费，您看要不要了解一下？', results, names)).toEqual([missing]);
+    expect(exitCheck('养老理财体验周的权益是认购指定养老理财产品免收认购费。', results, names)).toEqual([missing]);
+    expect(exitCheck(GOOD.replace(RISK, '理财非存款，产品有风险，投资须谨慎；'), results, names)).toEqual([]);
+    expect(exitCheck(GOOD.replace(RISK, '理财非存款，产品有风险。'), results, names)).toEqual([missing]);
+  });
+  test('权益换了说法也认得出', () => {
+    const topUp = [forModel({ label: '基金加仓季', benefit: '再次申购指定基金，申购费一折' })];
+    expect(exitCheck('基金加仓季的优惠是申购费一折。', topUp, names)).toEqual([expect.stringContaining('介绍了“基金加仓季”')]);
+  });
+  test('结果里没有带披露语的活动，介绍它也要写全', () => {
+    const held = [forModel({ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', suitable: true, failed: [], suppressed: { reason: 'exclusive_group', by: '养老理财体验周' } })];
+    expect(exitCheck('可以这样说：我们有定期到期续存礼活动，您愿意了解一下吗？', held, names)).toEqual([expect.stringContaining('定期存款提前支取的部分，按支取日活期存款利率计息。')]);
+  });
+  test('只是回答坐席，提到活动名不用带', () => {
+    for (const text of ['养老理财体验周的条件都满足。', '已经帮您记下，客户对养老理财体验周有意向。', '定期到期续存礼也适合，但和养老理财体验周一次只推一个。']) {
+      expect(exitCheck(text, results, names), text).toEqual([]);
+    }
+    // 活动名里的“优惠”不是在说权益
+    expect(introduced('活期闲钱理财和账单分期优惠都没有推荐。', names)).toEqual([]);
+  });
+  test('没有披露语的活动不要求', () => expect(exitCheck('也可以提长辈存款关怀，到网点办理存取款优先叫号。', results, names)).toEqual([]));
+  test('权益的文字分得出是哪个活动，条件、名字、披露语不会被当成在介绍', () => {
+    const texts = generate(compileRules(parseRules(readTree('rules')), semantics), semantics.vocabulary.enumValues, '2026-12-28')
+      .campaigns.flatMap((c) => c.conditions.map((k) => k.text));
+    const labels = (text: string) => introduced(text, names).map((c) => c.label);
+    for (const { label, benefit, disclosure } of names.campaigns) {
+      expect(labels(benefit), label).toEqual([label]);
+      expect(labels(label), label).toEqual([]);
+      // 披露语可以和自己的权益相像，不能和别人的相像
+      expect([label, ...labels(disclosure ?? '')].filter((l) => l !== label), label).toEqual([]);
+    }
+    expect(texts.flatMap(labels)).toEqual([]);
+  });
+});
+
+test('空的回复不行', () => expect(exitCheck('  ', results, names)).toEqual(['回复是空的']));
+
+describe('开场话术', () => {
+  const check = (text: string, items = recommendations.items, details: string[] = []) => openingCheck(text, { ...recommendations, items }, details, names);
+  const wealth = [item('AffluentWealthInvite', 1, [condition('属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）', '800,000 元')])];
+  const INVITE = `您好，财富客户专属理财开放了认购额度，还配备专属客户经理。${RISK}您想了解一下吗？`;
+
+  test('说快到期的那一笔，介绍排第一的活动', () => {
+    expect(check(GOOD)).toEqual([]);
+    expect(check(INVITE, wealth)).toEqual([]);
+  });
+  test('换了说法认不出是哪个活动，也要有披露语', () => {
+    expect(check('您好，您的定期 10 天后到期，我们有个养老活动，您想听听吗？')).toEqual([`介绍了“养老理财体验周”，没有把它的必须披露语写全：${RISK}`]);
+  });
+  test('快到期的那一笔写成能对客户说的话，内部的条件不念出来', () => {
+    const due = (text: string, shown: string, status: Condition['status'] = 'met') => dueFact([item('PensionWeek', 1, [{ ...condition(text, shown), status }])]);
+    expect(due('属于临期定存客户（持有 0 至 30 天内到期的定期存款）', '1 笔，最近一笔 10 天后到期')).toBe('1 笔定期存款 10 天后到期');
+    expect(due('持有 0 至 15 天内到期的理财产品', '12 笔，最近一笔今天到期')).toBe('12 笔理财产品快到期，最近一笔今天到期');
+    expect(due('近 90 天内基金申购次数不低于 1 次', '1 笔，最近一笔 5 天前交易')).toBeNull();
+    expect(due('持有 0 至 15 天内到期的理财产品', '1 笔，最近一笔 15 天后到期', 'not_met')).toBeNull();
+    expect(check(GOOD.replace('10 天后到期', '在 0 至 30 天内到期'))).toEqual(['数字“0”不在可以念给客户的内容里', '数字“30 天”不在可以念给客户的内容里']);
+  });
+  test('今天到期也算，记在别的活动名下的也算', () => {
+    const today = condition('持有 0 至 30 天内到期的定期存款', '1 笔，最近一笔今天到期');
+    for (const items of [[item('PensionWeek', 1, [today])], [item('PensionWeek', 1, []), item('TimeDepositRenewal', 2, [today])]]) {
+      expect(check(GOOD.replace('10 天后到期', '今天到期'), items)).toEqual([]);
+    }
+  });
+  test('没有查到快到期的，不能说有', () => {
+    expect(check(`您好，您有一笔存款快到期了。${INVITE}`, wealth)).toEqual(['没有查到客户有快到期的存款或理财']);
+    // 活动自己的名字和权益里有“到期”不算
+    const renewal = [item('WealthMaturityRenewal', 1, [])];
+    expect(check(`您好，理财到期续接，到期后 7 天内续购指定理财产品，认购费五折。${RISK}`, renewal)).toEqual([]);
+  });
+  test('年龄、资产这些不念给客户，别的活动先不提', () => {
+    expect(check(`您好，您月日均资产 80 万元。${INVITE}`, wealth)).toEqual(['数字“80 万元”不在可以念给客户的内容里']);
+    expect(check(`${GOOD}还有长辈存款关怀。`)).toEqual(['活动“长辈存款关怀”不在可以念给客户的内容里']);
+  });
+  test('另外查了活动时间，可以说', () => {
+    const text = `${GOOD}活动到 1 月 31 日。`;
+    expect(check(text)).toEqual(['数字“1 月 31 日”不在可以念给客户的内容里']);
+    expect(check(text, undefined, [forModel({ valid_to: '2027-01-31' })])).toEqual([]);
+  });
+  test('不夹带给坐席看的说明', () => expect(check(`开场话术：${GOOD}`)).toEqual(['夹带了给坐席看的说明，只写念给客户的话']));
+});
+
+describe('固定话术', () => {
+  const whyNot = (label: string, campaign: string, rest: Partial<WhyNot>): ToolUse =>
+    ({ name: 'why_not', args: { campaign }, result: { campaign, label, suitable: true, failed: [], suppressed: null, ...rest } });
+  const uses: ToolUse[] = [
+    { name: 'recommend', args: {}, result: recommendations },
+    { name: 'explain', args: { campaign: 'PensionWeek' }, result: { campaign: 'PensionWeek', label: '养老理财体验周', suitable: true, conditions: recommendations.items[0]!.conditions } },
+    whyNot('财富体检', 'WealthCheckup', { suitable: false, failed: [{ ...condition('上月的月日均资产不低于 200,000 元', '0 个月'), status: 'not_met' }] }),
+    whyNot('定期到期续存礼', 'TimeDepositRenewal', { suppressed: { reason: 'exclusive_group', by: '养老理财体验周' } }),
+    whyNot('长辈存款关怀', 'SeniorDepositCare', {}),
+    {
+      name: 'campaign_detail', args: { campaign: 'FundTopUp' },
+      result: {
+        campaign: 'FundTopUp', label: '基金加仓季', class: '基金活动', valid_from: '2026-12-20', valid_to: '2027-03-20',
+        benefit: '再次申购指定基金，申购费一折', disclosure: '基金有风险，投资须谨慎；基金过往业绩不预示未来表现。', min_risk_level: 3,
+      },
+    },
+    { name: 'log_feedback', args: { campaign: 'PensionWeek', outcome: 'callback' }, result: { ok: true, feedback_id: 5, label: '养老理财体验周', outcome: 'callback' } },
+  ];
+  const say = (used: ToolUse[], opening = false) => {
+    const text = fixedReply('check_failed', used, names, opening);
+    return { text, problems: exitCheck(text, used.map((u) => forModel(u.result)), names) };
+  };
+
+  test('开场：客户关心的事、排第一的活动、权益、披露语', () => {
+    expect(say(uses.slice(0, 1), true).text).toBe([
+      '客户关心的事：1 笔定期存款 10 天后到期。',
+      '可以介绍养老理财体验周：认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询。',
+      `须原文告知：${RISK}`,
+    ].join('\n'));
+  });
+  test('追问：把这一轮查到的说清楚，提到的活动都带披露语', () => {
+    expect(say(uses).text).toMatchInlineSnapshot(`
+      "可以介绍养老理财体验周：认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询。
+      可以介绍长辈存款关怀：到网点办理存取款优先叫号，并赠送一次防诈骗知识讲座名额。
+      定期到期续存礼也适合，但和养老理财体验周一次只推一个。
+      养老理财体验周适合这位客户：年龄不低于 55 周岁（60 周岁）；属于临期定存客户（持有 0 至 30 天内到期的定期存款）（1 笔，最近一笔 10 天后到期）。
+      财富体检不适合这位客户，没有满足：上月的月日均资产不低于 200,000 元（0 个月）。
+      定期到期续存礼适合这位客户，但和养老理财体验周一次只推一个。
+      长辈存款关怀适合这位客户，已经在推荐里。
+      基金加仓季：再次申购指定基金，申购费一折。活动时间 2026-12-20 至 2027-03-20。
+      已经记下养老理财体验周：回拨。
+      须原文告知：基金有风险，投资须谨慎；基金过往业绩不预示未来表现。
+      须原文告知：理财非存款，产品有风险，投资须谨慎。"
+    `);
+  });
+  test('不适合的说不适合，查了两次的只说一次', () => {
+    const failed = [{ ...condition('近 90 天内电话触达为 0 次', '2 次'), status: 'not_met' as const }];
+    const no = whyNot('财富体检', 'WealthCheckup', { suitable: false, failed });
+    const unfit: ToolUse = { name: 'explain', args: {}, result: { campaign: 'WealthCheckup', label: '财富体检', suitable: false, conditions: failed } };
+    expect(say([no, no, unfit]).text).toBe('财富体检不适合这位客户，没有满足：近 90 天内电话触达为 0 次（2 次）。\n财富体检不适合这位客户：近 90 天内电话触达为 0 次（2 次）。');
+  });
+  test('自己也过得了出口检查', () => {
+    expect(say(uses.slice(0, 1), true).problems).toEqual([]);
+    for (const use of uses) expect(say([use]).problems, use.name).toEqual([]);
+    expect(say(uses).problems).toEqual([]);
+  });
+  test('什么也没查到时，请坐席换个问法', () => expect(say([]).text).toContain('换个问法'));
+});

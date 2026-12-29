@@ -1,4 +1,4 @@
--- 运行数据。会话、推荐留痕这些表由用到它的里程碑加（docs/implementation-plan.md 第 5.2 节）。
+-- 运行数据，各表的用途见 docs/implementation-plan.md 第 5.2 节。
 -- 每次 stack:up 都会执行，所以都写成 IF NOT EXISTS。
 CREATE SCHEMA IF NOT EXISTS app;
 
@@ -77,4 +77,52 @@ CREATE TABLE IF NOT EXISTS app.llm_call (
   reasoning_tokens  INTEGER,
   cost_usd          NUMERIC,                                -- 按调用当时的价格算
   error             TEXT
+);
+
+-- 一通来电。客户号只存在这里，后面的请求和工具都只认会话号。
+-- 不声明外键：customer 表每次重新生成数据时要整个删掉。
+CREATE TABLE IF NOT EXISTS app.session (
+  session_id  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id BIGINT      NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 会话里的消息，照模型接口的格式存，下一轮原样接着发。
+CREATE TABLE IF NOT EXISTS app.message (
+  session_id  UUID        NOT NULL REFERENCES app.session,
+  seq         INTEGER     NOT NULL,                   -- 从 1 起。两个请求同时答一个会话时，后存的会撞上主键
+  body        JSONB       NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- 下面几列只有给坐席看的回复才有
+  fixed       TEXT,                                   -- 用了固定话术的原因，模型写的是空的
+  model       TEXT,                                   -- 没有调模型的是空的
+  drafts      JSONB,                                  -- 模型写过的每一稿，和出口检查报出的问题
+  duration_ms INTEGER,                                -- 从收到请求到有了回复
+  PRIMARY KEY (session_id, seq)
+);
+
+-- 每次推荐一行。用它的发布号和基准日重新评估，证据应当相同。
+CREATE TABLE IF NOT EXISTS app.recommendation (
+  recommendation_id INTEGER     PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+  session_id        UUID        NOT NULL REFERENCES app.session,
+  customer_id       BIGINT      NOT NULL,
+  as_of             DATE        NOT NULL,
+  release_id        INTEGER     NOT NULL REFERENCES app.rule_release,
+  items             JSONB       NOT NULL,             -- 展示的活动，带逐条件的证据
+  suppressed        JSONB       NOT NULL,             -- 适合但没有推的活动和原因
+  reply_seq         INTEGER,                          -- 配的是哪条回复：话术、出口检查的结果、模型名都在那条消息上
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  FOREIGN KEY (session_id, reply_seq) REFERENCES app.message
+);
+
+-- 坐席记下的处理结果。改主意就再记一条，以最后一条为准。
+CREATE TABLE IF NOT EXISTS app.feedback (
+  feedback_id  INTEGER     PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+  session_id   UUID        NOT NULL REFERENCES app.session,
+  campaign     TEXT        NOT NULL,
+  rule_id      TEXT        NOT NULL,
+  rule_version INTEGER     NOT NULL,
+  outcome      TEXT        NOT NULL CHECK (outcome IN ('accepted', 'declined', 'callback', 'not_mentioned')),
+  note         TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );

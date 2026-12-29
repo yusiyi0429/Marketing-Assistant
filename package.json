@@ -2,6 +2,9 @@
   "name": "marketing-assistant",
   "private": true,
   "type": "module",
+  "imports": {
+    "#ui/*": "./web/src/ui/*.tsx"
+  },
   "scripts": {
     "tools:fetch": "node scripts/fetch-tools.ts",
     "stack:up": "node scripts/stack.ts up",
@@ -15,23 +18,43 @@
     "draft:create": "node --env-file-if-exists=.env.local scripts/draft.ts",
     "batch:run": "node scripts/batch.ts",
     "customer:evaluate": "node scripts/evaluate.ts",
+    "chat": "node --env-file-if-exists=.env.local scripts/chat.ts",
+    "dev": "pnpm run \"/^dev:/\"",
+    "dev:api": "node --watch --watch-preserve-output --env-file-if-exists=.env.local scripts/serve.ts",
+    "dev:web": "vite web",
     "online:measure": "node scripts/measure-online.ts",
     "eval:draft": "node --env-file-if-exists=.env.local evals/draft.ts",
     "llm:usage": "node scripts/llm-usage.ts",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p web",
     "test": "vitest run",
     "test:unit": "vitest run --project unit"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@hono/node-server": "^2.2.0",
+    "@shadcn/react": "^0.3.1",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "hono": "^5.0.6",
+    "lucide-react": "^1.96.0",
     "openai": "^7.82.1",
     "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0",
     "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }

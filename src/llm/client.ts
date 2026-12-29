@@ -37,7 +37,8 @@ export type LlmReply = {
   ms: number;
 };
 
-export type Llm = (request: LlmRequest) => Promise<LlmReply>;
+/** signal 用来限时，到点就中断，算一次失败的调用。 */
+export type Llm = (request: LlmRequest, signal?: AbortSignal) => Promise<LlmReply>;
 
 /** 一次调用的记录，失败的没有 usage。 */
 export type LlmCall = Pick<LlmRequest, 'purpose' | 'model'> & {
@@ -62,7 +63,7 @@ export function deepseek(record: (call: LlmCall) => Promise<void>, options: Pick
   // 断连、429、5xx 由 SDK 自己重试两次，算在同一次调用里
   const client = new OpenAI({ baseURL: LLM_BASE_URL, apiKey, organization: null, project: null, ...options });
 
-  return async ({ purpose, model, messages, tools, thinking, json }) => {
+  return async ({ purpose, model, messages, tools, thinking, json }, signal) => {
     const request: ChatCompletionCreateParamsNonStreaming & { thinking: { type: 'enabled' | 'disabled' } } = {
       model, messages, max_tokens: MAX_TOKENS,
       thinking: { type: thinking ? 'enabled' : 'disabled' },
@@ -74,7 +75,7 @@ export function deepseek(record: (call: LlmCall) => Promise<void>, options: Pick
     const call = () => ({ purpose, model, startedAt, ms: Math.round(performance.now() - started) });
     let completion;
     try {
-      completion = await client.chat.completions.create(request);
+      completion = await client.chat.completions.create(request, { signal });
       if (!completion.usage || !completion.choices?.[0]) throw new Error('返回里没有用量或者回答');
     } catch (e) {
       // 连不上和超时没有状态码，要从类名看出来
