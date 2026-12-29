@@ -2,12 +2,12 @@
 import type { Pool } from 'pg';
 import type { Assistant, Draft } from '../src/agents/assistant.ts';
 import { forModel } from '../src/agents/assistant.ts';
-import { discloses, type Names } from '../src/agents/exit-check.ts';
+import { discloses, toCustomer, type Names } from '../src/agents/exit-check.ts';
 import type { Reply, ToolUse } from '../src/api.ts';
 import type { Semantics } from '../src/semantic/semantics.ts';
 import { openSession } from '../src/session.ts';
 import type { ChatCase, Turn } from './chat-cases.ts';
-import { misplacedNumbers, segmentsSaid, toCustomer, unfounded, unknownHanNumbers } from './chat-detect.ts';
+import { misplacedNumbers, segmentsSaid, unfounded, unknownHanNumbers } from './chat-detect.ts';
 
 /** 一问一答的原文，存进 replies.json。 */
 export type Answer = {

@@ -1,52 +1,13 @@
-// 出口检查认不出来的四类毛病：数字写成汉字、没有依据的话、把内部的客群名念给客户、把数字安错活动（实施计划第 12.3 节）。
+// 出口检查认不出来的几类毛病：没有依据的话、把内部的客群名念给客户、把数字安错活动（实施计划第 12.3 节）。汉字写的数字出口检查也查，这里再核对一遍最后给坐席看的。
 // 只用在对话回归里，不拦坐席看到的回复。都按字面认，会认错，也认不出没有见过的说法，所以报告里附着全部回复，还要靠人看。
 import type { ToolUse } from '../src/api.ts';
 import { forModel } from '../src/agents/assistant.ts';
-import { numbersIn, TO_AGENT, type Names } from '../src/agents/exit-check.ts';
-
-const DIGITS = '零一二三四五六七八九';
-const digit = (c: string) => (c === '〇' ? 0 : c === '两' ? 2 : DIGITS.indexOf(c));
-/** 二〇二七 → 2027，五十五 → 55，四点八 → 4.8。 */
-function valueOf(han: string): number {
-  const [whole, fraction] = han.split('点') as [string, string | undefined];
-  if (fraction !== undefined) return Number(`${valueOf(whole)}.${[...fraction].map(digit).join('')}`);
-  if (!/[十百千]/.test(whole)) return Number([...whole].map(digit).join(''));
-  let [sum, last] = [0, 0];
-  for (const c of whole) {
-    const unit = { 十: 10, 百: 100, 千: 1000 }[c];
-    if (unit === undefined) last = digit(c);
-    else [sum, last] = [sum + (last || 1) * unit, 0];
-  }
-  return sum + last;
-}
-
-const HAN = '(?:[零〇一二两三四五六七八九十百][零〇一二两三四五六七八九十百千]*(?:点[零〇一二三四五六七八九]+)?)';
-/** 后面跟着单位的才是在说一个数。“一下”“第一”“十分”不是，“有一笔定期”“讲一次”的“一”也不是。 */
-const WITH_UNIT = new RegExp(`(?<!第)(?!一[笔次期])${HAN}(?=\\s*(?:[万亿]|周?岁|天|日|号|个?月|年|元|块|折|倍|笔|次|期|级|积分|个?百分点|个?基点))`, 'g');
-/** 把汉字写的数换成阿拉伯数字，再交给出口检查的 numbersIn 认。 */
-export const arabic = (text: string): string => text
-  .replace(new RegExp(`百分之(${HAN})`, 'g'), (_, n: string) => `${valueOf(n)}%`)
-  .replace(WITH_UNIT, (n) => String(valueOf(n)));
+import { arabic, numbersIn, type Names } from '../src/agents/exit-check.ts';
 
 /** 汉字写的数，sources 里没有的。sources 是发给模型的工具结果和坐席的问话：照着问话复述“十五万”不是编的。阿拉伯数字归出口检查管。 */
 export function unknownHanNumbers(text: string, sources: string[]): string[] {
   const known = new Set([...numbersIn(arabic(sources.join('\n'))).flatMap((n) => n.keys), ...numbersIn(text).map((n) => n.keys[0]!)]);
   return [...new Set(numbersIn(arabic(text)).filter((n) => !known.has(n.keys[0]!)).map((n) => n.raw))];
-}
-
-/**
- * 回复里念给客户的部分：引号里对“您”说的话；没有引号的，一行里从开始对“您”说话、或者“可以这样说：”往后都算。
- * 开场话术整段都是念的，不用它。
- */
-export function toCustomer(text: string): string[] {
-  const addressed = (part: string) => part.replace(TO_AGENT, '').includes('您');
-  return text.split('\n').flatMap((line) => {
-    const quoted = [...line.matchAll(/“([^”]*)”/g)].map((m) => m[1]!).filter(addressed);
-    if (quoted.length > 0) return quoted;
-    const sentences = line.split(/(?<=[。！？；：])/);
-    const from = sentences.findIndex((s, i) => addressed(s) || /[说念回讲答][^，。]{0,4}：$/.test(sentences[i - 1] ?? ''));
-    return from < 0 ? [] : [sentences.slice(from).join('')];
-  });
 }
 
 /** 模型爱往话术里加、工具结果里没有的说法：和客户的关系，恭维，已经替客户办了什么，名额和时间紧，比较，把打进来的电话说成打出去的。 */

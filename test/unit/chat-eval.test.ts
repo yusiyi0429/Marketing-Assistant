@@ -1,10 +1,10 @@
 // 对话回归的判分：四类出口检查认不出来的毛病、一条回复的各项检查、用例本身写得对不对、报告里的合计。
 import { describe, expect, test } from 'vitest';
 import { AS_OF, CASES, type Turn } from '../../evals/chat-cases.ts';
-import { arabic, misplacedNumbers, segmentsSaid, toCustomer, unfounded, unknownHanNumbers } from '../../evals/chat-detect.ts';
+import { misplacedNumbers, segmentsSaid, unfounded, unknownHanNumbers } from '../../evals/chat-detect.ts';
 import { grade, termsOf, type Check, type Played } from '../../evals/chat-grade.ts';
 import { casesOf, delaysOf, judgeChat, type ChatRun, type Recorded } from '../../evals/chat-report.ts';
-import { namesOf } from '../../src/agents/exit-check.ts';
+import { arabic, namesOf, toCustomer } from '../../src/agents/exit-check.ts';
 import type { Condition, Reply, ToolUse } from '../../src/api.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';

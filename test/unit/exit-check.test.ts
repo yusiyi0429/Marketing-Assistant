@@ -72,6 +72,37 @@ describe('数字', () => {
   });
 });
 
+test('写成汉字的数字一样查', () => {
+  const numbers = (text: string) => exitCheck(text, [forModel(item('TimeDepositRenewal', 1, []))], names).filter((p) => p.startsWith('数字'));
+  expect(numbers('五万续存，每满一万元赠送五百积分，一共能拿两千五百积分。')).toEqual(['数字“5万续”不在工具结果里', '数字“2500积”不在工具结果里']);
+  expect(numbers('年化收益有百分之四点八，封闭三十多天，三个工作日内到账。')).toEqual(['数字“4.8%”不在工具结果里', '数字“30多”不在工具结果里', '数字“3个”不在工具结果里']);
+  // 照着查到的说，和不是在说数的，不误伤
+  for (const text of ['续存一年及以上，每满一万元送五百积分。', '没法说一年大概能赚多少。', '这两天办也行，第一次办也十分方便，耽误您一下。', '您是第十五期的客户，祝您新的一年一切顺利。', '您有一笔定期存款，讲一次就好。']) expect(numbers(text), text).toEqual([]);
+  expect(exitCheck('活动到一月三十一日。', [forModel({ valid_to: '2027-01-31' })], names)).toEqual([]);
+});
+
+describe('客户的资产和余额', () => {
+  const idle = item('IdleCashToWealth', 1, [condition('活期存款余额不低于 50,000 元', '120,000 元')]);
+  const rich = item('AffluentWealthInvite', 1, [condition('属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）', '800,000 元')]);
+  const told = (text: string, from: RecommendedItem) => exitCheck(text, [forModel(from)], names).filter((p) => /^(?:金额|“)/.test(p));
+
+  test('念给客户的金额只能来自活动的内容，不能来自推荐的依据', () => {
+    for (const [text, raw] of [['您的资产平均有 800,000 元，符合标准。', '800,000 元'], ['可以说：“您的资产有 80 万，符合条件。”', '80 万'], ['您的资产有八十万元。', '80万元'], ['您的资产超过 50 万元。', '50 万元']] as const) {
+      expect(told(text, rich), text).toEqual([`金额“${raw}”是客户的情况，不能念给客户`]);
+    }
+    expect(told('客户近 3 个整月的月日均资产平均 800,000 元，超过 500,000 元的门槛。', rich)).toEqual([]);
+    expect(told('您首次购买指定现金管理类理财产品满 1 万元，赠送 30 元立减金。', idle)).toEqual([]);
+  });
+  test('不说看得到客户的账户', () => {
+    for (const clause of ['看到您有一笔活期闲钱放着', '看到您账户里有些活期闲钱放着', '您目前持有活期存款', '您在我行的活期闲钱可以参加一项理财活动', '看您账户里有一直放在活期、暂时不用的闲钱', '看您上月月日均资产达到条件']) {
+      const problem = `“${clause}”等于告诉客户看得到他的账户`;
+      expect(told(`您好，感谢来电。${clause}，给您介绍一个活动。`, idle), clause).toEqual([problem]);
+      expect(openingCheck(`您好，感谢来电。${clause}，给您介绍一个活动。`, { ...recommendations, items: [idle] }, [], names), clause).toContain(problem);
+    }
+    for (const text of ['您好，想跟您介绍活期闲钱理财活动。', '如果您有闲钱想打理，可以了解一下。', '您提前支取的部分，按支取日活期存款利率计息。', '您问的剩余额度没有查到。', '客户的活期存款余额是 120,000 元。']) expect(told(text, idle), text).toEqual([]);
+  });
+});
+
 describe('活动名和产品名', () => {
   test('没有查过的活动不能提', () => {
     expect(exitCheck('另外还有基金加仓季。', results, names)).toEqual(['活动“基金加仓季”不在工具结果里', '产品“基金”不在工具结果里']);
@@ -179,7 +210,7 @@ describe('开场话术', () => {
     expect(check(`您好，理财到期续接，到期后 7 天内续购指定理财产品，认购费五折。${RISK}`, renewal)).toEqual([]);
   });
   test('年龄、资产这些不念给客户，别的活动先不提', () => {
-    expect(check(`您好，您月日均资产 80 万元。${INVITE}`, wealth)).toEqual(['数字“80 万元”不在可以念给客户的内容里']);
+    expect(check(`您好，您月日均资产 80 万元。${INVITE}`, wealth)).toEqual(['数字“80 万元”不在可以念给客户的内容里', '“您月日均资产 80 万元”等于告诉客户看得到他的账户']);
     expect(check(`${GOOD}还有长辈存款关怀。`)).toEqual(['活动“长辈存款关怀”不在可以念给客户的内容里']);
   });
   test('另外查了活动时间，可以说', () => {

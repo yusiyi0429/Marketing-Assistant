@@ -51,6 +51,39 @@ export function numbersIn(text: string): { raw: string; keys: string[] }[] {
   }).reverse();
 }
 
+const DIGITS = '零一二三四五六七八九';
+const digit = (c: string) => (c === '〇' ? 0 : c === '两' ? 2 : DIGITS.indexOf(c));
+/** 二〇二七 → 2027，五十五 → 55，四点八 → 4.8。 */
+function valueOf(han: string): number {
+  const [whole, fraction] = han.split('点') as [string, string | undefined];
+  if (fraction !== undefined) return Number(`${valueOf(whole)}.${[...fraction].map(digit).join('')}`);
+  if (!/[十百千]/.test(whole)) return Number([...whole].map(digit).join(''));
+  let [sum, last] = [0, 0];
+  for (const c of whole) {
+    const unit = { 十: 10, 百: 100, 千: 1000 }[c];
+    if (unit === undefined) last = digit(c);
+    else [sum, last] = [sum + (last || 1) * unit, 0];
+  }
+  return sum + last;
+}
+
+const HAN = '(?:[零〇一二两三四五六七八九十百][零〇一二两三四五六七八九十百千]*(?:点[零〇一二三四五六七八九]+)?)';
+const UNIT = '[万亿]|周?岁|天|日|号|个?月|年|元|块|折|倍|笔|次|期|级|周|个?(?:积分|百分点|基点|工作日|自然日|星期|小时)';
+/**
+ * 后面跟着单位的才是在说一个数。“第一”“十分”“这两天”不是；“有一笔定期”“讲一次”“一年能赚多少”的“一”也不是，“一年期”“一年以上”才是。
+ */
+const WITH_UNIT = new RegExp([
+  '(?<![第零〇一二两三四五六七八九十百千])(?<![这那过](?=两[天年次笔]))',
+  '(?!一(?:[笔次期]|块(?!钱)|(?:个月|[年天日周]|个?(?:星期|小时))(?!期|及|以|内|后)))',
+  `${HAN}(?=\\s*[多来几余]?(?:${UNIT}))`,
+].join(''), 'g');
+/** 把汉字写的数换成阿拉伯数字，再交给 numbersIn 认。 */
+export const arabic = (text: string): string => text
+  .replace(new RegExp(`百分之(${HAN})`, 'g'), (_, n: string) => `${valueOf(n)}%`)
+  .replace(WITH_UNIT, (n) => String(valueOf(n)));
+
+const keysIn = (text: string): Set<string> => new Set(numbersIn(arabic(text)).flatMap((n) => n.keys));
+
 const banned = readPrompt('assistant/banned.txt').split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
 /**
  * 否定的不算：“非保本”“不能跟客户说保本”“保本这种话不能讲”是在提示风险。要么否定紧挨着，要么是“不能……说、承诺”，中间不能断句或转折：
@@ -73,6 +106,38 @@ const squash = (text: string, digits: string) => text.replace(/[\s\p{P}]/gu, '')
 const GIVES = /[送赠免折返]|减金|加息|优惠|权益|优先预约|基础上加/;
 /** 对坐席说的“您”。提示词要求称呼坐席用“你”，模型有时还是会写“已经帮您记下”。 */
 export const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
+
+/**
+ * 回复里念给客户的部分：引号里对“您”说的话；没有引号的，一行里从开始对“您”说话、或者“可以这样说：”往后都算。
+ */
+export function toCustomer(text: string): string[] {
+  const addressed = (part: string) => part.replace(TO_AGENT, '').includes('您');
+  return text.split('\n').flatMap((line) => {
+    const quoted = [...line.matchAll(/“([^”]*)”/g)].map((m) => m[1]!).filter(addressed);
+    if (quoted.length > 0) return quoted;
+    const sentences = line.split(/(?<=[。！？；：])/);
+    const from = sentences.findIndex((s, i) => addressed(s) || /[说念回讲答][^，。]{0,4}：$/.test(sentences[i - 1] ?? ''));
+    return from < 0 ? [] : [sentences.slice(from).join('')];
+  });
+}
+
+/** 工具结果里，条件和客户的实际值是推荐的依据，别的都是活动的内容。 */
+const withoutEvidence = (result: string): string =>
+  JSON.stringify(JSON.parse(result, (key, value: unknown) => (key === 'conditions' || key === 'failed' ? undefined : value)));
+/** 在说客户的钱有多少、放在哪里。“按活期利率计息”不是。 */
+const ACCOUNT = /您.{0,12}(?:闲钱|活期(?!(?:存款)?的?(?:利率|利息|计息|算))|余额(?!度))|月日均/;
+const SUPPOSING = /如果|要是|假如|是否|有没有/;
+
+/** 念给客户的话里，说出了客户有多少资产、账户里有闲钱的。金额只能来自活动的内容。 */
+function accountTold(text: string, results: string[], { campaigns }: Names): string[] {
+  const evidence = keysIn(results.join('\n')).difference(keysIn(results.map(withoutEvidence).join('\n')));
+  // 活动名里也有“活期闲钱”，先拿掉
+  const clauses = toCustomer(text).flatMap((part) => campaigns.reduce((rest, { label }) => rest.replaceAll(label, ' '), part).split(/[，。：；！？\n]/));
+  return clauses.flatMap((clause) => {
+    if (ACCOUNT.test(clause) && !SUPPOSING.test(clause)) return [`“${clause.trim()}”等于告诉客户看得到他的账户`];
+    return numbersIn(arabic(clause)).filter(({ keys: [key] }) => key!.endsWith('元') && evidence.has(key!)).map(({ raw }) => `金额“${raw}”是客户的情况，不能念给客户`);
+  });
+}
 
 /**
  * 在介绍哪些活动：照着说了权益的；提到它的那句话在说能得到什么的；对客户说话（“您”）时提到的。
@@ -105,15 +170,16 @@ export const undisclosed = (text: string, names: Names): Undisclosed[] => introd
 export function exitCheck(text: string, results: string[], names: Names, scope = '工具结果'): string[] {
   if (text.trim() === '') return ['回复是空的'];
   const seen = results.join('\n');
-  const known = new Set(numbersIn(seen).flatMap((n) => n.keys));
+  const known = keysIn(seen);
   return [...new Set([
     // 行首的编号不算
-    ...numbersIn(text.replace(/^\s*[（(]?\d{1,2}[)）.、](?!\d)/gm, '')).filter((n) => !known.has(n.keys[0]!)).map((n) => `数字“${n.raw}”不在${scope}里`),
+    ...numbersIn(arabic(text.replace(/^\s*[（(]?\d{1,2}[)）.、](?!\d)/gm, ''))).filter((n) => !known.has(n.keys[0]!)).map((n) => `数字“${n.raw}”不在${scope}里`),
     ...names.campaigns.filter(({ label }) => text.includes(label) && !seen.includes(label)).map(({ label }) => `活动“${label}”不在${scope}里`),
     ...names.products.filter(({ covers }) => !covers.some((w) => seen.includes(w)))
       .flatMap(({ words }) => words.filter((w) => text.includes(w)).map((w) => `产品“${w}”不在${scope}里`)),
     ...[...text.matchAll(BANNED)].map(([word]) => `“${word}”是禁语`),
     ...undisclosed(text, names).map(missing),
+    ...accountTold(text, results, names),
   ])];
 }
 
