@@ -13,6 +13,7 @@ import { stackOn, stopJava } from '../src/engine/processes.ts';
 import { activate, activeRun, changedFiles, createRelease } from '../src/engine/release.ts';
 import { showCost, sumCost } from '../src/llm/price.ts';
 import { inParallel } from '../src/parallel.ts';
+import { goldenCustomers, insertGolden } from '../src/synth/golden.ts';
 import { temporaryDatabase } from '../src/synth/temporary.ts';
 import { toolbox } from '../src/tools/tools.ts';
 import { AS_OF, CASES } from './chat-cases.ts';
@@ -22,6 +23,8 @@ import { evalModel, expectedCost, fingerprintsOf } from './model.ts';
 import { printChecks, REPLIES, runDirectory, save } from './result.ts';
 
 const DATABASE = 'eval_chat';
+/** 每通来电的客户从这个号往后排。 */
+const CALLERS_AFTER = 910_000_000;
 /** 同时进行几通来电。一通之内一问一答，不并发。 */
 const CALLS_AT_ONCE = 4;
 
@@ -59,10 +62,13 @@ try {
   const terms = termsOf(semantics, namesOf(semantics));
 
   const started = performance.now();
-  const jobs = Array.from({ length: repeats }, (_, i) => chosen.map((chat) => ({ chat, repeat: i + 1 }))).flat();
-  const done = await inParallel(jobs, async ({ chat, repeat }): Promise<Recorded['answers'][number] | string> => {
+  // 动作会改客户的数据，前一通改过的不能带到后一通：每一通照着用例里那位客户另造一位
+  const golden = new Map(goldenCustomers(AS_OF).map((g) => [String(g.id), g]));
+  const jobs = Array.from({ length: repeats }, (_, i) => chosen.map((chat) => ({ chat, repeat: i + 1 }))).flat().map((job, i) => ({ ...job, caller: CALLERS_AFTER + i + 1 }));
+  await insertGolden(db, jobs.map(({ chat, caller }) => ({ ...golden.get(chat.customer)!, id: caller })), CALLERS_AFTER);
+  const done = await inParallel(jobs, async ({ chat, repeat, caller }): Promise<Recorded['answers'][number] | string> => {
     try {
-      return { chat: chat.name, repeat, turns: await play(pool, bot, chat, terms) };
+      return { chat: chat.name, repeat, turns: await play(pool, tools, bot, { ...chat, customer: String(caller) }, terms) };
     } catch (e) {
       return `${chat.name} 第 ${repeat} 遍：${String(e)}`; // 钱已经花了，别的照样判分
     }

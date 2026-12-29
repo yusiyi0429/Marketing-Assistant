@@ -1,22 +1,20 @@
-// 重放推荐：用它自己的发布号和基准日再算一遍，逐项和记录比。约定见实施计划第 14 节。
+// 重放推荐：把客户的数据倒回当时，用它自己的发布号和基准日再算一遍，逐项和记录比。约定见实施计划第 14 节。
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { BUILD_DIR } from '../config.ts';
-import { withRun } from '../engine/evaluate.ts';
-import { devStack, stackOn } from '../engine/processes.ts';
-import { temporaryRun, type ActiveRun } from '../engine/release.ts';
+import { stackOn } from '../engine/processes.ts';
+import { temporaryRun } from '../engine/release.ts';
 import { inParallel } from '../parallel.ts';
-import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
+import { emptyDatabase } from '../synth/temporary.ts';
 import { cardOf, type Card } from '../tools/tools.ts';
+import { copyPast, type Moment } from './past.ts';
 
-/** 重放别的发布或基准日时，另起的进程用这几个端口。 */
+/** 另起的进程用这几个端口，不碰正在运行的。 */
 const spareStack = stackOn('-replay', { fuseki: 0, ontop: 38086, checker: 33036 }, join(BUILD_DIR, 'replay'));
 
-type Recorded = Card & {
-  id: number;
+type Recorded = Card & Moment & {
   session: string;
-  customer: string;
   release: number;
   asOf: string;
   at: Date;
@@ -60,7 +58,9 @@ const topNOf = ({ items, suppressed }: Card) => (suppressed.some((s) => s.reason
 async function load(client: Client, ids: number[] | null): Promise<Recorded[]> {
   const { rows } = await client.query<Recorded>(
     `SELECT recommendation_id AS id, session_id AS session, customer_id AS customer, release_id AS release, r.as_of AS "asOf", items, suppressed,
-       created_at AS at, generated_at AS "generatedAt", created_at < generated_at AS outdated
+       created_at AS at, generated_at AS "generatedAt", created_at < generated_at AS outdated,
+       coalesce((SELECT jsonb_agg(edit ORDER BY action_id) FROM app.action_log l JOIN app.session s USING (session_id), jsonb_array_elements(edits) edit
+                 WHERE s.customer_id = r.customer_id AND l.created_at > r.created_at), '[]') AS later
      FROM app.recommendation r CROSS JOIN app.dataset_info WHERE $1::int[] IS NULL OR recommendation_id = ANY ($1) ORDER BY 1`, [ids],
   );
   const missing = ids?.find((id) => !rows.some((r) => r.id === id));
@@ -68,25 +68,44 @@ async function load(client: Client, ids: number[] | null): Promise<Recorded[]> {
   return rows;
 }
 
-/** 正在运行的就是这个发布和基准日，直接用它；不是的，另起一个，做完就停。 */
-async function onRelease<T>(
-  client: Client, { release, asOf }: Recorded, work: (run: ActiveRun, semantics: Semantics) => Promise<T>, running: typeof devStack, spare: typeof devStack,
-): Promise<T> {
-  const done = await withRun(client, running, async (run) => (run.releaseId === release && run.asOf === asOf
-    ? { result: await work(run, await loadSemantics(running.fuseki.endpoint)) } : null));
-  return done ? done.result : temporaryRun(client, release, asOf, spare, work);
+/** 同一个发布和基准日的几条推荐，在当时的数据上再算一遍。临时库和 Ontop 用完就删掉、停掉。 */
+async function recompute(client: Client, group: Recorded[], spare: typeof spareStack): Promise<Card[]> {
+  const { release, asOf } = group[0]!;
+  const { db, drop } = await emptyDatabase(`${client.database}_replay`);
+  try {
+    return await temporaryRun(client, release, asOf, spare,
+      (run, semantics) => inParallel(group, (r) => cardOf({ run, semantics }, String(r.id), topNOf(r))),
+      async (semantics) => {
+        await copyPast(client, db, group, semantics);
+        return db.database;
+      });
+  } finally {
+    await drop();
+  }
 }
 
-/** 重放几条推荐，ids 写 null 是全部。结果按推荐编号排。 */
-export async function replay(client: Client, ids: number[] | null, running = devStack, spare = spareStack): Promise<Replay[]> {
+/** 重放几条推荐，ids 写 null 是全部。结果按推荐编号排。临时库和端口只有一份，所以一次只做一个。 */
+export async function replay(client: Client, ids: number[] | null, spare = spareStack): Promise<Replay[]> {
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); // 做到一半有动作提交了，也看不见
+  try {
+    // 看到的是第一条查询开始时的数据，而 LOCK TABLE 不算查询：正在重新生成的，先等它做完再看
+    await client.query('LOCK TABLE app.active_run IN ROW SHARE MODE');
+    const { rows } = await client.query<{ free: boolean }>("SELECT pg_try_advisory_xact_lock(hashtext('replay')) AS free");
+    if (!rows[0]!.free) throw new Error('另一个重放还没有做完，等它做完再来');
+    return await replayAll(client, ids, spare);
+  } finally {
+    await client.query('COMMIT');
+  }
+}
+
+async function replayAll(client: Client, ids: number[] | null, spare: typeof spareStack): Promise<Replay[]> {
   const records = await load(client, ids);
   const replays: Replay[] = records.filter((r) => r.outdated).map((r) => ({
     ...r, status: 'impossible',
     reason: `业务数据在 ${r.generatedAt.toLocaleString('zh-CN')} 重新生成过，这条推荐是 ${r.at.toLocaleString('zh-CN')} 给的，当时的数据已经没有了`,
   }));
   for (const group of Map.groupBy(records.filter((r) => !r.outdated), (r) => `${r.release} ${r.asOf}`).values()) {
-    const cards = await onRelease(client, group[0]!, (run, semantics) =>
-      inParallel(group, (r) => cardOf({ run, semantics }, r.customer, topNOf(r))), running, spare);
+    const cards = await recompute(client, group, spare);
     replays.push(...group.map((r, i): Replay => {
       const differences = differencesOf(r, cards[i]!);
       return { ...r, status: differences.length === 0 ? 'same' : 'different', replayed: cards[i]!, differences };

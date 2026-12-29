@@ -38,7 +38,7 @@ function numbersOf(uses: ToolUse[]): Map<string, Set<string>> {
   };
   for (const { name, result } of uses) {
     if (name === 'recommend') result.items.forEach((item) => add(item.label, item));
-    else if (name !== 'log_feedback') add(result.label, result);
+    else add(result.label, result);
   }
   return known;
 }

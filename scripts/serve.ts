@@ -6,11 +6,15 @@ import { Hono } from 'hono';
 import { logger } from 'hono/logger';
 import { assistant } from '../src/agents/assistant.ts';
 import { API_PORT, LISTEN_HOST, WEB_DIST } from '../src/config.ts';
-import { openPool } from '../src/db/client.ts';
+import { connect, createAppTables, openPool } from '../src/db/client.ts';
 import { recordCall } from '../src/llm/calls.ts';
 import { deepseek } from '../src/llm/client.ts';
 import { createApp } from '../src/server/app.ts';
 import { toolbox } from '../src/tools/tools.ts';
+
+// 换了新版代码、进程没有重启过的，表还是旧的
+const client = await connect();
+await createAppTables(client).finally(() => client.end());
 
 const pool = openPool();
 const llm = deepseek(recordCall(pool)); // 没有密钥就在这里停下，不等到第一通来电

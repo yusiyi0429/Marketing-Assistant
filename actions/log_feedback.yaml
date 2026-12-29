@@ -1,0 +1,21 @@
+action: log_feedback
+label: 记反馈
+description: 记下这位客户对某个活动的答复。只在坐席明确说了结果时用。改了主意就再记一次，以最后一次为准
+by: 坐席
+assistant: true
+on: Customer
+params:
+  campaign: {type: Campaign, label: 活动}
+  outcome: {type: outcome}
+  note: {type: note, optional: true}
+effects:
+  - create: Feedback
+    set:
+      feedbackOf: $customer
+      aboutCampaign: $campaign
+      outcome: $outcome
+      note: $note
+      feedbackDate: $today
+      inCall: $call
+      ruleId: $campaign.rule
+      ruleVersion: $campaign.version

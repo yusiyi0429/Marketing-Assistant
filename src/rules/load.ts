@@ -38,33 +38,31 @@ export type RuleSet = {
 export const showPath = (path: Path): string =>
   path.map((step, i) => (typeof step === 'number' ? `[${step}]` : i === 0 ? step : `.${step}`)).join('');
 
+/** 读一个文件，结构对了就返回。有问题的都加进 problems，返回空。 */
+export function parseFile<T>(file: string, text: string, schema: ZodType<T>, problems: Problem[]): RuleFile<T> | null {
+  const lines = new LineCounter();
+  const doc = parseDocument(text, { lineCounter: lines, prettyErrors: false });
+  for (const e of doc.errors) problems.push({ file, line: lines.linePos(e.pos[0]).line, at: '', message: `YAML 写法有错：${e.message}` });
+  if (doc.errors.length > 0) return null;
+  // 缺字段时位置本身不存在，退到最近的上一级
+  const lineOf = (path: Path): number | null => {
+    const node = doc.getIn(path, true);
+    if (isNode(node) && node.range) return lines.linePos(node.range[0]).line;
+    return path.length === 0 ? null : lineOf(path.slice(0, -1));
+  };
+  const result = schema.safeParse(doc.toJS());
+  if (result.success) return { file, rule: result.data, lineOf };
+  for (const { path, message } of result.error.issues.flatMap((i) => findings(i))) {
+    problems.push({ file, line: lineOf(path), at: showPath(path), message });
+  }
+  return null;
+}
+
 /** files 是路径到全文。只看 rules/ 下的 .yaml，有问题就把全部问题一起抛出。 */
 export function parseRules(files: Record<string, string>): RuleSet {
   const problems: Problem[] = [];
-
-  function parse<T>(directory: string, schema: ZodType<T>): RuleFile<T>[] {
-    const parsed: RuleFile<T>[] = [];
-    for (const file of Object.keys(files).filter((f) => f.startsWith(`rules/${directory}/`)).sort()) {
-      const lines = new LineCounter();
-      const doc = parseDocument(files[file]!, { lineCounter: lines, prettyErrors: false });
-      for (const e of doc.errors) problems.push({ file, line: lines.linePos(e.pos[0]).line, at: '', message: `YAML 写法有错：${e.message}` });
-      if (doc.errors.length > 0) continue;
-      // 缺字段时位置本身不存在，退到最近的上一级
-      const lineOf = (path: Path): number | null => {
-        const node = doc.getIn(path, true);
-        if (isNode(node) && node.range) return lines.linePos(node.range[0]).line;
-        return path.length === 0 ? null : lineOf(path.slice(0, -1));
-      };
-      const result = schema.safeParse(doc.toJS());
-      if (result.success) parsed.push({ file, rule: result.data, lineOf });
-      else {
-        for (const { path, message } of result.error.issues.flatMap((i) => findings(i))) {
-          problems.push({ file, line: lineOf(path), at: showPath(path), message });
-        }
-      }
-    }
-    return parsed;
-  }
+  const parse = <T>(directory: string, schema: ZodType<T>): RuleFile<T>[] =>
+    Object.keys(files).filter((f) => f.startsWith(`rules/${directory}/`)).sort().flatMap((file) => parseFile(file, files[file]!, schema, problems) ?? []);
 
   for (const file of Object.keys(files)) {
     if (!file.startsWith('rules/') || /^rules\/(campaigns|segments|policies)\/[^/]+\.yaml$/.test(file)) continue;

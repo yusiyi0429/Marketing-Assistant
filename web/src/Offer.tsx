@@ -8,13 +8,14 @@ import { Card } from '#ui/card';
 import { Skeleton } from '#ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#ui/tabs';
 import { Answers, OUTCOME_ICONS } from './Answers.tsx';
-import { isPending, type Call, type Desk, type Said } from './call.ts';
+import { isPending, lostIn, type Call, type Desk, type Said } from './call.ts';
 import { Evidence } from './Evidence.tsx';
 import { Speech } from './Speech.tsx';
 
-export function Offer({ call: { cards: { items }, scripts, outcomes, unsaved }, desk, item, onPick }: { call: Call; desk: Desk; item: RecommendedItem; onPick: (campaign: string) => void }) {
+export function Offer({ call, desk, item, onPick }: { call: Call; desk: Desk; item: RecommendedItem; onPick: (campaign: string) => void }) {
+  const { cards: { items }, scripts, outcomes } = call;
   const { campaign, label, benefit, conditions } = item;
-  const recorded = outcomes[campaign]?.outcome;
+  const recorded = outcomes[campaign];
   return (
     <Card className="h-full gap-0 py-0 shadow-xl shadow-shade/5 max-md:overflow-clip">
       <Tabs value={campaign} onValueChange={onPick} className="min-h-0 flex-1 gap-0">
@@ -22,7 +23,7 @@ export function Offer({ call: { cards: { items }, scripts, outcomes, unsaved }, 
           <TabsList aria-label="推荐的活动" activateOnFocus className="group-data-horizontal/tabs:h-11">
             {items.map((i) => (
               <TabsTrigger key={i.campaign} value={i.campaign} className="px-4">
-                {i.label}<Mark outcome={outcomes[i.campaign]?.outcome} failed={unsaved[i.campaign] !== undefined} />
+                {i.label}<Mark outcome={outcomes[i.campaign]} failed={lostIn(call, i.campaign) !== null} />
               </TabsTrigger>
             ))}
           </TabsList>
@@ -38,7 +39,7 @@ export function Offer({ call: { cards: { items }, scripts, outcomes, unsaved }, 
         </TabsContent>
       </Tabs>
       <div className="max-md:sticky max-md:bottom-0 max-md:before:absolute max-md:before:inset-x-0 max-md:before:bottom-full max-md:before:h-8 max-md:before:bg-linear-to-t max-md:before:from-card">
-        <Answers label={label} outcome={recorded} problem={unsaved[campaign]} onRecord={(outcome) => void desk.record(campaign, outcome)} />
+        <Answers label={label} outcome={recorded} lost={lostIn(call, campaign)} onRecord={(outcome) => void desk.record(campaign, outcome)} />
       </div>
     </Card>
   );

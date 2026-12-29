@@ -240,8 +240,8 @@ describe('发布和切换', () => {
   });
 
   test('同一个发布和基准日再跑一次，校验和相同，运行记录只有一条', async () => {
-    expect(batch.previousChecksum).toBe(null);
-    expect(await runBatch(db, stack)).toEqual({ ...batch, previousChecksum: batch.checksum });
+    expect(batch.previous).toBe(null);
+    expect(await runBatch(db, stack)).toEqual({ ...batch, previous: { checksum: batch.checksum, actionsSince: 0 } });
     expect((await db.query('SELECT FROM app.batch_run')).rowCount).toBe(1);
   });
 
@@ -293,7 +293,7 @@ describe('发布和切换', () => {
     expect((await loadSemantics(stack.fuseki.endpoint)).campaigns.find((c) => c.name === 'PensionWeek')!.label).toBe('养老理财体验月');
 
     await activate(db, releaseId, AS_OF, stack);
-    expect(await runBatch(db, stack)).toEqual({ ...batch, previousChecksum: batch.checksum });
+    expect(await runBatch(db, stack)).toEqual({ ...batch, previous: { checksum: batch.checksum, actionsSince: 0 } });
   });
 });
 

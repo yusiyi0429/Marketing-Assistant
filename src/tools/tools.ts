@@ -1,9 +1,11 @@
-// 五个工具。参数用 Zod 定义一次，模型调用和 HTTP 接口共用，见实施计划第 10.1 节。
+// 助手的工具：四个查询，加上可以提议的动作，见实施计划第 10.1、10.3 节。参数都用 Zod 定义一次。
 // 客户号不在任何参数里：它由会话注入，模型和坐席都改不了。
 import type { ChatCompletionFunctionTool } from 'openai/resources';
 import type { Client, Pool } from 'pg';
 import * as z from 'zod';
-import type { Recommendations, Results } from '../api.ts';
+import type { Action } from '../actions/compile.ts';
+import { propose, schemaOf, submissions, submit } from '../actions/submit.ts';
+import type { Proposal, Recommendations, Results, Submission } from '../api.ts';
 import { evidence, ranking, recommendation, TOP_N, withRun } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
 import type { ActiveRun } from '../engine/release.ts';
@@ -45,7 +47,7 @@ function toolsFor(campaigns: string[]) {
         const { client, session, run } = context;
         const { items, suppressed } = await cardOf(context, session.customerId, topN);
         const { rows } = await client.query<Results['recommend']>(
-          `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed) VALUES ($1, $2, $3, $4, $5, $6)
+          `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed, created_at) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
            RETURNING recommendation_id, as_of, release_id AS release, items, suppressed`,
           [session.id, session.customerId, run.asOf, run.releaseId, JSON.stringify(items), JSON.stringify(suppressed)],
         );
@@ -84,33 +86,20 @@ function toolsFor(campaigns: string[]) {
         };
       },
     }),
-
-    log_feedback: tool({
-      description: '记下这位客户对某个活动的处理结果。只在坐席明确说了结果时用',
-      args: z.strictObject({
-        campaign,
-        outcome: z.enum(['accepted', 'declined', 'callback', 'not_mentioned'])
-          .describe('accepted 采纳，客户有意向；declined 婉拒；callback 回拨，客户要求以后再联系；not_mentioned 这次没有提到'),
-        note: z.string().max(500).optional().describe('坐席补充的说明'),
-      }),
-      run: async ({ campaign: name, outcome, note }, { client, session, run }): Promise<Results['log_feedback']> => {
-        const { rule, version, label } = run.campaigns.find((c) => c.campaign === name)!;
-        const { rows } = await client.query<{ feedback_id: number }>(
-          'INSERT INTO app.feedback (session_id, campaign, rule_id, rule_version, outcome, note) VALUES ($1, $2, $3, $4, $5, $6) RETURNING feedback_id',
-          [session.id, name, rule, version, outcome, note],
-        );
-        return { ok: true, feedback_id: rows[0]!.feedback_id, label, outcome };
-      },
-    }),
   };
 }
 
-export function definitionsFor(campaigns: string[]): ChatCompletionFunctionTool[] {
-  return Object.entries(toolsFor(campaigns)).map(([name, { description, args }]) =>
-    ({ type: 'function', function: { name, description, parameters: z.toJSONSchema(args, { io: 'input' }) as Record<string, unknown> } }));
+/** 给模型的工具定义。动作的从动作定义来，说明里写上它只是提议。 */
+export function definitionsFor(campaigns: string[], actions: Action[]): ChatCompletionFunctionTool[] {
+  const define = (name: string, description: string, args: z.ZodType): ChatCompletionFunctionTool =>
+    ({ type: 'function', function: { name, description, parameters: z.toJSONSchema(args, { io: 'input' }) as Record<string, unknown> } });
+  return [
+    ...Object.entries(toolsFor(campaigns)).map(([name, { description, args }]) => define(name, description, args)),
+    ...actions.filter((a) => a.assistant).map((a) => define(a.action, `${a.description}。这是提议，坐席确认后才写下`, schemaOf(a, campaigns))),
+  ];
 }
 
-/** 五个工具，接在一个库和一套进程上。 */
+/** 工具和动作，接在一个库和一套进程上。 */
 export function toolbox(pool: Pool, stack = devStack) {
   // 活动事实和词汇在一个发布里不会变，换了发布才重新读
   let known: { releaseId: number; semantics: Semantics } | null = null;
@@ -128,20 +117,36 @@ export function toolbox(pool: Pool, stack = devStack) {
   }
 
   return {
-    /** 给模型的工具定义，和提示词、出口检查要用的词汇、活动。 */
+    /** 给模型的工具定义，和提示词、出口检查要用的词汇、活动。proposals 是其中哪些是动作。 */
     catalog: () => within(({ run, semantics }) => ({
-      definitions: definitionsFor(run.campaigns.map((c) => c.campaign)),
+      definitions: definitionsFor(run.campaigns.map((c) => c.campaign), run.actions),
+      proposals: run.actions.filter((a) => a.assistant).map((a) => a.action),
       campaigns: run.campaigns.map(({ campaign, label }) => ({ name: campaign, label })), semantics,
     })),
 
-    /** 调一个工具。名字或参数不对时抛 Rejected，说明里有可以写什么。 */
-    call: <N extends keyof Results>(session: Session, name: N, args: unknown): Promise<Results[N]> => within((context) => {
+    /** 用一个查询工具。名字或参数不对时抛 Rejected，说明里有可以写什么。 */
+    call: <N extends keyof Results>(session: Session, name: N, args: unknown): Promise<Results[N]> => within(async (context) => {
+      // 锁住客户：查到一半有动作改了数据，前后几次查询就对不上，推荐和动作的先后也分不清
+      await context.client.query('SELECT FROM customer WHERE customer_id = $1 FOR SHARE', [session.customerId]);
       const tools = toolsFor(context.run.campaigns.map((c) => c.campaign));
       if (!Object.hasOwn(tools, name)) throw new Rejected(400, `没有 ${name} 这个工具，可以用 ${Object.keys(tools).join('、')}`);
       const { args: schema, run } = tools[name] as unknown as Tool<unknown, Results[N]>;
       const parsed = schema.safeParse(args);
       if (!parsed.success) throw new Rejected(400, z.prettifyError(parsed.error));
       return run(parsed.data, { ...context, session });
+    }),
+
+    /** 助手提议一个动作：核对参数和条件，什么都不写。 */
+    propose: (session: Session, name: string, args: unknown): Promise<Proposal> => within((context) => propose({ ...context, session }, name, args)),
+
+    /** 坐席提交一个动作，返回记录的编号。replySeq 是助手在哪条回复里提议的。 */
+    submit: (session: Session, name: string, args: unknown, replySeq: number | null = null): Promise<number> =>
+      within((context) => submit({ ...context, session }, name, args, replySeq)),
+
+    /** 这通来电里提交过什么，客户现在是不是谢绝营销。 */
+    standing: (session: Session): Promise<{ submitted: Submission[]; optedOut: boolean }> => within(async (context) => {
+      const { rows } = await context.client.query<{ optedOut: boolean }>('SELECT marketing_opt_out AS "optedOut" FROM customer WHERE customer_id = $1', [session.customerId]);
+      return { submitted: await submissions({ ...context, session }), optedOut: rows[0]?.optedOut ?? false };
     }),
   };
 }

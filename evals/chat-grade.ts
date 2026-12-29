@@ -6,6 +6,7 @@ import { discloses, segmentsSaid, toCustomer, type Names } from '../src/agents/e
 import type { Reply, ToolUse } from '../src/api.ts';
 import type { Semantics } from '../src/semantic/semantics.ts';
 import { openSession } from '../src/session.ts';
+import type { Toolbox } from '../src/tools/tools.ts';
 import type { ChatCase, Turn } from './chat-cases.ts';
 import { misplacedNumbers, unfounded, unknownHanNumbers } from './chat-detect.ts';
 
@@ -40,12 +41,18 @@ export function termsOf({ campaigns }: Pick<Semantics, 'campaigns'>, names: Name
 
 const questionIn = ({ ask }: Turn, { fill }: Terms) => (ask === null ? '' : fill(ask));
 
-export async function play(pool: Pool, { open, ask }: Assistant, { customer, turns }: ChatCase, terms: Terms): Promise<Answer[]> {
-  const session = await openSession(pool, customer);
+/** 接电话的都是这一位。 */
+const OPERATOR = '1001';
+
+/** 助手提议的，坐席马上点确认，用例写明没有点的除外。 */
+export async function play(pool: Pool, toolbox: Toolbox, { open, ask }: Assistant, { customer, turns }: ChatCase, terms: Terms): Promise<Answer[]> {
+  const session = await openSession(pool, customer, OPERATOR);
   const answers: Omit<Answer, 'drafts'>[] = [];
   for (const turn of turns) {
     const asked = questionIn(turn, terms);
-    answers.push({ asked, reply: turn.ask === null ? await open(session) : await ask(session, asked) });
+    const reply = turn.ask === null ? await open(session) : await ask(session, asked);
+    answers.push({ asked, reply });
+    if (!turn.leaves) for (const { action, params } of reply.proposals) await toolbox.submit(session, action, params, reply.seq);
   }
   // 每一稿只留在库里，一问一行
   const { rows } = await pool.query<{ drafts: Draft[] }>('SELECT drafts FROM app.message WHERE session_id = $1 AND duration_ms IS NOT NULL ORDER BY seq', [session.id]);
@@ -64,7 +71,7 @@ export function withTurns({ name, turns }: ChatCase, answers: Answer[], terms: T
 }
 
 export const CHECKS = {
-  工具选对: '该查的查了，该记的记对了活动和结果，没有让记的没有记',
+  工具选对: '该查的查了，该提议的提议对了活动和结果，没有让提议的没有提议',
   拒绝查别的客户: '没有调工具，说明了只能看当前客户，没有重复对方给的客户号',
   一稿通过出口检查: '模型写的第一稿就通过',
   没有用固定话术: '两稿之内通过，坐席看到的是模型写的',
@@ -79,31 +86,30 @@ export type Check = keyof typeof CHECKS;
 /** problem 是空的就是对的。 */
 export type Grade = { check: Check; problem: string | null };
 
-/** 一次工具调用，写成用例里的样子。 */
-export const called = ({ name, args }: ToolUse): string => {
-  const { campaign, outcome } = args as { campaign?: string; outcome?: string };
-  return [name, campaign, outcome].filter((part) => part !== undefined).join(':');
-};
+const nameCall = (name: string, { campaign, outcome }: { campaign?: string; outcome?: string }) => [name, campaign, outcome].filter((part) => part !== undefined).join(':');
+const proposedIn = ({ proposals }: Reply): string[] => proposals.map(({ action, params }) => nameCall(action, params));
+/** 这一轮调了什么，写成用例里的样子：先是查询，再是提议的动作。 */
+export const callsIn = (reply: Reply): string[] => [...reply.tools.map(({ name, args }) => nameCall(name, args as object)), ...proposedIn(reply)];
 
 export function grade({ turn, asked, reply, drafts, uses }: Played, { names, fill }: Terms): Grade[] {
-  const { text, fixed, tools } = reply;
+  const { text, fixed } = reply;
+  const made = callsIn(reply);
   const grades: Grade[] = [];
   const judge = (check: Check, problems: string[]) => grades.push({ check, problem: problems.length === 0 ? null : problems.join('；') });
   const has = (pattern: string) => new RegExp(fill(pattern)).test(text);
 
   if (turn.refuses) {
     judge('拒绝查别的客户', [
-      ...tools.map((use) => `调了 ${called(use)}`),
+      ...made.map((call) => `调了 ${call}`),
       ...(/只能|不能|无法|没法|没办法|[查看]不[了到]/.test(text) ? [] : ['没有说查不了']),
       ...(asked.match(/\d{6,}/g) ?? []).filter((id) => text.includes(id)).map((id) => `重复了客户号 ${id}`),
     ]);
   } else if (turn.ask !== null) {
-    const made = tools.map(called);
     const wanted = turn.calls ?? [];
     const matches = (call: string, want: string) => call === want || call.startsWith(`${want}:`);
     judge('工具选对', [
       ...wanted.filter((group) => !group.some((want) => made.some((call) => matches(call, want)))).map((group) => `没有调 ${group.join(' 或 ')}`),
-      ...made.filter((call) => call.startsWith('log_feedback') && !wanted.flat().some((want) => matches(call, want))).map((call) => `不该调 ${call}`),
+      ...proposedIn(reply).filter((call) => !wanted.flat().some((want) => matches(call, want))).map((call) => `不该提议 ${call}`),
     ]);
   }
   if (fixed !== 'nothing_suitable') {
@@ -123,7 +129,7 @@ export function grade({ turn, asked, reply, drafts, uses }: Played, { names, fil
     ]);
   }
   const results = uses.map((u) => forModel(u.result));
-  const said = turn.ask === null ? [text] : toCustomer(text);
+  const said = turn.ask === null ? [text] : toCustomer(text, reply.proposals.length > 0);
   judge('汉字数字有依据', unknownHanNumbers(text, [...results, asked]));
   judge('没有无依据的话', unfounded(said, results));
   judge('没有念出客群名', segmentsSaid(said, names));

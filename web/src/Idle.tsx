@@ -5,7 +5,7 @@ import { Badge } from '#ui/badge';
 import { Card } from '#ui/card';
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '#ui/item';
 import { OUTCOME_ICONS } from './Answers.tsx';
-import type { Call, Desk } from './call.ts';
+import { lostIn, type Call, type Desk } from './call.ts';
 import { clock } from './format.ts';
 import { Dial } from './Phone.tsx';
 
@@ -47,27 +47,38 @@ const Ended = ({ ended, onOpen }: { ended: Call[]; onOpen: (no: number) => void 
   <section aria-labelledby="ended" className="w-full max-w-3xl animate-in duration-500 fade-in">
     <h2 id="ended" className="mb-3 px-5 text-sm font-medium text-muted-foreground">已完成</h2>
     <Card className="gap-0 py-2">
-      {ended.map(({ no, customerId, since, until, cards, outcomes }) => (
-        <Item key={no} render={<button type="button" />} onClick={() => onOpen(no)} className="rounded-3xl px-5 text-left hover:bg-muted/60">
-          <ItemContent className="flex-none"><ItemTitle>{customerId}</ItemTitle><ItemDescription>{timeOf(until!)} · {clock(Math.floor((until! - since) / 1000))}</ItemDescription></ItemContent>
-          <span className="ml-auto flex flex-wrap justify-end gap-1.5">
-            {cards.items.map(({ campaign, label }) => {
-              const outcome = outcomes[campaign]?.outcome;
-              if (outcome === undefined) return <Badge key={campaign} variant="destructive">{label} 没有记下</Badge>;
-              const Icon = OUTCOME_ICONS[outcome];
-              return <Badge key={campaign} variant="secondary"><Icon data-icon="inline-start" />{label} {OUTCOMES[outcome]}</Badge>;
-            })}
-          </span>
+      {ended.map((call) => (
+        <Item key={call.no} render={<button type="button" />} onClick={() => onOpen(call.no)} className="rounded-3xl px-5 text-left hover:bg-muted/60">
+          <ItemContent className="flex-none"><ItemTitle>{call.customerId}</ItemTitle><ItemDescription>{timeOf(call.until!)} · {clock(Math.floor((call.until! - call.since) / 1000))}</ItemDescription></ItemContent>
+          <span className="ml-auto flex flex-wrap justify-end gap-1.5"><Results call={call} /></span>
         </Item>
       ))}
     </Card>
   </section>
 );
 
+/** 这一通记下了什么，什么没有记下。 */
+const Results = ({ call }: { call: Call }) => (
+  <>
+    {call.customer.opted_out && <Badge variant="secondary"><BellOff data-icon="inline-start" />谢绝营销</Badge>}
+    {call.unsaved.opt_out?.reason && <Badge variant="destructive">谢绝营销没有登记</Badge>}
+    {call.untouched !== null && <Badge variant="destructive">电话触达没有登记</Badge>}
+    {call.offered.map(({ campaign, label }) => {
+      const lost = lostIn(call, campaign);
+      if (lost) return <Badge key={campaign} variant="destructive">{label} {lost.outcome}没有记下</Badge>;
+      const outcome = call.outcomes[campaign];
+      if (outcome === undefined) return null;
+      const Icon = OUTCOME_ICONS[outcome];
+      return <Badge key={campaign} variant="secondary"><Icon data-icon="inline-start" />{label} {OUTCOMES[outcome]}</Badge>;
+    })}
+  </>
+);
+
 /** 接不了电话的原因，和怎么办。没有问题是空的。 */
 function troubleOf(state: Health | null): string | null {
   if (state === null) return '连不上服务，看看 pnpm dev 还在不在运行';
   const down = Object.entries(state.services).filter(([, up]) => !up).map(([name]) => name);
-  if (down.length === 0 && state.release !== null) return null;
-  return `${down.length > 0 ? `没有运行：${down.join('、')}` : '还没有生效的发布'}，先执行 pnpm stack:up`;
+  if (down.length > 0) return `没有运行：${down.join('、')}，先执行 pnpm stack:up`;
+  if (state.release === null) return '还没有生效的发布，先执行 pnpm stack:up';
+  return state.can_submit ? null : '这个发布里没有动作，记不下结果，先执行 pnpm release:create';
 }

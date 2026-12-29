@@ -16,8 +16,8 @@ import { adoption } from '../../src/audit/adoption.ts';
 import { replay } from '../../src/audit/replay.ts';
 import type { Outcome, Recommendations } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
-import { openPool } from '../../src/db/client.ts';
-import { recommend } from '../../src/engine/evaluate.ts';
+import { connect, openPool } from '../../src/db/client.ts';
+import { recommend, suitableCampaigns, withRun } from '../../src/engine/evaluate.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
 import { scripted } from '../../src/llm/scripted.ts';
@@ -52,8 +52,17 @@ afterAll(async () => {
   for (const s of [stack, spare]) rmSync(s.releases, { recursive: true, force: true });
 });
 
-const recommended = async (customerId: string, args = {}): Promise<Recommendations> => tools.call(await openSession(pool, customerId), 'recommend', args);
-const again = (...ids: number[]) => replay(db, ids, stack, spare);
+const call = (customerId: string) => openSession(pool, customerId, '1001');
+const recommended = async (customerId: string, args = {}): Promise<Recommendations> => tools.call(await call(customerId), 'recommend', args);
+const again = (...ids: number[]) => replay(db, ids, spare);
+
+const until = async (what: string, done: () => Promise<boolean>) => {
+  for (const deadline = performance.now() + 30_000; !(await done()); await new Promise((resolve) => setTimeout(resolve, 20))) {
+    if (performance.now() > deadline) throw new Error(`等了 30 秒，没有等到${what}`);
+  }
+};
+const pidOf = async (client: Client) => (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+const waiting = (pid: number) => until('它在等锁', async () => (await pool.query("SELECT FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [pid])).rowCount === 1);
 
 // 放在最前面：后面的测试会换发布、重新生成数据
 describe('对话回归', () => {
@@ -69,16 +78,18 @@ describe('对话回归', () => {
     const terms = termsOf(semantics, namesOf(semantics));
     const { llm, requests } = scripted([
       '您好，送您 88 元话费。', '您好，感谢来电。重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
-      { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '记下了，睡眠客户唤醒：采纳。',
+      { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '睡眠客户唤醒记采纳，请确认。',
     ]);
-    const played = withTurns(chat, await play(pool, assistant(pool, tools, llm), chat, terms), terms);
+    const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms), terms);
     expect(requests).toHaveLength(4);
     expect(played.map((p) => [p.asked, p.reply.fixed, p.drafts.length, p.uses.map((u) => u.name)])).toEqual([
-      ['', null, 2, ['recommend']], ['客户说不用了，记一下。', null, 1, ['recommend', 'log_feedback']],
+      ['', null, 2, ['recommend']], ['客户说不用了，记一下。', null, 1, ['recommend']],
     ]);
+    // 助手提议的，马上点了确认
+    expect((await db.query('SELECT campaign, outcome FROM feedback')).rows).toEqual([{ campaign: 'DormantWakeup', outcome: 'accepted' }]);
     expect(played.map((p) => grade(p, terms).filter((g) => g.problem !== null))).toEqual([
       [{ check: '一稿通过出口检查', problem: '数字“88 元”不在可以念给客户的内容里' }],
-      [{ check: '工具选对', problem: '没有调 log_feedback:DormantWakeup:declined；不该调 log_feedback:DormantWakeup:accepted' }],
+      [{ check: '工具选对', problem: '没有调 log_feedback:DormantWakeup:declined；不该提议 log_feedback:DormantWakeup:accepted' }],
     ]);
   });
 });
@@ -112,14 +123,72 @@ describe('起草回归', () => {
 });
 
 describe('重放', () => {
-  test('正在运行的就是那个发布：重算的和记录一致，只取前几个的、什么都没推的也一样', async () => {
+  test('重算的和记录一致，只取前几个的、什么都没推的也一样', async () => {
     const records = [await recommended(CALLER), await recommended(CALLER, { top_n: 1 }), await recommended(OPTED_OUT), await recommended('900000121')];
     expect(records.map((r) => [r.items.length, r.suppressed.map((s) => s.reason)])).toEqual([[2, ['exclusive_group']], [1, ['exclusive_group', 'top_n']], [0, []], [3, []]]);
     const replays = await again(...records.map((r) => r.recommendation_id));
     expect(replays).toMatchObject(records.map((r) => ({ id: r.recommendation_id, status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
   });
 
-  test('换过发布和基准日：另起一个，按记录自己的算，正在运行的不受影响', async () => {
+  test('推荐之后动作改过数据：倒回当时再算，两次推荐之间改过的，各算各的。现在的数据不动', async () => {
+    const customer = '900000003'; // 近 30 天有 1 次电话，满 2 次就不推理财类
+    const session = await call(customer);
+    const records = [await recommended(customer)];
+    await tools.submit(session, 'log_contact', {});
+    records.push(await recommended(customer));
+    await tools.submit(session, 'opt_out', { quote: '别再打了' });
+    records.push(await recommended(customer));
+    expect(records.map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal'], []]);
+
+    const now = async () => (await db.query(`SELECT c::text, (SELECT count(*) FROM contact k WHERE k.customer_id = c.customer_id) FROM customer c WHERE customer_id = $1`, [customer])).rows;
+    const before = await now();
+    const replays = await again(...records.map((r) => r.recommendation_id));
+    expect(replays).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
+    expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Contact', 'Customer'], ['Customer'], []]);
+    expect(await now()).toEqual(before);
+    expect((await db.query("SELECT FROM pg_database WHERE datname = 'audit_test_replay'")).rowCount).toBe(0);
+  });
+
+  test('同一个属性改过几次，倒回最早那次改之前的', async () => {
+    const { recommendation_id: id } = await recommended(CALLER);
+    const { id: session } = await call(CALLER);
+    for (const [from, to] of [[3, 2], [2, 1]]) {
+      await db.query('UPDATE customer SET risk_level = $2 WHERE customer_id = $1', [CALLER, to]);
+      const edits = [{ class: 'Customer', table: 'customer', id: CALLER, created: false, set: { riskLevel: { column: 'risk_level', from, to } } }];
+      await db.query("INSERT INTO app.action_log (session_id, action, params, edits, release_id, as_of) VALUES ($1, 'set_risk', '{}', $2, $3, $4)", [session, JSON.stringify(edits), releaseId, AS_OF]);
+    }
+    const after = await recommended(CALLER);
+    expect(after.items.map((i) => i.campaign)).not.toContain('PensionWeek'); // 风险等级不够了
+    expect(await again(id, after.recommendation_id)).toMatchObject([{ status: 'same' }, { status: 'same' }]);
+    await db.query('UPDATE customer SET risk_level = 3 WHERE customer_id = $1', [CALLER]);
+    await db.query("DELETE FROM app.action_log WHERE action = 'set_risk'");
+  });
+
+  test('之后的动作出自别的发布，那里的属性改过名字，也倒得回去', async () => {
+    const customer = '900000121';
+    const { recommendation_id: id } = await recommended(customer);
+    const { rows } = await db.query<{ release_id: number }>(
+      `INSERT INTO app.rule_release (content_hash, files) SELECT 'renamed', replace(files::text, 'marketingOptOut', 'declinedMarketing')::jsonb
+       FROM app.rule_release WHERE release_id = $1 RETURNING release_id`, [releaseId]);
+    await activate(db, rows[0]!.release_id, AS_OF, stack);
+    await tools.submit(await call(customer), 'opt_out', { quote: '别再打了' });
+    expect((await recommended(customer)).items).toEqual([]);
+    expect(await again(id)).toMatchObject([{ status: 'same', differences: [] }]);
+    await db.query('UPDATE customer SET marketing_opt_out = false WHERE customer_id = $1', [customer]);
+    await activate(db, releaseId, AS_OF, stack);
+  });
+
+  test('一次只做一个重放：后来的说明原因，先来的照常做完', async () => {
+    const { recommendation_id: id } = await recommended(CALLER);
+    const other = await connect('audit_test');
+    const first = again(id);
+    await until('它建好临时库', async () => (await pool.query("SELECT FROM pg_database WHERE datname = 'audit_test_replay'")).rowCount === 1);
+    await expect(replay(other, [id], spare)).rejects.toThrow('另一个重放还没有做完');
+    await other.end();
+    expect(await first).toMatchObject([{ status: 'same' }]);
+  });
+
+  test('换过发布和基准日：按记录自己的算，正在运行的不受影响', async () => {
     const before = await recommended('900000007'); // 今天刚满 55 周岁
     const { rows } = await db.query<{ release_id: number }>(
       `INSERT INTO app.rule_release (content_hash, files)
@@ -171,18 +240,56 @@ describe('重放', () => {
     expect(first).not.toHaveProperty('differences');
     expect(second).toMatchObject({ id: fresh, status: 'same' });
   });
+
+  test('正在查询的时候重新生成数据：等它查完再换，不会互相等着；它记下的推荐算之前的', async () => {
+    const other = await connect('audit_test');
+    const pid = await pidOf(other);
+    let generating: Promise<void> | undefined;
+    // 和 tools.call 一样，先锁住客户，再去问 Ontop
+    const id = await withRun(db, stack, async (run) => {
+      await db.query('SELECT FROM customer WHERE customer_id = $1 FOR SHARE', [CALLER]);
+      generating = generate(other, { ...DATASET, seed: 7 });
+      await waiting(pid);
+      const tooLong = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Ontop 查不出来')), 10_000));
+      expect(await Promise.race([suitableCampaigns(run, CALLER), tooLong])).toContain('PensionWeek');
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed, created_at)
+         SELECT session_id, customer_id, $1, $2, '[]', '[]', clock_timestamp() FROM app.session WHERE customer_id = $3 LIMIT 1 RETURNING recommendation_id AS id`, [AS_OF, releaseId, CALLER]);
+      return rows[0]!.id;
+    });
+    await generating;
+    await other.end();
+    await activate(db, releaseId, AS_OF, stack);
+    expect(await again(id)).toMatchObject([{ status: 'impossible' }]);
+  });
+
+  test('重新生成到一半时重放：等它生成完，说明重放不了，不说不一致', async () => {
+    const { recommendation_id: id } = await recommended(CALLER);
+    const [other, holder] = [await connect('audit_test'), await connect('audit_test')];
+    const [generator, replayer] = [await pidOf(other), await pidOf(db)];
+    await holder.query('BEGIN');
+    await holder.query('SELECT FROM app.batch_run'); // 生成的最后要清空这张表，让它停在那里
+    const generating = generate(other, { ...DATASET, seed: 8 });
+    await waiting(generator);
+    const replaying = again(id);
+    await waiting(replayer);
+    await holder.query('COMMIT');
+    await generating;
+    expect(await replaying).toMatchObject([{ status: 'impossible' }]);
+    await Promise.all([other.end(), holder.end()]);
+    await activate(db, releaseId, AS_OF, stack);
+  });
 });
 
 describe('采纳率', () => {
-  const feedback = (session: Session, campaign: string, outcome: Outcome) => tools.call(session, 'log_feedback', { campaign, outcome });
-  beforeAll(() => db.query('DELETE FROM app.feedback')); // 前面的对话回归也记了一条
+  const feedback = (session: Session, campaign: string, outcome: Outcome) => tools.submit(session, 'log_feedback', { campaign, outcome });
 
   test('没有反馈时是空的', async () => {
     expect(await adoption(db)).toEqual({ rows: [], recorded: 0, calls: 0, from: null, to: null });
   });
 
   test('同一通来电里一个活动只算最后记的那条；未提及的不进分母；规则的每一版分开算', async () => {
-    const [a, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => openSession(pool, CALLER))) as [Session, Session, Session, Session];
+    const [a, b, c, d] = await Promise.all([1, 2, 3, 4].map(() => call(CALLER))) as [Session, Session, Session, Session];
     await feedback(a, 'PensionWeek', 'declined');
     await feedback(a, 'SeniorDepositCare', 'not_mentioned');
     await feedback(a, 'PensionWeek', 'accepted');
@@ -191,8 +298,8 @@ describe('采纳率', () => {
     await feedback(c, 'PensionWeek', 'callback');
     await feedback(d, 'PensionWeek', 'declined');
     // 按编号认先后，不按时间：同一个事务里记的几条，时间是一样的
-    await db.query("UPDATE app.feedback SET created_at = now() - feedback_id * interval '1 minute'");
-    await db.query("INSERT INTO app.feedback (session_id, campaign, rule_id, rule_version, outcome) VALUES ($1, 'WealthCheckup', 'R-30', 1, 'accepted'), ($2, 'WealthCheckup', 'R-30', 2, 'declined')", [a.id, b.id]);
+    await db.query("UPDATE feedback SET created_at = now() - feedback_id * interval '1 minute'");
+    await db.query("INSERT INTO feedback (session_id, campaign, rule_id, rule_version, outcome) VALUES ($1, 'WealthCheckup', 'R-30', 1, 'accepted'), ($2, 'WealthCheckup', 'R-30', 2, 'declined')", [a.id, b.id]);
 
     const { rows, recorded, calls } = await adoption(db);
     expect({ recorded, calls }).toEqual({ recorded: 9, calls: 4 });

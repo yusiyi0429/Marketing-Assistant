@@ -69,20 +69,35 @@ export type CampaignDetail = {
   min_risk_level: number | null;
 };
 
-/** 坐席的处理结果。 */
+/** 客户的答复，和本体里 outcome 的取值相同。 */
 export const OUTCOMES = { accepted: '采纳', declined: '婉拒', callback: '回拨', not_mentioned: '未提及' } as const;
 export type Outcome = keyof typeof OUTCOMES;
 
-/** 各工具返回什么。 */
+/** 各查询工具返回什么。 */
 export type Results = {
   recommend: Recommendations;
   explain: Explained;
   why_not: WhyNot;
   campaign_detail: CampaignDetail;
-  /** 同一个活动记了几次的，以 feedback_id 最大的为准。 */
-  log_feedback: { ok: true; feedback_id: number; label: string; outcome: Outcome };
 };
+/** 工具的名字。动作不能和它们重名。 */
+export const QUERY_TOOLS: Record<keyof Results, true> = { recommend: true, explain: true, why_not: true, campaign_detail: true };
 export type ToolUse = { [N in keyof Results]: { name: N; args: unknown; result: Results[N] } }[keyof Results];
+
+/** 助手提议的动作。坐席确认了，把 action 和 params 原样提交。 */
+export type Proposal = {
+  action: string;
+  /** 动作的中文名。 */
+  label: string;
+  params: Record<string, string>;
+  /** 填了什么，给坐席看。 */
+  fields: { label: string; value: string }[];
+};
+/** 提交了的动作。同一件事提交了几次的，以 action_id 最大的为准。 */
+export type Submission = Proposal & { action_id: number };
+
+/** 坐席，签入时选。 */
+export type Operator = { id: string; name: string };
 
 /** 用固定话术的原因。 */
 export const FIXED_REASONS = {
@@ -95,11 +110,15 @@ export type FixedReason = keyof typeof FIXED_REASONS;
 
 /** 给坐席看的一条回复。 */
 export type Reply = {
+  /** 会话里的第几条消息。确认提议时带上它。 */
+  seq: number;
   text: string;
   /** 模型写的、通过了出口检查的是 null。 */
   fixed: FixedReason | null;
-  /** 这一轮用到的工具和结果。 */
+  /** 这一轮查了什么。 */
   tools: ToolUse[];
+  /** 这一轮提议的动作，坐席确认了才写。 */
+  proposals: Proposal[];
   /** 从收到请求到有了回复。 */
   ms: number;
 };
@@ -108,4 +127,6 @@ export type Health = {
   services: { postgres: boolean; fuseki: boolean; ontop: boolean };
   release: number | null;
   as_of: string | null;
+  /** 正在运行的发布里有没有动作。没有的话，什么都提交不了。 */
+  can_submit: boolean;
 };

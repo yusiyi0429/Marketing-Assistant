@@ -1,14 +1,16 @@
-// 发布和运行。发布是本体文件和口径文件的一份快照，一个发布加一个基准日就是一次运行。
+// 发布和运行。发布是本体、口径、动作三样文件的一份快照，一个发布加一个基准日就是一次运行。
 // 引擎只从发布运行，切换发布或基准日都要重新生成、重启 Fuseki 和 Ontop。约定见实施计划第 9.1 节。
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { Client } from 'pg';
+import { compileActions, type Action } from '../actions/compile.ts';
+import { rehearse } from '../actions/submit.ts';
 import { ONTOLOGY_DIR, ROOT } from '../config.ts';
 import { assertDate } from '../dates.ts';
 import { compileRules } from '../rules/compile.ts';
 import { generate, type ManifestCampaign } from '../rules/generate.ts';
-import { parseRules } from '../rules/load.ts';
+import { parseRules, RuleProblems } from '../rules/load.ts';
 import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { datasetAsOf } from '../synth/generate.ts';
 import { devStack, startFuseki, startOntop, stopJava, type Stack } from './processes.ts';
@@ -31,7 +33,7 @@ function writeFiles(directory: string, files: Files): void {
 }
 
 /** 工作目录里要存进发布的全部文件。 */
-const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules') });
+const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules'), ...readFiles('actions') });
 
 /** 临时起一个 Fuseki 把本体读出来，读完就停。正在运行的那个装的是已经生效的发布。 */
 async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semantics> {
@@ -55,7 +57,14 @@ export async function createRelease(client: Client, names: Signatures, stack = d
 
 async function saveWorkingFiles(client: Client, names: Signatures | null, stack: Stack): Promise<{ id: number; isNew: boolean }> {
   const files = workingFiles();
-  compileRules(parseRules(files), await readSemantics(stack, ONTOLOGY_DIR), readFiles('campaign_docs'));
+  const semantics = await readSemantics(stack, ONTOLOGY_DIR);
+  const rules = compileRules(parseRules(files), semantics, readFiles('campaign_docs'));
+  const asOf = await datasetAsOf(client);
+  const { campaigns } = generate(rules, semantics.vocabulary.enumValues, asOf);
+  const refused = await rehearse(client, compileActions(files, semantics), { campaigns, asOf });
+  if (refused.length > 0) {
+    throw new RuleProblems(refused.map(({ action, message }) => ({ file: `actions/${action}.yaml`, line: null, at: 'effects', message: `照着写了一遍，数据库不接受：${message}` })));
+  }
   const hash = createHash('sha256').update(JSON.stringify(Object.entries(files).sort())).digest('hex');
   const inserted = await client.query<{ release_id: number }>(
     `INSERT INTO app.rule_release (content_hash, files, created_by, reviewed_by) VALUES ($1, $2, $3, $4)
@@ -67,6 +76,7 @@ async function saveWorkingFiles(client: Client, names: Signatures | null, stack:
   return { id: existing.rows[0]!.release_id, isNew: false };
 }
 
+const ACTIONS = 'actions.json';
 const ontologyDirectory = (stack: Stack, releaseId: number) => join(stack.releases, String(releaseId), 'ontology');
 const runDirectory = (stack: Stack, releaseId: number, asOf: string) => join(stack.releases, String(releaseId), asOf);
 
@@ -79,10 +89,11 @@ async function prepare(client: Client, releaseId: number, asOf: string, stack: S
   writeFiles(dirname(ontology), release.files);
   const semantics = await readSemantics(stack, ontology);
   const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
+  const actions = compileActions(release.files, semantics);
   const generated = runDirectory(stack, releaseId, asOf);
   rmSync(generated, { recursive: true, force: true });
-  writeFiles(generated, { ...files, 'manifest.json': JSON.stringify(campaigns, null, 2) });
-  return { ontology, generated, campaigns, semantics };
+  writeFiles(generated, { ...files, 'manifest.json': JSON.stringify(campaigns, null, 2), [ACTIONS]: JSON.stringify(actions, null, 2) });
+  return { ontology, generated, campaigns, actions, semantics };
 }
 
 /** 两个引擎都换成某个发布和基准日的。有一个没起来，也等另一个有了结果再报错，不然接着换回去时两边会撞上。 */
@@ -150,6 +161,8 @@ export type ActiveRun = {
   /** Ontop 的查询地址。 */
   endpoint: string;
   campaigns: ManifestCampaign[];
+  /** 能提交哪些动作。2026-12-30 以前的发布没有，是空的。 */
+  actions: Action[];
 };
 
 /** 放在事务里调用，事务结束之前都不会被切换。 */
@@ -157,20 +170,27 @@ export async function activeRun(client: Client, stack = devStack): Promise<Activ
   const current = await currentRun(client);
   if (!current) throw new Error('还没有生效的发布，先执行 pnpm stack:up');
   const directory = runDirectory(stack, current.releaseId, current.asOf);
+  const read = (name: string): unknown => JSON.parse(readFileSync(join(directory, name), 'utf8'));
   return {
     ...current, directory, endpoint: stack.ontop.endpoint,
-    campaigns: JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as ManifestCampaign[],
+    campaigns: read('manifest.json') as ManifestCampaign[],
+    // 升级之前生成的目录里没有这个文件
+    actions: existsSync(join(directory, ACTIONS)) ? read(ACTIONS) as Action[] : [],
   };
 }
 
-/** 在 stack 上另起一个 Ontop 跑某个发布和基准日，做完就停。生效的发布不变，正在运行的进程不受影响。 */
+/**
+ * 在 stack 上另起一个 Ontop 跑某个发布和基准日，做完就停。生效的发布不变，正在运行的进程不受影响。
+ * load 在起 Ontop 之前跑，返回业务数据在哪个库里；不写就是 client 连着的那个。
+ */
 export async function temporaryRun<T>(
   client: Client, releaseId: number, asOf: string, stack: Stack, work: (run: ActiveRun, semantics: Semantics) => Promise<T>,
+  load: (semantics: Semantics) => Promise<string | undefined> = async () => client.database,
 ): Promise<T> {
-  const { ontology, generated, campaigns, semantics } = await prepare(client, releaseId, asOf, stack);
-  await startOntop(stack.ontop, ontology, generated, client.database);
+  const { ontology, generated, campaigns, actions, semantics } = await prepare(client, releaseId, asOf, stack);
+  await startOntop(stack.ontop, ontology, generated, await load(semantics));
   try {
-    return await work({ releaseId, asOf, directory: generated, endpoint: stack.ontop.endpoint, campaigns }, semantics);
+    return await work({ releaseId, asOf, directory: generated, endpoint: stack.ontop.endpoint, campaigns, actions }, semantics);
   } finally {
     await stopJava(stack.ontop);
   }

@@ -1,22 +1,25 @@
 // 左边：来电客户的资料。都是折算后的值，不带出生日期和账号。
-import { useState } from 'react';
-import { MessageSquareText, Phone, Smartphone } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { BellOff, MessageSquareText, Phone, Smartphone } from 'lucide-react';
 import type { Customer } from '../../src/api.ts';
 import { Badge } from '#ui/badge';
+import { Button } from '#ui/button';
 import { Card, CardContent } from '#ui/card';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '#ui/input-group';
+import { Popover, PopoverContent, PopoverTrigger } from '#ui/popover';
 import { monthOf, yuan } from './format.ts';
 
 const CHANNELS = { phone: ['电话', Phone], sms: ['短信', MessageSquareText], app: ['手机银行推送', Smartphone] } as const;
 const dueText = (days: number) => (days > 0 ? `${days} 天后到期` : days === 0 ? '今天到期' : `已到期 ${-days} 天`);
 
-export const CustomerPanel = ({ customer: { age, risk_level: risk, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts } }: { customer: Customer }) => (
+export const CustomerPanel = ({ customer: { age, risk_level: risk, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts }, onOptOut }: { customer: Customer; onOptOut: (quote: string) => Promise<string | null> }) => (
   <aside aria-label="客户资料" className="no-scrollbar flex flex-col gap-5 *:shrink-0 md:max-h-[46dvh] md:scroll-fade-b md:overflow-y-auto xl:col-start-1 xl:max-h-none xl:min-h-0">
     <div className="px-1 pt-1">
       <p className="font-heading text-3xl font-semibold">{age} 岁</p>
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {optedOut && <Badge className="bg-card text-destructive">谢绝营销</Badge>}
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Badge className="bg-card text-foreground">{risk === null ? '风险未评估' : `风险 ${risk} 级`}</Badge>
         <Badge className="bg-card text-foreground">开户 {years > 0 ? `${years} 年` : `${days} 天`}</Badge>
+        {optedOut ? <Badge className="bg-card text-destructive"><BellOff data-icon="inline-start" />谢绝营销</Badge> : <OptOut onSubmit={onOptOut} />}
       </div>
     </div>
     {holdings.length > 0 && (
@@ -42,6 +45,35 @@ export const CustomerPanel = ({ customer: { age, risk_level: risk, open_years: y
     )}
   </aside>
 );
+
+/** 登记谢绝营销，要写下客户原话。 */
+function OptOut({ onSubmit }: { onSubmit: (quote: string) => Promise<string | null> }) {
+  const [quote, setQuote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (saving || quote.trim() === '') return;
+    setSaving(true);
+    setProblem(await onSubmit(quote));
+    setSaving(false);
+  };
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button variant="outline" size="xs" className="bg-card" />}><BellOff data-icon="inline-start" />登记谢绝营销</PopoverTrigger>
+      <PopoverContent align="start" sideOffset={8} aria-label="登记谢绝营销" className="w-96 max-w-[calc(100vw-2rem)] gap-0 rounded-[2rem] p-2 shadow-xl">
+        <form onSubmit={(e) => void submit(e)}>
+          <InputGroup className="h-12 rounded-full bg-transparent">
+            <InputGroupInput id="quote" className="h-full text-base md:text-base" value={quote} onChange={(e) => setQuote(e.target.value)}
+              aria-label="客户原话" placeholder="客户原话" maxLength={500} required autoComplete="off" aria-invalid={problem !== null} aria-describedby="not-registered" />
+            <InputGroupAddon align="inline-end" className="pr-1.5"><Button type="submit" aria-disabled={saving}>登记</Button></InputGroupAddon>
+          </InputGroup>
+          {problem !== null && <p id="not-registered" role="alert" className="px-3 pt-2 pb-1.5 text-destructive">{problem}</p>}
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** 近半年每月一根柱子。上面写着的是最近一个月，指着哪根就换成哪个月。 */
 function Assets({ assets }: { assets: Customer['assets'] }) {

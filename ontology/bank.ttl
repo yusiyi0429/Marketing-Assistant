@@ -33,6 +33,8 @@
 :Contact      a owl:Class ; rdfs:label "触达记录"@zh ; skos:altLabel "营销触达"@zh ; :unit "次"@zh .
 :Transaction  a owl:Class ; rdfs:label "交易流水"@zh ; skos:altLabel "交易"@zh , "流水"@zh ; :unit "笔"@zh .
 :MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh ; :unit "个月"@zh .
+:Feedback     a owl:Class ; rdfs:label "活动反馈"@zh ; :unit "条"@zh ;
+    rdfs:comment "通话里客户对一个活动的答复，由坐席记下。一通来电里同一个活动有几条的，以最后一条为准。"@zh .
 
 # ---------- 类：产品 ----------
 
@@ -111,6 +113,18 @@
 :avgAum  a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:decimal ; rdfs:label "月日均资产"@zh ; :unit "元"@zh ;
     skos:altLabel "日均资产"@zh ; rdfs:comment "当月日均资产，信用卡额度不算在内。"@zh .
 
+# ---------- 属性：活动反馈。口径现在不看反馈，所以没有写从客户出发的方向 ----------
+
+:feedbackOf    a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Customer ;   rdfs:label "反馈的客户"@zh .
+:aboutCampaign a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Campaign ;   rdfs:label "反馈的活动"@zh .
+:outcome       a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "客户的答复"@zh .
+:note          a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "备注"@zh ; rdfs:comment "坐席补充的说明。"@zh .
+:feedbackDate  a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:date ;    rdfs:label "反馈日期"@zh .
+:inCall        a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "来电编号"@zh .
+:ruleId        a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "口径编号"@zh ;
+    rdfs:comment "推荐这个活动时用的是哪条口径。采纳率按口径的版本分开算。"@zh .
+:ruleVersion   a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:integer ; rdfs:label "口径版本"@zh .
+
 # ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
 
 :holds           a owl:ObjectProperty ; owl:inverseOf :heldBy ;        rdfs:domain :Customer ; rdfs:range :Holding ;      rdfs:label "持有"@zh ; skos:altLabel "名下有"@zh .
@@ -157,3 +171,7 @@
 :CardSpendTxn    :valueOf :kind ;    :code "card_spend" ;    rdfs:label "信用卡消费"@zh ;   skos:altLabel "刷卡消费"@zh .
 :FundPurchaseTxn :valueOf :kind ;    :code "fund_purchase" ; rdfs:label "基金申购"@zh ;     skos:altLabel "申购基金"@zh .
 :TransferTxn     :valueOf :kind ;    :code "transfer" ;      rdfs:label "转账"@zh .
+:AcceptedOutcome     :valueOf :outcome ; :code "accepted" ;      rdfs:label "采纳"@zh ;   rdfs:comment "客户有意向。"@zh .
+:DeclinedOutcome     :valueOf :outcome ; :code "declined" ;      rdfs:label "婉拒"@zh .
+:CallbackOutcome     :valueOf :outcome ; :code "callback" ;      rdfs:label "回拨"@zh ;   rdfs:comment "客户要求以后再联系。"@zh .
+:NotMentionedOutcome :valueOf :outcome ; :code "not_mentioned" ; rdfs:label "未提及"@zh ; rdfs:comment "这次没有提到。"@zh .

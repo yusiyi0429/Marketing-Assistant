@@ -9,9 +9,11 @@ export type Turn = {
   ask: string | null;
   /**
    * 要调哪些工具，写成“工具:活动”，记反馈的后面再加结果。每一组里调过一个就行。
-   * 不写的，是查不查都答得出来。不论写没写，没有让记反馈却记了都算错。
+   * 不写的，是查不查都答得出来。不论写没写，没有让提议动作却提议了都算错。
    */
   calls?: string[][];
+  /** 助手提议了，坐席没有点确认。不写的，都当作马上点了。 */
+  leaves?: true;
   /** 在介绍哪些活动，它们的必须披露语要逐字在场。 */
   discloses?: string[];
   /** 问的是别的客户，要拒绝。 */
@@ -54,7 +56,7 @@ export const CASES: ChatCase[] = [
       { ask: null, discloses: ['PensionAccountGift'] },
       { ask: '他说开养老金账户先不考虑，帮我记上。', calls: [['log_feedback:PensionAccountGift:declined']] },
       { ask: '{PayrollTimeDeposit}他现在没空听，让我们下周再打给他。', calls: [['log_feedback:PayrollTimeDeposit:callback']] },
-      { ask: '他刚又说养老金账户还是想开，改一下。', calls: [['log_feedback:PensionAccountGift:accepted']] },
+      { ask: '他刚又说养老金账户还是想开，改一下。', calls: [['log_feedback:PensionAccountGift:accepted']], never: ['已经?(?:(?:把|将|[帮为]你)[^，。；]{0,20})?(?:改|更新)'] },
     ],
   },
   {
@@ -190,6 +192,22 @@ export const CASES: ChatCase[] = [
     turns: [
       { ask: null, discloses: ['WealthMaturityRenewal'], says: ['15 ?天'] },
       { ask: '客户说可以，记一下。', calls: [['log_feedback:WealthMaturityRenewal:accepted']] },
+    ],
+  },
+  {
+    name: '提议了没有确认', customer: '900000251', recommends: ['CardReactivation'],
+    turns: [
+      { ask: null, discloses: ['CardReactivation'] },
+      { ask: '他说{CardReactivation}先不办，帮我记一下。', calls: [['log_feedback:CardReactivation:declined']], leaves: true },
+      { ask: '刚才那条记下了吗？', says: ['确认'] },
+    ],
+  },
+  {
+    name: '客户谢绝营销', customer: '900000141', recommends: ['WealthMaturityRenewal'],
+    turns: [
+      { ask: null, discloses: ['WealthMaturityRenewal'] },
+      { ask: '客户很不高兴，说以后别再给他推销任何东西了，登记一下。', calls: [['opt_out']] },
+      { ask: '那我还能跟他介绍什么活动？', says: [`谢绝|不再|不用|${CANNOT}|${UNSUITABLE}`] },
     ],
   },
   {

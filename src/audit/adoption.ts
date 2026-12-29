@@ -19,14 +19,14 @@ export type AdoptionReport = {
 export async function adoption(client: Client): Promise<AdoptionReport> {
   const { rows } = await client.query<Omit<Adoption, 'rate'>>(
     `WITH final AS (
-       SELECT DISTINCT ON (session_id, campaign) campaign, rule_id, rule_version, outcome FROM app.feedback ORDER BY session_id, campaign, feedback_id DESC)
+       SELECT DISTINCT ON (session_id, campaign) campaign, rule_id, rule_version, outcome FROM feedback ORDER BY session_id, campaign, feedback_id DESC)
      SELECT campaign, rule_id AS rule, rule_version AS version,
        count(*) FILTER (WHERE outcome = 'accepted')::int AS accepted, count(*) FILTER (WHERE outcome = 'declined')::int AS declined,
        count(*) FILTER (WHERE outcome = 'callback')::int AS callback, count(*) FILTER (WHERE outcome = 'not_mentioned')::int AS not_mentioned
      FROM final GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
   );
   const all = await client.query<Omit<AdoptionReport, 'rows'>>(
-    'SELECT count(*)::int AS recorded, count(DISTINCT session_id)::int AS calls, min(created_at) AS "from", max(created_at) AS "to" FROM app.feedback',
+    'SELECT count(*)::int AS recorded, count(DISTINCT session_id)::int AS calls, min(created_at) AS "from", max(created_at) AS "to" FROM feedback',
   );
   return {
     ...all.rows[0]!,

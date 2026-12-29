@@ -1,18 +1,22 @@
 // 对话循环：查什么、重写几次、什么时候改用固定话术、哪些消息留下来。模型用按脚本应答的假实现。
 import type { ChatCompletionMessageParam } from 'openai/resources';
 import { describe, expect, test, vi } from 'vitest';
-import { converse, forModel, openingPrompt, systemPrompt } from '../../src/agents/assistant.ts';
-import type { RecommendedItem } from '../../src/api.ts';
+import { compileActions } from '../../src/actions/compile.ts';
+import { converse, forModel, openingPrompt, systemPrompt, type Tools } from '../../src/agents/assistant.ts';
+import type { Proposal, RecommendedItem } from '../../src/api.ts';
 import type { Llm } from '../../src/llm/client.ts';
 import { scripted, type Line } from '../../src/llm/scripted.ts';
 import { Rejected } from '../../src/rejected.ts';
 import { definitionsFor, type Catalog } from '../../src/tools/tools.ts';
-import { readSemantics } from '../fixtures.ts';
+import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const catalog: Catalog = {
-  semantics, campaigns: semantics.campaigns.map(({ name, label }) => ({ name, label })), definitions: definitionsFor(semantics.campaigns.map((c) => c.name)),
+  semantics, campaigns: semantics.campaigns.map(({ name, label }) => ({ name, label })), proposals: ['log_feedback', 'opt_out'],
+  definitions: definitionsFor(semantics.campaigns.map((c) => c.name), compileActions(readTree('actions'), semantics)),
 };
+/** 只有查询用得到的。 */
+const queries = (call: Tools['call']): Tools => ({ call, propose: () => { throw new Error('没有要提议的'); } });
 const RISK = '理财非存款，产品有风险，投资须谨慎。';
 const detail = {
   campaign: 'PensionWeek', label: '养老理财体验周', class: '养老活动', valid_from: '2026-12-01', valid_to: '2027-01-31',
@@ -22,13 +26,13 @@ const ASK_DETAIL: Line = { calls: [['campaign_detail', { campaign: 'PensionWeek'
 const GOOD = `养老理财体验周到 1 月 31 日截止。${RISK}`;
 
 const BEFORE: ChatCompletionMessageParam[] = [{ role: 'user', content: '之前问的' }, { role: 'assistant', content: '之前答的' }];
-const QUESTION = { messages: [{ role: 'user' as const, content: '这个活动什么时候截止？' }], uses: [], opening: null };
+const QUESTION = { messages: [{ role: 'user' as const, content: '这个活动什么时候截止？' }], uses: [], opening: null, standing: { submitted: [], optedOut: false } };
 
 /** 坐席问一句，模型照脚本答。 */
-async function ask(lines: Line[], callTool: (name: string, args: unknown) => Promise<unknown> = async () => detail) {
+async function ask(lines: Line[], callTool: Tools['call'] = async () => detail) {
   const { llm, requests } = scripted(lines);
   const called: [string, unknown][] = [];
-  const turn = await converse(llm, catalog, (name, args) => { called.push([name, args]); return callTool(name, args); }, BEFORE, QUESTION);
+  const turn = await converse(llm, catalog, queries((name, args) => { called.push([name, args]); return callTool(name, args); }), BEFORE, QUESTION);
   return { ...turn, requests, called };
 }
 const shape = (messages: ChatCompletionMessageParam[]) => messages.map((m) => ('tool_calls' in m && m.tool_calls ? 'calls' : m.role));
@@ -82,7 +86,7 @@ test('一轮最多调四次模型，第四次还要查，就不查了', async ()
 
 test('前面几轮查到的，后面可以接着说', async () => {
   const { messages: [, ...looked] } = await ask([ASK_DETAIL, GOOD]);
-  const { fixed } = await converse(scripted(['1 月 31 日截止。']).llm, catalog, async () => detail, [...BEFORE, ...looked], QUESTION);
+  const { fixed } = await converse(scripted(['1 月 31 日截止。']).llm, catalog, queries(async () => detail), [...BEFORE, ...looked], QUESTION);
   expect(fixed).toBeNull();
 });
 
@@ -90,7 +94,7 @@ test('回复没有写完，当成没有通过', async () => {
   const { llm } = scripted(['养老理财体验周到', '没有查到。']);
   let calls = 0;
   const cut: Llm = async (request) => ({ ...await llm(request), complete: ++calls > 1 });
-  const { text, drafts } = await converse(cut, catalog, async () => detail, BEFORE, QUESTION);
+  const { text, drafts } = await converse(cut, catalog, queries(async () => detail), BEFORE, QUESTION);
   expect({ text, problems: drafts.map((d) => d.problems) }).toEqual({ text: '没有查到。', problems: [['回复没有写完'], []] });
 });
 
@@ -98,7 +102,7 @@ test('一轮里等模型合计 30 秒', async () => {
   const timeout = vi.spyOn(AbortSignal, 'timeout');
   const signals: unknown[] = [];
   const { llm } = scripted([ASK_DETAIL, GOOD]);
-  await converse((request, signal) => { signals.push(signal); return llm(request); }, catalog, async () => detail, BEFORE, QUESTION);
+  await converse((request, signal) => { signals.push(signal); return llm(request); }, catalog, queries(async () => detail), BEFORE, QUESTION);
   expect(timeout.mock.calls).toEqual([[30_000]]);
   expect(signals).toEqual(Array(2).fill(timeout.mock.results[0]!.value));
   timeout.mockRestore();
@@ -119,8 +123,38 @@ test('参数不是合法的 JSON，也告诉模型', async () => {
     for (const c of reply.message.tool_calls ?? []) if (c.type === 'function') c.function.arguments = '{"campaign":';
     return reply;
   };
-  await converse(garbled, catalog, async () => detail, BEFORE, QUESTION);
+  await converse(garbled, catalog, queries(async () => detail), BEFORE, QUESTION);
   expect(requests[1]!.messages.at(-1)).toMatchObject({ role: 'tool', content: '{"error":"参数不是合法的 JSON"}' });
+});
+
+describe('提议动作', () => {
+  const DECLINED = { campaign: 'PensionWeek', outcome: 'declined', note: '收益 4.2% 太低' };
+  const PROPOSE: Line = { calls: [['log_feedback', DECLINED]] };
+  const proposal: Proposal = {
+    action: 'log_feedback', label: '记反馈', params: DECLINED,
+    fields: [{ label: '活动', value: '养老理财体验周' }, { label: '客户的答复', value: '婉拒' }, { label: '备注', value: DECLINED.note }],
+  };
+  const ask = (lines: Line[], propose: Tools['propose'] = async () => proposal) => {
+    const { llm, requests } = scripted(lines);
+    return converse(llm, catalog, { call: async () => detail, propose }, BEFORE, QUESTION).then((turn) => ({ ...turn, requests }));
+  };
+
+  test('只提议，不算查到的。告诉模型还没有写下，照抄来的文字不还给它', async () => {
+    const { text, proposals, uses, requests } = await ask([PROPOSE, '请确认：养老理财体验周记婉拒。']);
+    expect({ text, proposals, uses }).toEqual({ text: '请确认：养老理财体验周记婉拒。', proposals: [proposal], uses: [] });
+    expect(requests[1]!.messages.at(-1)).toMatchObject({ role: 'tool', content: '{"proposed":"记反馈","status":"等坐席确认，还没有写下","活动":"养老理财体验周","客户的答复":"婉拒"}' });
+  });
+  test('说已经记下的打回重写，还是这样说，就改用固定话术', async () => {
+    const { drafts, text } = await ask([PROPOSE, '养老理财体验周已经记下婉拒。', '请确认。']);
+    expect({ text, first: drafts[0]!.problems }).toEqual({ text: '请确认。', first: ['“养老理财体验周已经记下婉拒”说早了，还没有写下，坐席确认后才算'] });
+    expect(await ask([PROPOSE, '已经记下。', '记好了。'])).toMatchObject({ fixed: 'check_failed', text: '记反馈等你确认：养老理财体验周，婉拒，收益 4.2% 太低。', proposals: [proposal] });
+  });
+  test('同样的提议说了两遍，只留一个', async () => expect((await ask([PROPOSE, PROPOSE, '请确认。'])).proposals).toEqual([proposal]));
+  test('条件不满足的，告诉模型为什么', async () => {
+    const { proposals, requests } = await ask([{ calls: [['opt_out', { quote: '别再打了' }]] }, '他登记过了，不用再记。'], async () => { throw new Rejected(409, '这位客户已经登记过谢绝营销'); });
+    expect(proposals).toEqual([]);
+    expect(requests[1]!.messages.at(-1)).toMatchObject({ content: '{"error":"这位客户已经登记过谢绝营销"}' });
+  });
 });
 
 describe('开场', () => {
@@ -128,9 +162,9 @@ describe('开场', () => {
   const { campaign, label, benefit, disclosure } = detail;
   const items: RecommendedItem[] = [{ campaign, label, rank: 1, conditions: [due], benefit, disclosure }];
   const result = { recommendation_id: 1, as_of: '2026-12-28', release: 1, items, suppressed: [] };
-  const open = (lines: Line[], callTool: () => Promise<unknown> = async () => detail) => converse(scripted(lines).llm, catalog, callTool, [], {
+  const open = (lines: Line[], callTool: () => Promise<unknown> = async () => detail) => converse(scripted(lines).llm, catalog, queries(callTool), [], {
     messages: [{ role: 'user', content: openingPrompt(items) }, { role: 'tool', tool_call_id: 'opening', content: forModel(result) }],
-    uses: [{ name: 'recommend', args: {}, result }], opening: result,
+    uses: [{ name: 'recommend', args: {}, result }], opening: result, standing: { submitted: [], optedOut: false },
   });
   const PITCH = `您好，您有一笔定期存款 10 天后到期。${label}，${benefit}。${RISK}您想了解一下吗？`;
 

@@ -1,7 +1,7 @@
 // 对话回归的报告：各项检查、延迟、没有通过的，最后附全部回复。
 import { showCost } from '../src/llm/price.ts';
 import { CASES, type ChatCase } from './chat-cases.ts';
-import { called, CHECKS, grade, withTurns, type Answer, type Check, type Grade, type Played, type Terms } from './chat-grade.ts';
+import { callsIn, CHECKS, grade, withTurns, type Answer, type Check, type Grade, type Played, type Terms } from './chat-grade.ts';
 import { mergeRuns, percent, runLine, spread, summarize, type Case, type Result, type Spread, type Tally } from './result.ts';
 
 /** 跑一次留下的全部：花了多少，每条回复的原文。判分标准改了，拿它重新判，不用再调模型。 */
@@ -29,8 +29,8 @@ export function delaysOf(runs: ChatRun[]): Record<'开场' | '追问，没有调
   const of = (test: (t: Played) => boolean) => spread(replies.filter(test).map((t) => t.reply.ms));
   const asked = (t: Played) => t.turn.ask !== null;
   return {
-    开场: of((t) => !asked(t)), '追问，没有调工具': of((t) => asked(t) && t.reply.tools.length === 0),
-    '追问，调了工具': of((t) => asked(t) && t.reply.tools.length > 0), 追问: of(asked),
+    开场: of((t) => !asked(t)), '追问，没有调工具': of((t) => asked(t) && callsIn(t.reply).length === 0),
+    '追问，调了工具': of((t) => asked(t) && callsIn(t.reply).length > 0), 追问: of(asked),
   };
 }
 
@@ -85,8 +85,8 @@ function chatReport(result: Result, runs: ChatRun[], { failures, costUsd, calls,
     for (const [question, answers] of Map.groupBy(same, questionOf)) {
       lines.push(`**${question}**`, '');
       for (const { repeat, reply, turn } of answers) {
-        const tools = turn.ask === null ? [] : reply.tools.map(called);
-        lines.push(`第 ${repeat} 遍，${reply.ms} 毫秒${tools.length === 0 ? '' : `，调了 ${tools.join('、')}`}${reply.fixed === null ? '' : '，固定话术'}：`, '', quote(reply.text), '');
+        const calls = turn.ask === null ? [] : callsIn(reply);
+        lines.push(`第 ${repeat} 遍，${reply.ms} 毫秒${calls.length === 0 ? '' : `，调了 ${calls.join('、')}`}${reply.fixed === null ? '' : '，固定话术'}：`, '', quote(reply.text), '');
       }
     }
   }

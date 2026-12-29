@@ -52,3 +52,18 @@
     rr:predicateObjectMap [ rr:predicate :avgAum ; rr:objectMap [ rr:column "avg_aum" ] ] ;
     rr:predicateObjectMap [ rr:predicate :assetOf ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .
+
+# 这张表只由动作写，见 actions/log_feedback.yaml
+<#FeedbackMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "feedback" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/feedback/{feedback_id}" ; rr:class :Feedback ] ;
+    rr:predicateObjectMap [ rr:predicate :outcome ;      rr:objectMap [ rr:column "outcome" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :note ;         rr:objectMap [ rr:column "note" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :feedbackDate ; rr:objectMap [ rr:column "feedback_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inCall ;       rr:objectMap [ rr:column "session_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :ruleId ;       rr:objectMap [ rr:column "rule_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :ruleVersion ;  rr:objectMap [ rr:column "rule_version" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :feedbackOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :aboutCampaign ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .

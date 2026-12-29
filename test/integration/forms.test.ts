@@ -328,7 +328,7 @@ beforeAll(async () => {
   ({ db, drop } = await temporaryDatabase('forms_test', { customers: 10_000, seed: 7, asOf: AS_OF }));
   await stopJava(ontop);
   await startOntop(ontop, ONTOLOGY_DIR, directory, db.database);
-  run = { releaseId: 0, asOf: AS_OF, directory, endpoint: ontop.endpoint, campaigns };
+  run = { releaseId: 0, asOf: AS_OF, directory, endpoint: ontop.endpoint, campaigns, actions: [] };
 });
 afterAll(async () => {
   await stopJava(ontop);
