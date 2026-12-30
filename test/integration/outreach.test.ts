@@ -287,6 +287,21 @@ describe('约好的下次联系', () => {
     expect(await dueOf(called)).toBeDefined();
   });
 
+  test('后来在另一次谈话里记过咨询的，也算办完。约的那次自己记的不算', async () => {
+    const customer = '900000013';
+    const booking = await open(customer);
+    await submit(booking, 'log_inquiry', { answer: 'thinking' });
+    await book(booking, { date: '+0' });
+    await submit(booking, 'log_inquiry', { answer: 'callback' });
+    expect(await dueOf(customer)).toBeDefined();
+    const session = await open(customer);
+    await submit(session, 'log_inquiry', { answer: 'thinking' });
+    expect(await dueOf(customer)).toBeUndefined();
+    // 接着约下一次，那条是新的
+    await book(session, { date: '+0' });
+    expect(await dueOf(customer)).toBeDefined();
+  });
+
   test('谢绝营销以后，主动联系时约的不再出现，来问时约的照常', async () => {
     const [ours, theirs] = ['900000005', '900000006'];
     await book(await open(ours, from('PensionWeek')), { date: '+0' });

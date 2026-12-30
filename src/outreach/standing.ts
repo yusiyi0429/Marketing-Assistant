@@ -14,7 +14,7 @@ export const MAX_MISSED = 2;
 export type Appointment = { customer: string; date: string; time: string | null; campaign: string | null; reason: string; kind: 'outreach' | 'inquiry' };
 
 /**
- * 还没有办完的约定，每位客户最多一条：只看最后约的那条，那以后在另一次谈话里记过反馈，或者登记过接通，就算办完。
+ * 还没有办完的约定，每位客户最多一条：只看最后约的那条，那以后在另一次谈话里记过反馈或者咨询，或者登记过接通，就算办完。
  * 客户谢绝营销以后，主动联系时约的不算数，客户来问时约的照常。
  * during 是正在进行的谈话：它自己约的、记的都不算，不然谈到一半，先讲哪个活动会变。
  */
@@ -25,7 +25,8 @@ export async function appointments(client: Client | Pool, whose: { customer: str
      FROM (SELECT DISTINCT ON (customer_id) a.*, marketing_opt_out FROM appointment a JOIN customer USING (customer_id)
            WHERE ${column} = $1 AND a.session_id IS DISTINCT FROM $2 ORDER BY customer_id, appointment_id DESC) a
      WHERE NOT (kind = 'outreach' AND marketing_opt_out)
-       AND NOT EXISTS (SELECT FROM feedback f WHERE f.customer_id = a.customer_id AND f.created_at > a.created_at
+       AND NOT EXISTS (SELECT FROM (SELECT customer_id, session_id, created_at FROM feedback UNION ALL SELECT customer_id, session_id, created_at FROM inquiry) f
+                       WHERE f.customer_id = a.customer_id AND f.created_at > a.created_at
                        AND f.session_id <> a.session_id AND f.session_id IS DISTINCT FROM $2)
        AND NOT EXISTS (SELECT FROM app.action_log l JOIN app.session s USING (session_id) WHERE s.customer_id = a.customer_id AND l.created_at > a.created_at
                        AND l.session_id <> a.session_id AND l.session_id IS DISTINCT FROM $2
