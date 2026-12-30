@@ -141,8 +141,10 @@ export type FoundProducts = {
   /** 一款都没有时，放宽哪一样会多出哪几款。放宽了也没有的不写。 */
   relax: { need: 'amount' | 'needed_in' | 'fluctuation'; adds: string[] }[];
 };
-/** 放在一起比的，照问的先后。 */
-export type ComparedProducts = { products: (FitProduct | UnfitProduct)[] };
+/** 能卖给这位客户，只是不合这次的需要：内容照给，再写上哪样不合。 */
+export type MismatchedProduct = FitProduct & Pick<UnfitProduct, 'reasons'>;
+/** 放在一起比的，照问的先后。不能卖的只有名字和原因。 */
+export type ComparedProducts = { products: (FitProduct | MismatchedProduct | UnfitProduct)[] };
 
 /** 客户问完产品怎么说，和本体里 inquiryAnswer 的取值相同。 */
 export const INQUIRY_ANSWERS = { wanted: '想买', thinking: '再想想', callback: '约时间' } as const;

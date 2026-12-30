@@ -231,6 +231,16 @@ describe('找产品', () => {
     expect(products.find((p) => p.name === '整存整取一年')!.campaigns.map((c) => c.label)).toEqual(['定期到期续存礼']);
   });
 
+  test('产品上挂的活动就是推荐里的那几个：主动联系时，婉拒过不到 90 天的、同组已经推了一个的，都不挂；客户来问时适合的都挂', async () => {
+    const hung = async (session: string) => Object.fromEntries((await find(session, {})).body.products.filter((p) => p.campaigns.length > 0).map((p) => [p.name, p.campaigns.map((c) => c.label)]));
+    const [pension, renewal] = [{ 养老理财二年: ['养老理财体验周'], 养老理财五年: ['养老理财体验周'] }, Object.fromEntries(['一年', '二年', '三年', '五年'].map((term) => [`整存整取${term}`, ['定期到期续存礼']]))];
+    const declined = '900000016'; // 89 天前婉拒过养老理财体验周：适合，但不能联系
+    expect(await hung(await start({ kind: 'outreach', campaign: 'TimeDepositRenewal' }, declined))).toEqual(renewal);
+    expect(await hung(await call(declined))).toEqual({ ...pension, ...renewal });
+    expect(await hung(await dial())).toEqual(pension);
+    expect(await hung(await call())).toEqual({ ...pension, ...renewal });
+  });
+
   test('主动联系时也能查。先讲的活动写着不讲哪类产品的，那几类不列', async () => {
     expect((await find(await dial(), {})).body.unfit.flatMap((p) => p.reasons).filter((r) => r.bar === 'not_alongside')).toEqual([]);
     const { products, unfit } = (await find(await start({ kind: 'outreach', campaign: 'SeniorDepositCare' }), {})).body;
