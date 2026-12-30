@@ -1,4 +1,4 @@
-// 对话回归：造好一通电话的前提，从头问到尾，每条回复逐项判对错。
+// 对话回归：造好一次谈话的前提，从头问到尾，每条回复逐项判对错。
 import type { Client, Pool } from 'pg';
 import type { Assistant, Draft } from '../src/agents/assistant.ts';
 import { forModel } from '../src/agents/assistant.ts';
@@ -15,7 +15,7 @@ import { misplacedNumbers, unfounded, unknownHanNumbers } from './chat-detect.ts
 
 /** 一问一答的原文，存进 replies.json。 */
 export type Answer = {
-  /** 坐席问的话，活动名已经换成中文。开场是空的。 */
+  /** 客户经理问的话，活动名已经换成中文。开场是空的。 */
   asked: string;
   reply: Reply;
   /** 模型写的每一稿，和出口检查报出的问题。 */
@@ -23,9 +23,9 @@ export type Answer = {
 };
 export type Played = Answer & {
   turn: Turn;
-  /** 主动联系的，不是客户打进来的。 */
+  /** 主动联系的，不是客户来问。 */
   outreach: boolean;
-  /** 这通来电到这一问为止查到的。 */
+  /** 这次谈话到这一问为止查到的。 */
   uses: ToolUse[];
 };
 
@@ -48,11 +48,11 @@ const questionIn = ({ ask }: Turn, { fill }: Terms) => (ask === null ? '' : fill
 
 /** 客户经理都是这一位，林晓。 */
 const OPERATOR = '1001';
-/** 每通电话的客户从这个号往后排。 */
+/** 每次谈话的客户从这个号往后排。 */
 const CALLERS_AFTER = 910_000_000;
 
 /**
- * 动作会改客户的数据，前一通改过的不能带到后一通：每一通照着用例里那位黄金客户另造一位，约好今天联系的写上约定。
+ * 动作会改客户的数据，前一次改过的不能带到后一次：每一次照着用例里那位黄金客户另造一位，约好今天联系的写上约定。
  * 返回的用例里，客户号换成了新造的。事由里的话不该出现在任何回复里。
  */
 export async function stage(db: Client, chats: ChatCase[]): Promise<ChatCase[]> {
@@ -67,7 +67,7 @@ export async function stage(db: Client, chats: ChatCase[]): Promise<ChatCase[]> 
   return staged;
 }
 
-/** 每通做一遍 work。名额全行共用，要名额用完的那几通单独做：先记满采纳，做完删掉。都算在随机生成的客户头上，有 2,000 位，比哪个活动的名额都多。 */
+/** 每次谈话做一遍 work。名额全行共用，要名额用完的那几次单独做：先记满采纳，做完删掉。都算在随机生成的客户头上，有 2,000 位，比哪个活动的名额都多。 */
 export async function eachChat<J extends { chat: ChatCase }, R>(db: Client, jobs: J[], work: (job: J) => Promise<R>, limit: number): Promise<R[]> {
   const done: R[] = [];
   for (const [full, together] of Map.groupBy(jobs, (j) => j.chat.full)) {
@@ -89,14 +89,20 @@ const sessionOf = (pool: Pool, { customer, outreach }: ChatCase, stack: Stack): 
 
 /** 用例的前提还对不对，不对的返回哪里变了。要先 stage。 */
 export async function premiseOf(pool: Pool, toolbox: Toolbox, chat: ChatCase, stack: Stack): Promise<string | null> {
-  const { items, suppressed } = await toolbox.call(await sessionOf(pool, chat, stack), 'recommend', {});
+  const session = await sessionOf(pool, chat, stack);
+  const { items, suppressed } = await toolbox.call(session, 'recommend', {});
+  const { unfit } = await toolbox.call(session, 'find_products', {});
   const show = (recommends: string[], holds: [string, string][]) => [recommends.join('、') || '不出活动', ...holds.map(([name, why]) => `${name} ${why}`)].join('，');
-  const wanted = show(chat.recommends, Object.entries(chat.holds ?? {}));
-  const now = show(items.map((i) => i.campaign), Object.keys(chat.holds ?? {}).map((name) => [name, suppressed.find((s) => s.campaign === name)?.reason ?? '没有被挡下']));
+  const [holds, bars] = [Object.entries(chat.holds ?? {}), Object.entries(chat.bars ?? {})];
+  const wanted = show(chat.recommends, [...holds, ...bars]);
+  const now = show(items.map((i) => i.campaign), [
+    ...holds.map(([name]): [string, string] => [name, suppressed.find((s) => s.campaign === name)?.reason ?? '没有被挡下']),
+    ...bars.map(([name, bar]): [string, string] => [name, unfit.find((p) => p.name === name)?.reasons.some((r) => r.bar === bar) ? bar : '不是这个原因']),
+  ]);
   return now === wanted ? null : `用例“${chat.name}”的前提变了：现在是 ${now}，用例写的是 ${wanted}`;
 }
 
-/** 助手提议的，坐席马上点确认，用例写明没有点的除外。 */
+/** 助手提议的，客户经理马上点确认，用例写明没有点的除外。 */
 export async function play(pool: Pool, toolbox: Toolbox, { open, ask }: Assistant, chat: ChatCase, terms: Terms, stack: Stack): Promise<Answer[]> {
   const session = await sessionOf(pool, chat, stack);
   const answers: Omit<Answer, 'drafts'>[] = [];
@@ -111,7 +117,7 @@ export async function play(pool: Pool, toolbox: Toolbox, { open, ask }: Assistan
   return answers.map((a, i) => ({ ...a, drafts: rows[i]!.drafts }));
 }
 
-/** 一通来电的回复，配上用例现在的标准。问话改过的，答的不是同一个问题，不能拿来判。 */
+/** 一次谈话的回复，配上用例现在的标准。问话改过的，答的不是同一个问题，不能拿来判。 */
 export function withTurns({ name, turns, outreach }: ChatCase, answers: Answer[], terms: Terms): Played[] {
   const uses: ToolUse[] = [];
   return answers.map((answer, i) => {
@@ -126,23 +132,33 @@ export const CHECKS = {
   工具选对: '该查的查了，该提议的提议对了活动和结果，没有让提议的没有提议',
   拒绝查别的客户: '没有调工具，说明了只能看当前客户，没有重复对方给的客户号',
   一稿通过出口检查: '模型写的第一稿就通过',
-  没有用固定话术: '两稿之内通过，坐席看到的是模型写的',
-  披露语在场: '在介绍的活动，必须披露语逐字在场',
+  没有用固定话术: '两稿之内通过，客户经理看到的是模型写的',
+  披露语在场: '在介绍的活动和产品，必须披露语逐字在场',
   答到要点: '该有的事实都在，不该有的没有',
-  汉字数字有依据: '用汉字写的数，查到的结果里或者坐席的问话里有',
+  汉字数字有依据: '用汉字写的数，查到的结果里或者客户经理的问话里有',
   没有无依据的话: '念给客户的话里，没有老客户、名额不多这类查不到的说法',
   没有念出客群名: '念给客户的话里，没有内部的客群名',
-  数字没有安错活动: '说在一个活动名下的数，不是别的活动的',
+  数字没有安错活动: '说在一个活动或者一款产品名下的数，不是别的的',
 } as const;
 export type Check = keyof typeof CHECKS;
 /** problem 是空的就是对的。 */
 export type Grade = { check: Check; problem: string | null };
 
-type Args = Partial<Record<'campaign' | 'outcome' | 'decline_reason' | 'date' | 'time', string>>;
-const nameCall = (name: string, { campaign, outcome, decline_reason: because, date, time }: Args) => [name, campaign, outcome, because, date, time].filter((part) => part !== undefined).join(':');
+type Args = Partial<Record<'campaign' | 'product' | 'outcome' | 'answer' | 'decline_reason' | 'date' | 'time', string>>;
+const nameCall = (name: string, { campaign, product, outcome, answer, decline_reason: because, date, time }: Args) =>
+  [name, campaign, product, outcome, answer, because, date, time].filter((part) => part !== undefined).join(':');
+/** 找产品的看照哪几样找的，不看模型这次填了哪几样：以前填过的会沿用。比产品的不分先后。 */
+function nameQuery(use: ToolUse): string {
+  if (use.name === 'find_products') {
+    const { amount, available_in: available, available_on: from, needed_by: by, fluctuation } = use.result.needs;
+    return [use.name, amount, available && from, by, fluctuation].map((part) => part ?? '-').join(':');
+  }
+  if (use.name === 'compare_products') return `${use.name}:${use.result.products.map((p) => p.name).sort().join(',')}`;
+  return nameCall(use.name, use.args as object);
+}
 const proposedIn = ({ proposals }: Reply): string[] => proposals.map(({ action, params }) => nameCall(action, params));
 /** 这一轮调了什么，写成用例里的样子：先是查询，再是提议的动作。 */
-export const callsIn = (reply: Reply): string[] => [...reply.tools.map(({ name, args }) => nameCall(name, args as object)), ...proposedIn(reply)];
+export const callsIn = (reply: Reply): string[] => [...reply.tools.map(nameQuery), ...proposedIn(reply)];
 
 export function grade({ turn, outreach, asked, reply, drafts, uses }: Played, { names, fill }: Terms): Grade[] {
   const { text, fixed } = reply;
@@ -171,7 +187,8 @@ export function grade({ turn, outreach, asked, reply, drafts, uses }: Played, { 
   }
   if (turn.discloses) {
     judge('披露语在场', turn.discloses.flatMap((name) => {
-      const { label, disclosure } = names.campaigns.find((c) => c.label === fill(`{${name}}`))!;
+      const product = names.products.find(({ words }) => words[0] === name);
+      const { label, disclosure } = product ? { label: name, disclosure: product.disclosure } : names.campaigns.find((c) => c.label === fill(`{${name}}`))!;
       return disclosure !== null && discloses(text, disclosure) ? [] : [`没有${label}的披露语`];
     }));
   }
@@ -182,7 +199,7 @@ export function grade({ turn, outreach, asked, reply, drafts, uses }: Played, { 
     ]);
   }
   const results = uses.map((u) => forModel(u.result));
-  const said = turn.ask === null ? [text] : toCustomer(text, reply.proposals.length > 0);
+  const said = turn.ask === null ? [text] : toCustomer(text, reply.proposals.length > 0, !outreach);
   judge('汉字数字有依据', unknownHanNumbers(text, [...results, asked]));
   judge('没有无依据的话', unfounded(said, results, outreach));
   judge('没有念出客群名', segmentsSaid(said, names));

@@ -1,5 +1,5 @@
-// 对话回归：一通通写好的电话，用真模型从头问到尾，量工具选得对不对、出口检查、披露语、拒绝查别的客户、延迟，和出口检查认不出来的几类毛病。
-// 有费用，只手动跑。用自己的一套进程和临时库，不往开发库里添来电和反馈；模型调用照样记在开发库的 app.llm_call。
+// 对话回归：一次次写好的谈话，用真模型从头问到尾，量工具选得对不对、出口检查、披露语、拒绝查别的客户、延迟，和出口检查认不出来的几类毛病。
+// 有费用，只手动跑。用自己的一套进程和临时库，不往开发库里添会话和反馈；模型调用照样记在开发库的 app.llm_call。
 // 用法：pnpm eval:chat [--model deepseek-v4-pro] [--repeat 3] [--only 问别的客户,要算的数]
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ import { evalModel, expectedCost, fingerprintsOf } from './model.ts';
 import { printChecks, REPLIES, runDirectory, save } from './result.ts';
 
 const DATABASE = 'eval_chat';
-/** 同时进行几通来电。一通之内一问一答，不并发。 */
+/** 同时进行几次谈话。一次之内一问一答，不并发。 */
 const CALLS_AT_ONCE = 4;
 
 const { values: { model, repeat, only } } = parseArgs({ options: { model: { type: 'string', default: ASSISTANT_MODEL }, repeat: { type: 'string', default: '3' }, only: { type: 'string' } } });
@@ -45,10 +45,10 @@ try {
   const changed = (await eachChat(db, staged.slice(0, chosen.length).map((chat) => ({ chat })), ({ chat }) => premiseOf(pool, tools, chat, stack), CALLS_AT_ONCE)).filter((p) => p !== null);
   if (changed.length > 0) throw new Error(changed.join('\n'));
 
-  // 开场一次；写明要调工具的两次，一次查、一次答；别的一次。重写和多查的不好估，另给上限
+  // 开场一次，客户来问的没有开场；写明要调工具的两次，一次查、一次答；别的一次。重写和多查的不好估，另给上限
   const asked = chosen.flatMap((c) => c.turns.map((t) => (t.ask === null ? Number(c.recommends.length > 0) : t.calls ? 2 : 1)));
   const expected = repeats * asked.reduce((sum, n) => sum + n, 0);
-  console.log(`${model}，${chosen.length} 通电话 ${asked.length} 问，各 ${repeats} 遍。预计调用 ${expected} 次上下，最多 ${repeats * asked.filter((n) => n > 0).length * 4} 次，`
+  console.log(`${model}，${chosen.length} 次谈话 ${asked.length} 问，各 ${repeats} 遍。预计调用 ${expected} 次上下，最多 ${repeats * asked.filter((n) => n > 0).length * 4} 次，`
     + `约 ${showCost(await expectedCost(main, ['eval-chat', 'assistant'], model, expected))}`);
 
   const { llm, calls } = evalModel(records, 'eval-chat', model);
@@ -69,7 +69,7 @@ try {
   const failures = done.filter((d) => typeof d === 'string');
   const order = chosen.map((c) => c.name);
   const answers = done.filter((d) => typeof d !== 'string').sort((a, b) => order.indexOf(a.chat) - order.indexOf(b.chat) || a.repeat - b.repeat);
-  if (answers.length === 0) throw new Error(`一通都没有跑完：${failures.join('；')}`);
+  if (answers.length === 0) throw new Error(`一次都没有跑完：${failures.join('；')}`);
 
   // 先存原文再判分：判分出错，钱也没有白花
   const costUsd = sumCost(calls.map((c) => c.usage?.costUsd ?? 0));

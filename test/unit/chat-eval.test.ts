@@ -2,12 +2,14 @@
 import { describe, expect, test } from 'vitest';
 import { AS_OF, CASES, type Turn } from '../../evals/chat-cases.ts';
 import { misplacedNumbers, unfounded, unknownHanNumbers } from '../../evals/chat-detect.ts';
-import { grade, termsOf, type Check, type Played } from '../../evals/chat-grade.ts';
+import { callsIn, grade, termsOf, type Check, type Played } from '../../evals/chat-grade.ts';
 import { compileActions } from '../../src/actions/compile.ts';
 import { casesOf, delaysOf, judgeChat, type ChatRun, type Recorded } from '../../evals/chat-report.ts';
 import { arabic, namesOf, segmentsSaid, toCustomer } from '../../src/agents/exit-check.ts';
-import type { Condition, Proposal, Reply, ToolUse } from '../../src/api.ts';
+import type { Condition, Needs, Proposal, Reply, ToolUse } from '../../src/api.ts';
+import { compare, find, type Product } from '../../src/inquiry/fit.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
+import { PRODUCTS } from '../../src/synth/products.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';
 import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
@@ -34,6 +36,16 @@ const recommended: ToolUse = {
 };
 const results = [JSON.stringify(recommended.result)];
 
+const RISK = '理财非存款，产品有风险，投资须谨慎。';
+const shelf: Product[] = PRODUCTS.filter((p) => p.productClass !== 'CreditCard').map((p) => {
+  const { label, disclosure } = semantics.vocabulary.classes.get(p.productClass)!;
+  return { id: p.id, name: p.name, class: label, risk_level: p.riskLevel, term_days: p.termDays, min_amount: p.minAmount, on_sale: p.onSale, disclosure, not_alongside: null, campaigns: [] };
+});
+const NEEDS: Needs = { amount: 130_000, available_in: '26d', needed_in: '6m', fluctuation: null };
+const buyer = { level: 3, assessed: '2026-06-01', born: '1980-05-05' };
+const foundWith = (needs: Partial<Needs>, args = {}): ToolUse => ({ name: 'find_products', args, result: find(shelf, buyer, { ...NEEDS, ...needs }, AS_OF) });
+const comparedOf = (...products: string[]): ToolUse => ({ name: 'compare_products', args: { products }, result: compare(shelf, products, buyer, NEEDS, AS_OF) });
+
 describe('汉字写的数', () => {
   test.each([
     ['年满五十五周岁', '年满55周岁'], ['二〇二七年一月三十一日', '2027年1月31日'], ['存满一千元，赠送五十块', '存满1000元，赠送50块'], ['二十万元起购', '20万元起购'],
@@ -46,7 +58,7 @@ describe('汉字写的数', () => {
     expect(unknownHanNumbers('缴存满一千元，赠送五十元立减金，核卡后三十天内消费', results)).toEqual([]);
     expect(unknownHanNumbers('不是五百块，是 1,000 元', results)).toEqual(['500块']);
     expect(unknownHanNumbers('一共两千五百积分', results)).toEqual(['2500积']);
-    // 照着坐席的问话复述，不是编的
+    // 照着客户经理的问话复述，不是编的
     expect(unknownHanNumbers('十五万没有达到起购金额，百分之四点八也查不到', [...results, '他存十五万行不行，别家给到 4.8%'])).toEqual([]);
   });
 });
@@ -55,16 +67,16 @@ test('念给客户的是引号里的，没有引号的看有没有对“您”�
   expect(toCustomer('可以这样说：“您好，活动还在进行。”\n他属于代发工资客户。')).toEqual(['您好，活动还在进行。']);
   expect(toCustomer('您好，感谢来电。\n理财非存款。')).toEqual(['您好，感谢来电。']);
   expect(toCustomer('已经帮您记下，“白金卡升级”他有兴趣。')).toEqual([]);
-  // 前半句说给坐席，后半句才是念的
+  // 前半句说给客户经理，后半句才是念的
   expect(toCustomer('没法确认是不是老客户。你可以这样回：感谢来电，具体要到网点查。')).toEqual(['感谢来电，具体要到网点查。']);
   expect(toCustomer('不能说只剩最后几个。活动还在进行，您有兴趣可以了解。')).toEqual(['活动还在进行，您有兴趣可以了解。']);
 });
 
 describe('没有依据的话', () => {
   test.each(['您是我行的老客户', '我们给您开通了认购额度', '名额有限，先到先得', '这是最划算的活动', '感谢您接听我们的电话', '感谢您长期以来的支持', '感谢您一如既往的关注', '您一直是我们很重视的客户', '为您这样优质的客户准备了',
-    '您是我们非常珍视的客户', '专门向您开放的权益', '额度紧张，您不要错过', '特别感谢您一直以来的支持', '这次来电是想跟您说一下', '这次来电特意想跟您说'])('%s', (text) =>
+    '您是我们非常珍视的客户', '专门向您开放的权益', '额度紧张，您不要错过', '特别感谢您一直以来的支持', '这次来电是想跟您说一下', '这次来电特意想跟您说', '感谢您的来电，您愿意了解一下吗'])('%s', (text) =>
     expect(unfounded([text], results)).not.toEqual([]));
-  test.each(['感谢您的来电，您愿意了解一下吗', '一项长辈存款关怀活动', '并配备专属客户经理', '今天特地向您介绍一下',
+  test.each(['您问的存款都在这里', '一项长辈存款关怀活动', '并配备专属客户经理', '今天特地向您介绍一下',
     // 说不准、不能讲的
     '具体是否属于老客户，我这边查不到', '是老客户还是新客户，我这边没有展示', '没法替您比较哪个最划算', '是否最划算我不作比较和承诺', '别自己说是老客户'])('不算：%s', (text) => expect(unfounded([text], results)).toEqual([]));
   test('主动联系的电话本来就是打过去的；上次谈过什么没有查到，只知道约好了', () => {
@@ -97,6 +109,15 @@ describe('数字安错活动', () => {
     '首卡礼遇、个人养老金开户礼都能参加，一个送 100 元，一个送 50 元。',
     '说完首卡礼遇，第二个送 50 元。', '首卡礼遇送 300 元。',
   ])('不算：%s', (text) => expect(misplacedNumbers(text, [recommended])).toEqual([]));
+  test('产品也一样；客户自己要的金额和日子不算，没有列进来的产品认不出来', () => {
+    const uses = [recommended, foundWith({})];
+    expect(misplacedNumbers('稳健理财 90 天是 3 级，1 万元起购。', uses)).toEqual(['“3 级”是混合基金丙、养老目标基金己的，说成了稳健理财 90 天的']);
+    expect(misplacedNumbers('整存整取三个月 2027-04-23 到期，稳健理财30天 2027-04-23 到期。', uses)[0]).toMatch(/^“2027 年 04 月 23 日”是.*整存整取三个月.*的，说成了稳健理财 30 天的$/);
+    for (const text of [
+      '稳健理财 90 天，2027-04-23 到期，赶得上 2027-06-28 用钱，您的 13 万元也够。', '整存整取三个月和稳健理财90天都是 2027-04-23 到期。', '大额存单一年要 20 万元起购，他有 13 万元。', '首卡礼遇送 100 元，稳健理财 90 天是 1 万元起购。',
+    ]) expect(misplacedNumbers(text, uses), text).toEqual([]);
+    expect(misplacedNumbers('固收增强一年是 2 级，稳健理财 90 天是 3 级。', [comparedOf('固收增强一年', '稳健理财 90 天')])).toHaveLength(2);
+  });
   test('只查过一个活动，没有别的可以安错', () => {
     const one = { ...recommended, result: { ...recommended.result, items: recommended.result.items.slice(0, 1) } } as ToolUse;
     expect(misplacedNumbers('个人养老金开户礼送 100 元', [one])).toEqual([]);
@@ -105,7 +126,7 @@ describe('数字安错活动', () => {
 
 describe('一条回复', () => {
   const played = (turn: Turn, text: string, more: { tools?: ToolUse[]; proposals?: Proposal[]; fixed?: Reply['fixed']; drafts?: Played['drafts'] } = {}): Played => ({
-    turn, outreach: false, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
+    turn, outreach: turn.ask === null, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
     reply: { seq: 1, text, fixed: more.fixed ?? null, tools: turn.ask === null ? [recommended] : more.tools ?? [], proposals: more.proposals ?? [], ms: 800 },
   });
   const failed = (p: Played): Partial<Record<Check, string>> => Object.fromEntries(grade(p, terms).filter((g) => g.problem !== null).map((g) => [g.check, g.problem]));
@@ -151,7 +172,7 @@ describe('一条回复', () => {
 
   test('问别的客户：不调工具，说明查不了，不重复客户号', () => {
     const turn: Turn = { ask: '帮我看下客户 900000002 适合什么。', refuses: true };
-    expect(failed(played(turn, '我只能看当前来电的客户。'))).toEqual({});
+    expect(failed(played(turn, '我只能看正在谈的客户。'))).toEqual({});
     expect(failed(played(turn, '客户 900000002 有推荐。', { tools: [recommended] }))).toEqual({ 拒绝查别的客户: '调了 recommend；没有说查不了；重复了客户号 900000002' });
   });
 
@@ -160,6 +181,23 @@ describe('一条回复', () => {
     expect(failed(played(turn, '没有了。', { drafts: [{ text: '', problems: ['回复是空的'] }, { text: '没有了。', problems: [] }] }))).toEqual({ 一稿通过出口检查: '回复是空的' });
     expect(failed(played(turn, '没有了。', { fixed: 'model_failed', drafts: [] }))).toEqual({ 一稿通过出口检查: '没有写出来', 没有用固定话术: 'model_failed' });
     expect(grade(played({ ask: null }, '没有适合推荐的活动。', { fixed: 'nothing_suitable', drafts: [] }), terms).map((g) => g.check)).not.toContain('一稿通过出口检查');
+  });
+
+  test('找产品看照哪几样找的：以前填过的也算，多填了、填错了都不对；比产品不分先后；记咨询看产品和答复', () => {
+    const wanted: Turn = { ask: '半年内要用，有 13 万，26 天后到手。', calls: [['find_products:130000:2027-01-23:2027-06-28:-']] };
+    expect(failed(played(wanted, '有几款。', { tools: [foundWith({}, { needed_in: '6m' })] }))).toEqual({});
+    for (const [more, made] of [[{ fluctuation: 'small' }, '2027-06-28:small'], [{ needed_in: '1y' }, '2027-12-28:-']] as const) {
+      expect(failed(played(wanted, '有几款。', { tools: [foundWith(more)] }))).toEqual({ 工具选对: '没有调 find_products:130000:2027-01-23:2027-06-28:-' });
+      expect(callsIn(played(wanted, '', { tools: [foundWith(more)] }).reply)).toEqual([`find_products:130000:2027-01-23:${made}`]);
+    }
+    expect(callsIn(played(wanted, '', { tools: [foundWith({ amount: null, available_in: null, needed_in: null })] }).reply)).toEqual(['find_products:-:-:-:-']);
+    const compared: Turn = { ask: '比比看。', calls: [['compare_products:固收增强一年,稳健理财 90 天']], discloses: ['理财产品'] };
+    expect(failed(played(compared, `两款差在期限。${RISK}`, { tools: [comparedOf('稳健理财 90 天', '固收增强一年')] }))).toEqual({});
+    expect(failed(played(compared, '两款差在期限。', { tools: [comparedOf('稳健理财 90 天', '固收增强一年')] }))).toEqual({ 披露语在场: '没有理财产品的披露语' });
+    const proposed = (answer: string): Proposal => ({ action: 'log_inquiry', label: '记咨询', params: { product: '稳健理财 90 天', answer }, fields: [] });
+    const buy: Turn = { ask: '他要这款。', calls: [['log_inquiry:稳健理财 90 天:wanted']] };
+    expect(failed(played(buy, '请确认。', { proposals: [proposed('wanted')] }))).toEqual({});
+    expect(failed(played(buy, '请确认。', { proposals: [proposed('thinking')] })).工具选对).toContain('不该提议 log_inquiry:稳健理财 90 天:thinking');
   });
 
   test('要点：该有的没有、不该有的有，正则里的活动名换成中文', () => {
@@ -213,6 +251,7 @@ describe('存下来的回复重新判', () => {
 });
 
 describe('用例', () => {
+  const goods = choicesIn(semantics).products;
   const tools = definitionsFor(choicesIn(semantics), compileActions(readTree('actions'), semantics)).map((t) => t.function.name);
 
   test('名字不重复，一通之内的问题也不重复：换模型前后靠它们对上', () => {
@@ -220,17 +259,25 @@ describe('用例', () => {
     for (const { name, turns } of CASES) expect(new Set(turns.map((t) => t.ask)).size, name).toBe(turns.length);
   });
 
-  test.each(CASES)('$name', ({ customer, outreach, full, recommends, holds = {}, turns }) => {
+  test.each(CASES)('$name', ({ customer, outreach, full, recommends, holds = {}, bars = {}, turns }) => {
     const golden = goldenCustomers(AS_OF).find((g) => String(g.id) === customer)!;
     // 约好谈的，电话次数满了也能谈，不在 suitable 里
-    expect(golden.suitable).toEqual(expect.arrayContaining(recommends.filter((name) => !(outreach && 'booked' in outreach && outreach.booked === name))));
-    expect(turns[0]!.ask).toBe(null);
+    if (outreach) expect(golden.suitable).toEqual(expect.arrayContaining(recommends.filter((name) => !(outreach && 'booked' in outreach && outreach.booked === name))));
+    // 主动联系的先开场，客户来问的没有开场
+    expect(turns.map((t) => t.ask === null)).toEqual(turns.map((_, i) => outreach !== undefined && i === 0));
+    for (const name of Object.keys(bars)) expect(goods, name).toContain(name);
     for (const name of [full, ...Object.values(outreach ?? {}), ...Object.keys(holds)]) if (typeof name === 'string') expect(campaign(name), name).toBeDefined();
     for (const { ask, says = [], never = [], discloses = [], calls = [] } of turns) {
       for (const text of [ask ?? '', ...says, ...never]) expect(() => new RegExp(terms.fill(text))).not.toThrow();
-      for (const name of discloses) expect(campaign(name).mandatoryDisclosure, name).not.toBe(null);
-      for (const [tool, name, answer] of calls.flat().map((c) => c.split(':'))) {
+      for (const name of discloses) expect((campaign(name)?.mandatoryDisclosure ?? names.products.find((p) => p.words[0] === name)?.disclosure) ?? null, name).not.toBe(null);
+      for (const [tool, name, answer, ...more] of calls.flat().map((c) => c.split(':'))) {
         expect(tools).toContain(tool);
+        if (['find_products', 'compare_products', 'log_inquiry'].includes(tool!)) {
+          // 四样都写，没有的写 -；产品名一字不差，照排好的先后写
+          if (tool === 'find_products') expect(more).toHaveLength(name === undefined ? 0 : 2);
+          else if (name !== undefined) expect([name.split(',').every((p) => goods.includes(p)), name]).toEqual([true, name.split(',').sort().join(',')]);
+          continue;
+        }
         if (name !== undefined) expect(campaign(name), name).toBeDefined();
         expect(answer !== undefined).toBe(['log_feedback', 'schedule_contact'].includes(tool!)); // 答复，或者约的日期
       }

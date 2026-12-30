@@ -83,7 +83,7 @@ describe('对话回归', () => {
     const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
     const { terms } = await termsNow();
     const { llm, requests } = scripted([
-      '您好，送您 88 元话费。', '您好，感谢来电。重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
+      '您好，我是您的客户经理林晓，您现在方便吗？送您 88 元话费。', '您好，我是您的客户经理林晓，您现在方便吗？重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
       { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '睡眠客户唤醒记采纳，请确认。',
     ]);
     const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms, stack), terms);
@@ -124,7 +124,7 @@ describe('对话回归', () => {
       expect({ at, 拒绝: silent.拒绝查别的客户, 工具: silent.工具选对, 披露语: silent.披露语在场, 要点: silent.答到要点 }).toEqual({
         at, 拒绝: refuses && '没有说查不了',
         工具: calls.map((group) => `没有调 ${group.join(' 或 ')}`).join('；') || undefined,
-        披露语: discloses.map((name) => terms.fill(`没有{${name}}的披露语`)).join('；') || undefined,
+        披露语: discloses.map((name) => `没有${/^[A-Z]/.test(name) ? terms.fill(`{${name}}`) : name}的披露语`).join('；') || undefined,
         要点: says.map((pattern) => `没有说 ${terms.fill(pattern)}`).join('；') || undefined,
       });
       expect(forbidden !== undefined, at).toBe(never.length > 0);
