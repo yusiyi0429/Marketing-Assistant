@@ -1,5 +1,5 @@
-// 本体平台的只读接口：条数、分布、试算都和手写 SQL 相同。SQL 照说明的意思写，不看生成的查询。用自己的一套进程和临时库。
-import { rmSync } from 'node:fs';
+// 本体平台的只读接口：条数、分布、试算都和手写 SQL 相同；抽候选也在这个库上跑一遍。SQL 照说明的意思写，不看生成的查询。用自己的一套进程和临时库。
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -8,6 +8,7 @@ import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, createRelease } from '../../src/engine/release.ts';
+import { extract, writeExtraction, type Extraction } from '../../src/extract/extract.ts';
 import { createApp } from '../../src/server/app.ts';
 import { readTree } from '../fixtures.ts';
 import { inParallel, temporaryDatabase } from './helpers.ts';
@@ -292,6 +293,56 @@ test('名字、参数、客户号不对的，说得出错在哪里', async () =>
   expect(await refused('/functions/phone_contacts/trial', { customer_id: '1 OR 1=1', params: { days: 30 } })).toEqual([400, '客户号是 1 到 18 位数字']);
   expect(await refused('/functions/phone_contacts/trial', { customer_id: '999999999999', params: { days: 30 } })).toEqual([404, '没有这位客户，核对一下客户号']);
   expect((await refused('/functions/phone_contacts/trial', { customer_id: 1360 }))[0]).toBe(400);
+});
+
+describe('抽候选，和手写的本体比', () => {
+  const directory = join(BUILD_DIR, 'platform-test-extract');
+  let extraction: Extraction;
+  beforeAll(async () => { extraction = await extract(pool, stack); });
+  afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+  test('绑定了表的都抽得到，多抽的只有四条', () => {
+    const { candidates, scores, values } = extraction.tables;
+    expect(scores.flatMap((s) => s.missed)).toEqual([]);
+    expect(candidates.filter((c) => c.ontology === null).map((c) => [c.kind, c.kind === 'class' ? c.table : `${c.table}.${c.column}`]).sort()).toEqual([
+      ['derived', 'feedback.feedback_date'], ['inverse', 'feedback.customer_id'], ['property', 'feedback.created_at'], ['property', 'product.product_name'],
+    ]);
+    // 这个库里还没有反馈，答复的四种看不到
+    expect([values.reference, values.found, values.missed.map((v) => [v.property, v.reason]), values.extra]).toEqual([11, 7, Array(4).fill(['outcome', '没有数据，看不到取值']), []]);
+    expect([extraction.release, extraction.asOf, extraction.datasetAsOf]).toEqual([releaseId, AS_OF, AS_OF]);
+  });
+
+  test('客群满足的人数，函数有记录的人数，和手写 SQL 相同', async () => {
+    const counted = async (where: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM customer c WHERE ${where}`)).rows[0]!.n);
+    const reachOf = (...rules: string[]) => {
+      const found = extraction.rules.candidates.filter((c) => JSON.stringify(c.places.map((p) => p.rule).sort()) === JSON.stringify(rules));
+      expect(found, rules.join()).toHaveLength(1);
+      return found[0]!.reach;
+    };
+    const heldOf = (...classes: string[]) => holdings('count(*)', `p.product_class IN (${classes.map((c) => `'${c}'`).join()})`);
+    const [card, noDeposit] = [await counted(`${heldOf('CreditCard')} > 0`), await counted(`${heldOf('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit')} = 0`)];
+    for (const n of [card, noDeposit]) expect(n).toBeGreaterThan(0);
+    expect(reachOf('R-25', 'R-26', 'R-27')).toEqual([{ params: {}, customers: card }]);
+    expect(reachOf('R-21', 'R-22')).toEqual([{ params: {}, customers: noDeposit }]);
+    expect(reachOf('R-14', 'R-19')).toEqual([{ params: {}, customers: await counted(`${heldOf('DemandDeposit')} > 0`) }]);
+    const calls = reachOf('CardContactPolicy', 'DepositContactPolicy', 'R-30', 'WealthContactPolicy');
+    expect(calls.toSorted((a, b) => a.customers - b.customers)).toEqual([
+      { params: { days_since_contact: 30 }, customers: await counted(`${phone(30)} > 0`) }, { params: { days_since_contact: 90 }, customers: await counted(`${phone(90)} > 0`) },
+    ]);
+  });
+
+  test('没有口径用到的四个函数，漏抽，写明原因', () => {
+    const { scores } = extraction.rules;
+    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 5, 9]]);
+    expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual(['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到']));
+  });
+
+  test('再抽一遍，写出来的两份文件逐字节相同', async () => {
+    const written = (e: Extraction) => Object.values(writeExtraction(e, directory)).map((path) => readFileSync(path, 'utf8'));
+    const first = written(extraction);
+    expect(JSON.parse(first[0]!)).toEqual(extraction);
+    expect(written(await extract(pool, stack))).toEqual(first);
+  });
 });
 
 test('只读：上面全部查过一遍，库里什么都没有变', async () => {
