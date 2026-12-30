@@ -250,6 +250,16 @@ describe('产品', () => {
     expect(check('稳健理财90天赶得上，稳健理财 180 天也赶得上。')).toEqual([]);
   });
 
+  test('产品名里的“一年”和“二年”“三年”一样，是查得到的数', () => {
+    const expired = find(shelf, { ...buyer, assessed: '2025-06-01' }, needs, '2026-12-28'); // 只有名字，没有期限
+    expect(check(`固收增强一年期限 365 天，风险等级 3 级，2027-12-28 到期。${RISK}`, true, [compared])).toEqual([]);
+    for (const seen of [found, expired]) expect(check('一年期的理财是固收增强一年。', true, [seen])).toEqual([]);
+    // 没有查到一年的产品，照样拦；查到了，没有查到的年数也拦
+    const short = compare(shelf, ['稳健理财 90 天', '稳健理财 180 天'], buyer, needs, '2026-12-28');
+    expect(check('这两款都不是一年期的。', true, [short])).toEqual(['数字“1年”不在工具结果里']);
+    expect(check('固收增强一年是四年期的。', true, [compared])).toEqual(['数字“4年”不在工具结果里']);
+  });
+
   test('对客户介绍理财和基金，产品类的披露语要逐字在场', () => {
     for (const text of ['您可以看看稳健理财 90 天。', '可以这样说：“您可以看看稳健理财90天，1 万元起购。”', '您好，有一款稳健理财 90 天，2027-03-28 到期，赶得上您用钱。']) {
       expect(check(text), text).toEqual([untold('稳健理财 90 天')]);

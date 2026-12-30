@@ -403,7 +403,8 @@ const madeUpTitles = (text: string, heard: string): string[] => [...text.matchAl
 export function exitCheck(text: string, results: string[], names: Names, { scope = '工具结果', proposing = false, heard = [] as string[], inquiry = false } = {}): string[] {
   if (text.trim() === '') return ['回复是空的'];
   const seen = results.join('\n');
-  const known = keysIn(seen);
+  // “固收增强一年期限”里连成了“一年期”。名字里的二年、三年本来就算查到的，“一年”要接上“期”才认得出来
+  const known = keysIn([seen, ...names.goods.filter((name) => seen.includes(name)).map((name) => `${name}期`)].join('\n'));
   const spoken = toCustomer(text, proposing, inquiry);
   return [...new Set([
     // 行首的编号不算
