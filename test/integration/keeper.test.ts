@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { BUILD_DIR, KEEPER_DIR, ROOT, RUN_DIR } from '../../src/config.ts';
-import { campaignsFor, recommend } from '../../src/engine/evaluate.ts';
+import { campaignsFor } from '../../src/engine/evaluate.ts';
 import { startKeeper } from '../../src/engine/keeper.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, createRelease, currentRun, temporaryRun } from '../../src/engine/release.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { temporaryDatabase } from './helpers.ts';
 
@@ -33,7 +34,8 @@ const record = (kind: 'fuseki' | 'ontop') => join(KEEPER_DIR, `${stack[kind].nam
 const kill = (kind: 'fuseki' | 'ontop') => process.kill(Number(readFileSync(join(RUN_DIR, `${stack[kind].name}.pid`), 'utf8')), 'SIGKILL');
 const healthy = (kind: 'fuseki' | 'ontop') => fetch(`${KEEPERS[kind]}/healthz`).then((res) => res.status, () => 0); // 刚换过看护，旧连接会断
 
-const campaigns = async () => (await recommend(db, CALLER, 3, stack)).items.map((i) => i.campaign);
+/** 能联系的都算，推荐了的在前。 */
+const campaigns = async () => { const { items, suppressed } = await recommend(db, CALLER, 3, stack); return [...items, ...suppressed].map((i) => i.campaign); };
 
 beforeAll(async () => {
   ({ db, drop } = await temporaryDatabase('keeper_test', { customers: 2_000, seed: 5, asOf: AS_OF }));
@@ -57,11 +59,11 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 test('发布的文件发过去，两个引擎都换上；检查用的那个用完就停', async () => {
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']);
   await activate(db, releaseId, LATER, stack);
   expect(await campaigns()).not.toContain('PensionWeek');
   await activate(db, releaseId, AS_OF, stack);
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']);
   expect(await isUp(stack.checker)).toBe(false);
 });
 
@@ -87,7 +89,7 @@ test('新的起不来：说得出原因，两个引擎都换回原来的', async
   );
   await expect(activate(db, rows[0]!.release_id, AS_OF, stack)).rejects.toThrow(/ontop-keeper-test 没有启动成功[\s\S]*no_such_column/);
   expect(await currentRun(db)).toEqual({ releaseId, asOf: AS_OF });
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']);
   expect((await loadSemantics(stack.fuseki.endpoint)).campaigns.find((c) => c.name === 'PensionWeek')!.label).toBe('养老理财体验周');
 });
 
@@ -115,7 +117,7 @@ test('切到一半按 Ctrl+C：做完才停，引擎和记的发布对得上', a
 test.for(['fuseki', 'ontop'] as const)('%s 自己退出，看护把它起回来；容器重启也一样，都不用应用再发文件', async (kind) => {
   kill(kind);
   await expect.poll(() => vi.mocked(console.error).mock.calls.flat().join(), { timeout: 5_000 }).toContain(`${stack[kind].name} 自己退出了`);
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']); // 没起回来的那几秒，评估会等
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']); // 没起回来的那几秒，评估会等
   await expect.poll(() => healthy(kind), { timeout: 15_000 }).toBe(200);
 
   keepers[kind].close();
@@ -124,7 +126,7 @@ test.for(['fuseki', 'ontop'] as const)('%s 自己退出，看护把它起回来�
   keepers[kind] = await keep(kind);
   await expect.poll(() => healthy(kind)).toBe(503);
   await expect.poll(() => healthy(kind), { timeout: 15_000 }).toBe(200);
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']);
   expect((await loadSemantics(stack.fuseki.endpoint)).campaigns).toHaveLength(20);
 });
 
@@ -137,5 +139,5 @@ test('记着的文件起不来：看护照样听着，应用发来能用的就�
   keepers.ontop = await keep('ontop');
   await activate(db, releaseId, AS_OF, stack);
   expect(await healthy('ontop')).toBe(200);
-  expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
+  expect(await campaigns()).toEqual(['PensionWeek', 'TimeDepositRenewal', 'SeniorDepositCare']);
 });

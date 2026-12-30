@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { RuleFile } from './load.ts';
 import {
   AGGREGATES, call, condition, findings,
-  type Aggregate, type Call, type Comparison, type Condition, type Finding, type FunctionRule, type Linked, type Path,
+  type Aggregate, type Call, type Comparison, type Condition, type Finding, type FunctionRule, type Linked, type Path, type Reference,
 } from './schema.ts';
 
 type Compute = FunctionRule['compute'];
@@ -52,7 +52,7 @@ export function* flawsOf(file: string, { function: name, label, params = {}, com
   }
 }
 
-function* mistakesIn({ function: name, with: values = {} }: Call, functions: Functions, path: Path): Generator<Finding> {
+export function* mistakesIn({ function: name, with: values = {} }: Reference, functions: Functions, path: Path): Generator<Finding> {
   if (path.includes('where')) yield { path, message: '函数只能直接写在客户这一层，不能放进 where' };
   const definition = functions.get(name);
   if (definition === undefined) {

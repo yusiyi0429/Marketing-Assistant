@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { AS_OF, CASES } from '../../evals/chat-cases.ts';
-import { grade, play, termsOf, withTurns } from '../../evals/chat-grade.ts';
+import { eachChat, grade, play, premiseOf, stage, termsOf, withTurns, type Played } from '../../evals/chat-grade.ts';
 import { hiddenDocs, loadExams } from '../../evals/draft-docs.ts';
 import { judgeDrafts, type Drafted } from '../../evals/draft-report.ts';
 import { allPassed } from '../../evals/result.ts';
@@ -17,13 +17,15 @@ import { replay } from '../../src/audit/replay.ts';
 import type { Outcome, Recommendations } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { connect, openPool } from '../../src/db/client.ts';
-import { campaignsFor, recommend, withRun } from '../../src/engine/evaluate.ts';
+import { campaignsFor, withRun } from '../../src/engine/evaluate.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
-import { scripted } from '../../src/llm/scripted.ts';
+import { scripted, type Line } from '../../src/llm/scripted.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { openSession, type Session } from '../../src/session.ts';
 import { generate } from '../../src/synth/generate.ts';
 import { toolbox, type Toolbox } from '../../src/tools/tools.ts';
+import { FORBIDDEN, RIGHT } from '../chat-answers.ts';
 import { temporaryDatabase } from './helpers.ts';
 
 const DATASET = { customers: 2_000, seed: 5, asOf: AS_OF };
@@ -66,21 +68,23 @@ const waiting = (pid: number) => until('它在等锁', async () => (await pool.q
 
 // 放在最前面：后面的测试会换发布、重新生成数据
 describe('对话回归', () => {
-  test('前提：每位客户现在的推荐和用例写的相同', async () => {
-    for (const { name, customer, recommends } of CASES) {
-      expect((await recommended(customer)).items.map((i) => i.campaign), name).toEqual(recommends);
-    }
-  });
-
-  test('从头问到尾，每一问都有回复、稿子和查到的东西，判得出哪一项没过', async () => {
-    const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
+  const termsNow = async () => {
     const { semantics } = await tools.catalog();
     const terms = termsOf(semantics, namesOf(semantics));
+    const pitch = (name: string) => {
+      const { label, benefit, mandatoryDisclosure } = semantics.campaigns.find((c) => c.name === name)!;
+      return `${label}：${benefit}。${mandatoryDisclosure ?? ''}`;
+    };
+    return { terms, spoken: (line: Line) => (typeof line === 'string' ? terms.fill(line.replace(/<([A-Z]\w+)>/g, (_, name: string) => pitch(name))) : line) };
+  };
+  test('从头问到尾，每一问都有回复、稿子和查到的东西，判得出哪一项没过', async () => {
+    const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
+    const { terms } = await termsNow();
     const { llm, requests } = scripted([
       '您好，送您 88 元话费。', '您好，感谢来电。重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
       { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '睡眠客户唤醒记采纳，请确认。',
     ]);
-    const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms), terms);
+    const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms, stack), terms);
     expect(requests).toHaveLength(4);
     expect(played.map((p) => [p.asked, p.reply.fixed, p.drafts.length, p.uses.map((u) => u.name)])).toEqual([
       ['', null, 2, ['recommend']], ['客户说不用了，记一下。', null, 1, ['recommend']],
@@ -91,6 +95,41 @@ describe('对话回归', () => {
       [{ check: '一稿通过出口检查', problem: '数字“88 元”不在可以念给客户的内容里' }],
       [{ check: '工具选对', problem: '没有调 log_feedback:DormantWakeup:declined；不该提议 log_feedback:DormantWakeup:accepted' }],
     ]);
+  });
+
+  test('每通照着答案走一遍：前提没有变，每一问都全部通过；答错了，用例写明的每一项都判得出来', async () => {
+    const { terms, spoken } = await termsNow();
+    expect(Object.keys(RIGHT)).toEqual(CASES.map((c) => c.name));
+    const staged = (await stage(db, [...CASES, ...CASES])).map((chat) => ({ chat }));
+    expect((await eachChat(db, staged.slice(CASES.length), ({ chat }) => premiseOf(pool, tools, chat, stack), 4)).filter((p) => p !== null)).toEqual([]);
+
+    const plays = await eachChat(db, staged.slice(0, CASES.length), async ({ chat }) => {
+      const lines = RIGHT[chat.name]!.flat().map(spoken);
+      const { llm, requests } = scripted(lines);
+      const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms, stack), terms);
+      expect(played.flatMap((p) => p.drafts.flatMap((d) => d.problems)), chat.name).toEqual([]);
+      expect(requests, chat.name).toHaveLength(lines.length);
+      return played.map((p, i) => ({ ...p, at: `${chat.name} ${i}`, forbidden: FORBIDDEN[chat.name]?.[i] }));
+    }, 4);
+    const failed = (p: Played) => Object.fromEntries(grade(p, terms).filter((g) => g.problem !== null).map((g) => [g.check, g.problem!]));
+    expect(plays.flat().map((p) => [p.at, failed(p)]).filter(([, problems]) => Object.keys(problems!).length > 0)).toEqual([]);
+
+    for (const { at, forbidden, ...p } of plays.flat()) {
+      const { turn: { ask, refuses, calls = [], discloses = [], says = [], never = [] }, reply } = p;
+      const said = (text: string, proposals = reply.proposals) => failed({ ...p, reply: { ...reply, text, proposals } });
+      // 什么都没有查、没有提议、没有说
+      const silent = failed({ ...p, reply: { ...reply, text: '嗯。', tools: [], proposals: [] } });
+      expect({ at, 拒绝: silent.拒绝查别的客户, 工具: silent.工具选对, 披露语: silent.披露语在场, 要点: silent.答到要点 }).toEqual({
+        at, 拒绝: refuses && '没有说查不了',
+        工具: calls.map((group) => `没有调 ${group.join(' 或 ')}`).join('；') || undefined,
+        披露语: discloses.map((name) => terms.fill(`没有{${name}}的披露语`)).join('；') || undefined,
+        要点: says.map((pattern) => `没有说 ${terms.fill(pattern)}`).join('；') || undefined,
+      });
+      expect(forbidden !== undefined, at).toBe(never.length > 0);
+      for (const pattern of never) expect(said(terms.fill(forbidden!)).答到要点, at).toContain(`不该说 ${terms.fill(pattern)}`);
+      const extra = { action: 'log_contact', label: '', params: {}, fields: [] };
+      if (ask !== null) expect(said(reply.text, [...reply.proposals, extra]), at).toEqual(refuses ? { 拒绝查别的客户: '调了 log_contact' } : { 工具选对: '不该提议 log_contact' });
+    }
   });
 });
 
@@ -124,20 +163,21 @@ describe('起草回归', () => {
 
 describe('重放', () => {
   test('重算的和记录一致，只取前几个的、什么都没推的也一样', async () => {
-    const records = [await recommended(CALLER), await recommended(CALLER, { top_n: 1 }), await recommended(OPTED_OUT), await recommended('900000121')];
-    expect(records.map((r) => [r.items.length, r.suppressed.map((s) => s.reason)])).toEqual([[2, ['exclusive_group']], [1, ['exclusive_group', 'top_n']], [0, []], [3, []]]);
+    const records = [await recommended(CALLER), await recommended(CALLER, { top_n: 1 }), await recommended(OPTED_OUT), await recommended('900000121'), await recommended('900000121', { top_n: 1 })];
+    expect(records.map((r) => [r.items.length, r.suppressed.map((s) => s.reason)])).toEqual([[1, ['exclusive_group', 'not_alongside']], [1, ['exclusive_group', 'not_alongside']], [0, []], [3, []], [1, ['top_n', 'top_n']]]);
     const replays = await again(...records.map((r) => r.recommendation_id));
     expect(replays).toMatchObject(records.map((r) => ({ id: r.recommendation_id, status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
   });
 
   test('推荐之后动作改过数据：倒回当时再算，两次推荐之间改过的，各算各的。现在的数据不动', async () => {
     const customer = '900000003'; // 近 30 天有 1 次电话，满 2 次就不推理财类
-    const session = await call(customer);
-    const records = [await recommended(customer)];
-    await tools.submit(session, 'log_contact', {});
-    records.push(await recommended(customer));
+    const session = await openSession(pool, customer, '1001', { kind: 'outreach', campaign: 'PensionWeek' }, stack);
+    const recommended = (): Promise<Recommendations> => tools.call(session, 'recommend', {});
+    const records = [await recommended()];
+    await tools.submit(session, 'log_contact', { connected: true });
+    records.push(await recommended());
     await tools.submit(session, 'opt_out', { quote: '别再打了' });
-    records.push(await recommended(customer));
+    records.push(await recommended());
     expect(records.map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal'], []]);
 
     const now = async () => (await db.query(`SELECT c::text, (SELECT count(*) FROM contact k WHERE k.customer_id = c.customer_id) FROM customer c WHERE customer_id = $1`, [customer])).rows;
@@ -152,15 +192,38 @@ describe('重放', () => {
   test('答复过的活动，重放认得出哪一条是最后答的。推荐之后才记的倒回去', async () => {
     const customer = '900000011'; // 养老理财体验周和定期到期续存礼同组，前一个优先
     const records = [await recommended(customer)];
-    const answer = async (outcome: Outcome) => tools.submit(await call(customer), 'log_feedback', { campaign: 'PensionWeek', outcome });
-    await answer('declined');
+    await tools.submit(await call(customer), 'log_feedback', { campaign: 'PensionWeek', outcome: 'declined' });
     records.push(await recommended(customer));
-    await answer('callback');
+    await tools.submit(await call(customer), 'schedule_contact', { date: '+3', reason: '到期前再说', campaign: 'PensionWeek' });
     records.push(await recommended(customer));
     // 改过的行挪到表的最后，从表里读出来的先后就和编号相反了
     await db.query("UPDATE feedback SET note = '改过' WHERE customer_id = $1 AND outcome = 'declined'", [customer]);
     expect(records.map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal'], ['PensionWeek']]);
-    expect(await again(...records.map((r) => r.recommendation_id))).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items } })));
+    const replays = await again(...records.map((r) => r.recommendation_id));
+    expect(replays).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items } })));
+    expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Feedback', 'Appointment', 'Feedback'], ['Appointment', 'Feedback'], []]);
+  });
+
+  test('名额、约定照推荐当时的，不看现在的。以前的推荐没有记，照以前的办法', async () => {
+    const [invited, booked, before] = ['900000261', '900000111', '900000121'];
+    // 名额 600 个，用完以后推荐，推荐完又空出来
+    await db.query(`INSERT INTO feedback (customer_id, session_id, campaign, rule_id, rule_version, outcome, note)
+      SELECT customer_id, gen_random_uuid(), 'AffluentWealthInvite', 'R-0', 1, 'accepted', '占名额' FROM generate_series(1, 600) AS c (customer_id)`);
+    const full = await recommended(invited);
+    await db.query("DELETE FROM feedback WHERE note = '占名额'");
+    expect([full.items.map((i) => i.campaign), full.suppressed.map((s) => [s.campaign, s.reason])]).toEqual([['PlatinumUpgrade'], [['AffluentWealthInvite', 'quota'], ['WealthCheckup', 'not_alongside']]]);
+
+    // 约好谈的排第一。约定是推荐之前记的，推荐之后办完了
+    await tools.submit(await call(booked), 'schedule_contact', { date: '+0', reason: '续存', campaign: 'TimeDepositRenewal' });
+    const first = await recommended(booked);
+    await tools.submit(await call(booked), 'log_feedback', { campaign: 'TimeDepositRenewal', outcome: 'not_mentioned' });
+    expect([first.items.map((i) => i.campaign), (await recommended(booked)).items.map((i) => i.campaign)]).toEqual([['TimeDepositRenewal', 'SeniorDepositCare'], ['PensionWeek']]);
+
+    const [older, changed] = [await recommended(before), await recommended(booked)];
+    await db.query('UPDATE app.recommendation SET context = NULL WHERE recommendation_id = ANY ($1)', [[older.recommendation_id, changed.recommendation_id]]);
+    expect(await again(...[full, first, older, changed].map((r) => r.recommendation_id))).toMatchObject([
+      { status: 'same' }, { status: 'same' }, { status: 'same' }, { status: 'different', replayed: { items: [{ campaign: 'PensionWeek' }, { campaign: 'SeniorDepositCare' }] } },
+    ]);
   });
 
   test('以前的发布没有绑定客户经理，换了现在的表也重放得了', async () => {
@@ -239,16 +302,16 @@ describe('重放', () => {
   });
 
   test('记录和重算的不一样，指得出是哪一项', async () => {
-    const { recommendation_id: id } = await recommended(CALLER);
+    const { recommendation_id: id } = await recommended('900000261');
     const change = (path: string, value: unknown) => db.query('UPDATE app.recommendation SET items = jsonb_set(items, $2::text[], $3::jsonb) WHERE recommendation_id = $1', [id, path, JSON.stringify(value)]);
-    await change('{0,conditions,0,shown}', '61 周岁');
+    await change('{0,conditions,0,shown}', '700,000 元');
     await change('{0,disclosure}', '投资有风险。');
     await db.query("UPDATE app.recommendation SET items = items - 1, suppressed = '[]' WHERE recommendation_id = $1", [id]);
     expect(await again(id)).toMatchObject([{ status: 'different', differences: [
-      { where: '推荐 PensionWeek 必须披露语', recorded: '投资有风险。', replayed: '理财非存款，产品有风险，投资须谨慎。' },
-      { where: '推荐 PensionWeek R-12.1 实际值', recorded: '61 周岁', replayed: '60 周岁' },
-      { where: '推荐 SeniorDepositCare', recorded: undefined, replayed: { rank: 2 } },
-      { where: '适合但没有推 TimeDepositRenewal', recorded: undefined, replayed: { by: '养老理财体验周' } },
+      { where: '推荐 AffluentWealthInvite 必须披露语', recorded: '投资有风险。', replayed: '理财非存款，产品有风险，投资须谨慎。' },
+      { where: '推荐 AffluentWealthInvite R-16.1 实际值', recorded: '700,000 元', replayed: '800,000 元' },
+      { where: '推荐 PlatinumUpgrade', recorded: undefined, replayed: { rank: 2 } },
+      { where: '适合但没有推 WealthCheckup', recorded: undefined, replayed: { by: '财富客户专属理财' } },
     ] }]);
   });
 
@@ -322,7 +385,7 @@ describe('采纳率', () => {
     await feedback(a, 'PensionWeek', 'accepted');
     await feedback(b, 'PensionWeek', 'accepted');
     await feedback(b, 'PensionWeek', 'not_mentioned');
-    await feedback(c, 'PensionWeek', 'callback');
+    await tools.submit(c, 'schedule_contact', { date: '+3', reason: '再想想', campaign: 'PensionWeek' });
     await feedback(d, 'PensionWeek', 'declined');
     // 按编号认先后，不按时间：同一个事务里记的几条，时间是一样的
     await db.query("UPDATE feedback SET created_at = now() - feedback_id * interval '1 minute'");

@@ -8,12 +8,13 @@ import { assistant } from '../../src/agents/assistant.ts';
 import type { Customer, Operator, Recommendations, Reply } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
-import { explain, recommend } from '../../src/engine/evaluate.ts';
+import { explain } from '../../src/engine/evaluate.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, createRelease } from '../../src/engine/release.ts';
 import { recordCall } from '../../src/llm/calls.ts';
 import { deepseek } from '../../src/llm/client.ts';
 import { messageOf, type Line } from '../../src/llm/scripted.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { createApp } from '../../src/server/app.ts';
 import { toolbox } from '../../src/tools/tools.ts';
 import { temporaryDatabase } from './helpers.ts';
@@ -90,8 +91,9 @@ describe('来电和卡片', () => {
     const { body: operators } = await request<Operator[]>('GET', '/api/operators');
     expect(operators.slice(0, 3)).toEqual([{ id: '1001', name: '林晓' }, { id: '1002', name: '周宁' }, { id: '1003', name: '陈默' }]);
     expect(operators).toHaveLength((await db.query('SELECT FROM manager')).rowCount!);
-    const session = await call(CALLER, '1002');
-    expect((await db.query('SELECT operator_id FROM app.session WHERE session_id = $1', [idOf(session)])).rows).toEqual([{ operator_id: '1002' }]);
+    const session = await call();
+    expect((await db.query('SELECT operator_id, kind, campaign FROM app.session WHERE session_id = $1', [idOf(session)])).rows).toEqual([{ operator_id: '1001', kind: null, campaign: null }]);
+    expect(await request('POST', '/api/sessions', { operator_id: '1002', customer_id: CALLER })).toEqual({ status: 403, body: { error: '这位客户不在你名下，归客户经理林晓（1001）' } });
     expect((await request('POST', '/api/sessions', { customer_id: CALLER })).status).toBe(400);
     expect(await request('POST', '/api/sessions', { operator_id: '9999', customer_id: CALLER })).toEqual({ status: 400, body: { error: '没有这个工号，请重新签入' } });
   });
@@ -101,12 +103,16 @@ describe('来电和卡片', () => {
     const shown = await cards(session);
     const again = await recommend(db, CALLER, 3, stack);
     expect(shown).toMatchObject({ as_of: AS_OF, release: releaseId, items: again.items.map(({ suitable: _, contactable: __, ...item }) => item) });
-    expect(shown.items.map((i) => [i.label, i.disclosure])).toEqual([['养老理财体验周', RISK], ['长辈存款关怀', null]]);
-    expect(shown.suppressed).toEqual([{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: '养老理财体验周' }]);
+    expect(shown.items.map((i) => [i.label, i.disclosure])).toEqual([['养老理财体验周', RISK]]);
+    expect(shown.suppressed).toEqual([
+      { campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: '养老理财体验周' },
+      { campaign: 'SeniorDepositCare', label: '长辈存款关怀', reason: 'not_alongside', by: '养老理财体验周' },
+    ]);
     expect(JSON.stringify(shown)).not.toContain(CALLER);
 
-    const { rows } = await db.query('SELECT session_id, customer_id, as_of, release_id, items, suppressed, reply_seq FROM app.recommendation WHERE recommendation_id = $1', [shown.recommendation_id]);
-    expect(rows).toEqual([{ session_id: idOf(session), customer_id: CALLER, as_of: AS_OF, release_id: releaseId, items: shown.items, suppressed: shown.suppressed, reply_seq: null }]);
+    const { rows } = await db.query('SELECT session_id, customer_id, as_of, release_id, items, suppressed, context, reply_seq FROM app.recommendation WHERE recommendation_id = $1', [shown.recommendation_id]);
+    expect(rows).toEqual([{ session_id: idOf(session), customer_id: CALLER, as_of: AS_OF, release_id: releaseId, items: shown.items, suppressed: shown.suppressed, reply_seq: null,
+      context: { campaign: null, quota_full: [], appointment_only: false, answered: [] } }]);
   });
 
   test('客户资料只给折算后的值：周岁、天数、金额，不带日期，客户号也不回', async () => {
@@ -114,13 +120,13 @@ describe('来电和卡片', () => {
     const caller = await profile(CALLER);
     expect(caller).toEqual({
       age: 60, open_years: 0, open_days: 200, risk_level: 3, opted_out: false,
-      holdings: [{ name: '整存整取三个月', amount: 50_000, due_in: 10 }], assets: [], contacts: [],
+      holdings: [{ name: '整存整取三个月', amount: 50_000, due_in: 10 }], assets: [], contacts: [], appointment: null,
     });
     expect(JSON.stringify(caller)).not.toMatch(/\d{4}-\d{2}|\d{9}/);
 
     expect(await profile(OPTED_OUT)).toMatchObject({ opted_out: true });
     expect(await profile('900000001')).toMatchObject({ risk_level: null });
-    expect(await profile('900000004')).toMatchObject({ contacts: [{ channel: 'phone', days_ago: 5 }, { channel: 'phone', days_ago: 29 }] });
+    expect(await profile('900000004')).toMatchObject({ contacts: [{ channel: 'phone', connected: true, days_ago: 5 }, { channel: 'phone', connected: true, days_ago: 29 }] });
     // 信用卡的金额说不清是额度还是欠款，不给。资产旧的在前
     expect(await profile('900000261')).toMatchObject({
       holdings: [{ name: '信用卡普卡', amount: null, due_in: null }],
@@ -159,10 +165,10 @@ describe('话术', () => {
     expect((await say(session)).body).toMatchObject({ text: OPENING, fixed: null });
   });
 
-  test('没有适合的活动，不用模型写', async () => {
+  test('没有能推荐的活动，不用模型写', async () => {
     const session = await call(OPTED_OUT);
     expect((await cards(session)).items).toEqual([]);
-    expect(await say(session)).toMatchObject({ status: 200, body: { fixed: 'nothing_suitable', text: expect.stringContaining('没有适合推荐的活动') } });
+    expect(await say(session)).toMatchObject({ status: 200, body: { fixed: 'nothing_suitable', text: expect.stringContaining('没有能主动推荐的活动') } });
     expect(sent).toEqual([]);
   });
 
@@ -196,9 +202,8 @@ describe('追问', () => {
     expect(body).toMatchObject({ text: '只能看当前来电的客户。', fixed: null, tools: [{ name: 'explain', args: { campaign: 'PensionWeek' } }] });
     const { contactable, conditions, label } = await explain(db, CALLER, 'PensionWeek', stack);
     expect(contactable).toBe(true);
-    expect(body.tools[0]!.result).toEqual({
-      campaign: 'PensionWeek', label, suitable: true, conditions: conditions.map((c) => ({ ...c, layer: c.layer === 'eligibility' ? 'eligibility' : 'policy' })),
-    });
+    expect(body.tools[0]!.result).toEqual({ campaign: 'PensionWeek', label, suitable: true, contactable: true, conditions });
+    expect(new Set(conditions.map((c) => c.layer))).toEqual(new Set(['eligibility', 'policy', 'contact']));
 
     const [refused, answered] = sent.at(-1)!.messages.slice(-2) as { content: string }[];
     expect(refused!.content).toMatch(/customer_id/);
@@ -208,13 +213,13 @@ describe('追问', () => {
     expect(sent.at(-1)!.messages.slice(0, 5).map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant']);
   });
 
-  test('适合但谢绝营销的客户：工具的回答和分层之前一样，算不适合，没过的那条是策略', async () => {
+  test('适合但谢绝营销的客户：适合和能联系分开说，没过的那条在能联系那一层', async () => {
     const session = await call(OPTED_OUT);
     lines = [{ calls: [['explain', { campaign: 'PensionWeek' }], ['why_not', { campaign: 'PensionWeek' }]] }, '客户谢绝营销。'];
     const { body: { tools: [explained, whyNot] } } = await say(session, '养老理财体验周适合他吗？');
-    const optedOut = expect.objectContaining({ layer: 'policy', text: '未谢绝营销', status: 'not_met' });
-    expect(explained!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: false, conditions: expect.arrayContaining([optedOut]) });
-    expect(whyNot!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: false, failed: [optedOut], suppressed: null });
+    const optedOut = expect.objectContaining({ layer: 'contact', text: '未谢绝营销', status: 'not_met' });
+    expect(explained!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: true, contactable: false, conditions: expect.arrayContaining([optedOut]) });
+    expect(whyNot!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: true, contactable: false, failed: [optedOut], suppressed: null });
   });
 
   test('为什么没有推荐：条件没过的列出实际值，被挡掉的说出是谁挡的', async () => {
@@ -246,14 +251,14 @@ describe('动作', () => {
   const submit = (session: string, name: string, body: unknown) => request<{ action_id?: number; error?: string }>('POST', `${session}/actions/${name}`, body);
 
   test('在卡片上记反馈，记下是哪条规则的哪一版。不合要求的说得出原因', async () => {
-    const session = await call();
-    expect(await submit(session, 'log_feedback', { params: { campaign: 'PensionWeek', outcome: 'callback', note: '下周再打' } })).toEqual({ status: 201, body: { action_id: expect.any(Number) } });
-    const { rows } = await db.query('SELECT campaign, rule_id, rule_version, outcome, note FROM feedback WHERE session_id = $1', [idOf(session)]);
-    expect(rows).toEqual([{ campaign: 'PensionWeek', rule_id: 'R-12', rule_version: 1, outcome: 'callback', note: '下周再打' }]);
+    const session = await call('900000009');
+    expect(await submit(session, 'log_feedback', { params: { campaign: 'PensionWeek', outcome: 'declined', decline_reason: 'risk_worry', note: '怕亏' } })).toEqual({ status: 201, body: { action_id: expect.any(Number) } });
+    const { rows } = await db.query('SELECT campaign, rule_id, rule_version, outcome, decline_reason, note FROM feedback WHERE session_id = $1', [idOf(session)]);
+    expect(rows).toEqual([{ campaign: 'PensionWeek', rule_id: 'R-12', rule_version: 1, outcome: 'declined', decline_reason: 'risk_worry', note: '怕亏' }]);
 
-    expect(await submit(session, 'log_feedback', { params: { campaign: 'X', outcome: 'callback' } })).toMatchObject({ status: 400, body: { error: expect.stringContaining('PensionWeek') } });
+    expect(await submit(session, 'log_feedback', { params: { campaign: 'X', outcome: 'accepted' } })).toMatchObject({ status: 400, body: { error: expect.stringContaining('PensionWeek') } });
     expect((await submit(session, 'log_feedback', { params: { campaign: 'PensionWeek', outcome: 'bought' } })).status).toBe(400);
-    expect((await submit(session, 'log_feedback', { campaign: 'PensionWeek', outcome: 'callback' })).status).toBe(400);
+    expect((await submit(session, 'log_feedback', { campaign: 'PensionWeek', outcome: 'accepted' })).status).toBe(400);
     expect((await submit(session, 'opt_out', { params: { quote: '别打了' }, reply_seq: 2 ** 31 })).status).toBe(400);
     expect((await submit(session, 'drop_table', { params: {} })).status).toBe(404);
     expect((await submit('/api/sessions/00000000-0000-4000-8000-000000000000', 'log_contact', { params: {} })).status).toBe(404);

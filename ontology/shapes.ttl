@@ -46,9 +46,18 @@
     sh:property [ sh:path :inCall ;       sh:minCount 1 ] ;
     sh:property [ sh:path :ruleId ;       sh:minCount 1 ] ;
     sh:property [ sh:path :ruleVersion ;  sh:minCount 1 ] ;
-    sh:property [ sh:path :declineReason ] ;
+    sh:property [ sh:path :declineReason ; sh:in ( "not_needed" "low_return" "term_mismatch" "elsewhere" "risk_worry" "other" ) ] ;
     sh:property [ sh:path :feedbackDate ] .
 
 :AnswerShape a sh:NodeShape ; sh:targetClass :Answer ;
     sh:property [ sh:path :answer ;     sh:minCount 1 ; sh:in ( "accepted" "declined" "callback" ) ] ;
     sh:property [ sh:path :answerDate ] .
+
+# 指向别的对象的属性，不写在这里就是必填。约好谈哪个活动可以不填，所以写上
+:AppointmentShape a sh:NodeShape ; sh:targetClass :Appointment ;
+    sh:property [ sh:path :appointmentDate ;   sh:minCount 1 ] ;
+    sh:property [ sh:path :appointmentTime ] ;
+    sh:property [ sh:path :appointmentAbout ] ;
+    sh:property [ sh:path :appointmentReason ; sh:minCount 1 ] ;
+    sh:property [ sh:path :appointmentKind ;   sh:minCount 1 ; sh:in ( "outreach" "inquiry" ) ] ;
+    sh:property [ sh:path :bookedIn ;          sh:minCount 1 ] .

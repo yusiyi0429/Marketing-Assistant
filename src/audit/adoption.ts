@@ -3,7 +3,7 @@ import type { Client } from 'pg';
 import type { Outcome } from '../api.ts';
 
 export type Adoption = { campaign: string; rule: string; version: number } & Record<Outcome, number> & {
-  /** 采纳 ÷（采纳 + 婉拒 + 回拨）。没有提到的，客户没有听到，不算在内。一通都没提到的是 null。 */
+  /** 采纳 ÷（采纳 + 婉拒 + 约时间）。没有提到的，客户没有听到，不算在内。一通都没提到的是 null。 */
   rate: number | null;
 };
 export type AdoptionReport = {

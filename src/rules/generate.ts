@@ -4,8 +4,8 @@ import type { Derivation, EnumTerm } from '../semantic/vocabulary.ts';
 import { squeeze, type Compiled, type CompiledCampaign } from './compile.ts';
 import { fold, type Test } from './fold.ts';
 import { eventOf, readback } from './readback.ts';
-import { CUSTOMER_IRI, functionOf, renderer } from './render.ts';
-import { hasZero, inline, type Compared, type Exists, type Node } from './tree.ts';
+import { CUSTOMER_IRI, functionOf, MANAGER_IRI, renderer } from './render.ts';
+import { hasZero, inline, type Compared, type Exists, type Node, type Tallied } from './tree.ts';
 
 /** 逐条件判定要用的东西：看证据查询的哪一列，门槛是什么，展示值怎么写。 */
 export type Leaf = {
@@ -33,6 +33,8 @@ export type ManifestCondition = {
   source: string;
   quote: string | null;
   judgement: Judgement;
+  /** 什么情况下可以放过，见策略文件的 waived_by。 */
+  waivedBy?: 'appointment';
 };
 export type ManifestCampaign = {
   campaign: string;
@@ -45,10 +47,17 @@ export type ManifestCampaign = {
   /** 基准日在不在生效期内。不在的不写进规则文件，批量和在线都不会给出它。 */
   inEffect: boolean;
   conditions: ManifestCondition[];
+  // 下面三样 M8 第 3 步才写进清单，那以前生成的目录里没有
+  /** 全行一共多少个名额，不限的是空的。 */
+  quota?: number | null;
+  /** 不能和哪些活动在同一通里讲。 */
+  apartFrom?: string[];
+  /** 名单照哪个数从大到小排，查询在 <活动>.order.rq。没有写排法的是空的。 */
+  order?: { label: string; unit: string | null } | null;
 };
 export type Generated = {
   campaigns: ManifestCampaign[];
-  /** 文件名到内容：rules.toml、<活动>.suitable.rq、<活动>.match.rq、<活动>.evidence.rq。 */
+  /** 文件名到内容：rules.toml、<活动>.suitable.rq、<活动>.match.rq、<活动>.evidence.rq，写了排法的还有 <活动>.order.rq。 */
   files: Record<string, string>;
 };
 
@@ -89,10 +98,13 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
     files[`${campaign.name}.match.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(nodes.map(inline), say, asOf)}\n`;
     const { query, judgements } = evidence(nodes.map(inline), asOf);
     files[`${campaign.name}.evidence.rq`] = query;
+    if (c.order) files[`${campaign.name}.order.rq`] = orderQuery(c.order.tally, asOf);
     return {
       campaign: campaign.name, label: campaign.label, priority: campaign.priority, exclusiveGroup: campaign.exclusiveGroup,
       rule: rule.rule, version: rule.version, effective: rule.effective, inEffect,
       conditions: conditions.map(({ node, ...k }, i) => ({ ...k, text: say(node), judgement: judgements[i]! })),
+      quota: campaign.quota, apartFrom: c.apartFrom,
+      order: c.order && { label: c.order.label, unit: (c.order.tally.property ?? c.order.tally.record).unit },
     };
   });
   if (isLayered(campaigns)) rules.push(...contactable);
@@ -112,8 +124,9 @@ function where(nodes: Node[], say: (node: Node) => string, asOf: string, among =
 /** 一个活动的全部条件：自己的口径在前，再是继承到的策略，适合的在前，能联系的在后。 */
 function conditionsOf({ rule, eligibility, policies }: CompiledCampaign) {
   const quotes = 'all' in rule.when ? rule.when.all.map((c) => c.quote!) : [rule.when.any.map((c) => c.quote!).join('；')];
-  const inherited = policies.flatMap(({ policy, layer, admission }) => topLevel(admission).map((node, i) => ({
+  const inherited = policies.flatMap(({ policy, layer, waivedBy, admission }) => topLevel(admission).map((node, i) => ({
     id: `${policy.name}.${i + 1}`, layer: layer === 'contact' ? 'contact' as const : 'policy' as const, node, source: `${policy.definedIn} ${policy.label}`, quote: null,
+    ...(waivedBy && { waivedBy }),
   })));
   return [
     ...topLevel(eligibility).map((node, i) => ({
@@ -121,6 +134,12 @@ function conditionsOf({ rule, eligibility, policies }: CompiledCampaign) {
     })),
     ...inherited.filter((k) => k.layer === 'policy'), ...inherited.filter((k) => k.layer === 'contact'),
   ];
+}
+
+/** 一位客户经理名下的客户，各算一个排先后用的数。一条记录都没有的客户不在里面。 */
+function orderQuery(tally: Tallied, asOf: string): string {
+  const { select, result } = renderer(asOf).tally(tally, '?c', `?c :managedBy ${MANAGER_IRI} . `);
+  return `${PREFIXES}SELECT ?c (${result} AS ?value) WHERE { { ${select} } }\n`;
 }
 
 /** 单客户证据查询的模板，和每个条件看哪一列。条件里的客群都已经内联。 */

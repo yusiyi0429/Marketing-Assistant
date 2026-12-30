@@ -1,9 +1,11 @@
 // 看一位客户该推荐什么，或者某个活动为什么不适合、不能联系。
 // 用法：pnpm customer:evaluate <客户号> [--campaign PensionWeek] [--top 3]
 import { parseArgs } from 'node:util';
+import { heldBy } from '../src/agents/fixed-reply.ts';
 import { connect } from '../src/db/client.ts';
 import type { Status } from '../src/engine/evidence.ts';
-import { explain, recommend, type Explanation } from '../src/engine/evaluate.ts';
+import { explain, type Explanation } from '../src/engine/evaluate.ts';
+import { recommend } from '../src/outreach/standing.ts';
 
 const { values, positionals: [customerId] } = parseArgs({
   allowPositionals: true,
@@ -28,7 +30,7 @@ try {
     const { asOf, release, items, suppressed } = await recommend(client, customerId, Number(values.top));
     console.log(`客户 ${customerId}，发布 ${release}，基准日 ${asOf}，推荐 ${items.length} 个活动`);
     for (const item of items) print(item, `${item.rank}. `);
-    for (const s of suppressed) console.log(`适合但不推：${s.label}（${s.campaign}），${s.reason === 'top_n' ? '名额满了' : `和 ${s.by} 同一个互斥组`}`);
+    for (const s of suppressed) console.log(`能联系但不推：${s.label}（${s.campaign}），${heldBy(s)}`);
   }
 } finally {
   await client.end();

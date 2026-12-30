@@ -1,0 +1,32 @@
+action: schedule_contact
+label: 约下次联系
+description: 客户说好哪天再联系时用。要有日期和事由；说了几点、要谈哪个活动的，一起填上。没有说好日子的，先问清楚，不要自己定。再约一次，以最后一次为准
+by: 客户经理
+assistant: true
+on: Customer
+params:
+  date: {type: appointmentDate}
+  time: {type: appointmentTime, optional: true}
+  campaign: {type: Campaign, label: 活动, optional: true}
+  reason: {type: appointmentReason}
+effects:
+  - create: Appointment
+    set:
+      appointmentOf: $customer
+      appointmentDate: $date
+      appointmentTime: $time
+      appointmentAbout: $campaign
+      appointmentReason: $reason
+      appointmentKind: $kind
+      bookedIn: $call
+  # 选了活动的，也算一次答复，采纳率照样数得到
+  - when: $campaign
+    create: Feedback
+    set:
+      feedbackOf: $customer
+      aboutCampaign: $campaign
+      outcome: callback
+      feedbackDate: $today
+      inCall: $call
+      ruleId: $campaign.rule
+      ruleVersion: $campaign.version

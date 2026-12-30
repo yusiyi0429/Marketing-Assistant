@@ -120,9 +120,10 @@ CREATE TABLE IF NOT EXISTS app.recommendation (
   as_of             DATE        NOT NULL,
   release_id        INTEGER     NOT NULL REFERENCES app.rule_release,
   items             JSONB       NOT NULL,             -- 展示的活动，带逐条件的证据
-  suppressed        JSONB       NOT NULL,             -- 适合但没有推的活动和原因
+  suppressed        JSONB       NOT NULL,             -- 能联系但没有推的活动和原因
   reply_seq         INTEGER,                          -- 配的是哪条回复：话术、出口检查的结果、模型名都在那条消息上
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  context           JSONB,                            -- 客户的数据以外还看了什么，见 src/engine/rank.ts 的 RankContext。M8 第 3 步以前的是空的
   FOREIGN KEY (session_id, reply_seq) REFERENCES app.message
 );
 
@@ -144,6 +145,7 @@ CREATE TABLE IF NOT EXISTS app.action_log (
 -- 2026-12-30 以前的：来电没有记坐席，反馈存在 app.feedback，触达没有自动编号。
 -- M8 第 2 步以前的：会话的工号用外键指着 app.operator，没有 manager，触达和反馈各少一列。客户和产品新加的列、
 -- 视图 last_answer、约定和咨询两张表不在这里补，重新生成数据时才有。
+-- M8 第 3 步以前的：推荐没有存 context。
 -- 改表要等用着它的事务都做完，后来的又都要等它，所以先看缺不缺，缺了才改。
 DO $$
 BEGIN
@@ -158,6 +160,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'app.message'::regclass AND attname = 'proposals') THEN
     ALTER TABLE app.message ADD COLUMN proposals JSONB;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'app.recommendation'::regclass AND attname = 'context') THEN
+    ALTER TABLE app.recommendation ADD COLUMN context JSONB;
   END IF;
 
   IF to_regclass('public.customer') IS NOT NULL AND to_regclass('public.feedback') IS NULL THEN

@@ -141,7 +141,7 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
   const held = (...classes: string[]) => counted(`holding JOIN product USING (product_id) WHERE product_class IN (${classes.map((c) => `'${c}'`).join()})`);
   const expected = {
     Customer: await counted('customer'), Holding: await counted('holding'), Contact: await counted('contact'), Transaction: await counted('txn'),
-    MonthlyAsset: await counted('asset_monthly'), Feedback: await counted('feedback'), Product: await counted('product'), Manager: await counted('manager'),
+    MonthlyAsset: await counted('asset_monthly'), Feedback: await counted('feedback'), Appointment: await counted('appointment'), Product: await counted('product'), Manager: await counted('manager'),
     Answer: await counted("(SELECT DISTINCT customer_id, campaign FROM feedback WHERE outcome <> 'not_mentioned') answered"),
     DemandDeposit: await held('DemandDeposit'), TimeDeposit: await held('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'), LumpSumDeposit: await held('LumpSumDeposit'),
     InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
@@ -316,11 +316,13 @@ describe('抽候选，和手写的本体比', () => {
     ]);
     const extra = Map.groupBy(candidates.filter((c) => c.ontology === null), (c) => c.table);
     expect(extra.get('feedback')!.map((c) => [c.kind, c.kind === 'class' ? null : c.column]).sort()).toEqual([['derived', 'feedback_date'], ['inverse', 'customer_id'], ['property', 'created_at']]);
-    expect([...extra.keys()].sort()).toEqual(['appointment', 'feedback', 'inquiry']); // 约定和咨询还没有进本体，整张都是多的
+    expect([...extra.keys()].sort()).toEqual(['appointment', 'feedback', 'inquiry']); // 咨询还没有进本体，整张都是多的
+    expect(extra.get('appointment')!.map((c) => [c.kind, c.kind === 'class' ? null : c.column]).sort()).toEqual([['derived', 'appointment_date'], ['inverse', 'customer_id'], ['property', 'created_at']]);
     // 这个库里只有几条反馈，看不出答复固定是四种。视图里的那三种也跟着看不到
-    expect([values.reference, values.found, values.extra]).toEqual([14, 7, []]);
+    expect([values.reference, values.found, values.extra]).toEqual([22, 7, []]);
     expect(values.missed.map((v) => [v.property, v.reason]).sort()).toEqual([
-      ...Array(3).fill(['answer', '最后的答复没有抽到']), ...Array(4).fill(['outcome', '平均一种取值不到 10 行，看不出是固定的几种']),
+      ...Array(3).fill(['answer', '最后的答复没有抽到']), ...Array(2).fill(['appointmentKind', '没有数据，看不到取值']), ...Array(6).fill(['declineReason', '没有数据，看不到取值']),
+      ...Array(4).fill(['outcome', '平均一种取值不到 10 行，看不出是固定的几种']),
     ]);
     expect([extraction.release, extraction.asOf, extraction.datasetAsOf]).toEqual([releaseId, AS_OF, AS_OF]);
   });

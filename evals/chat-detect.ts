@@ -10,22 +10,26 @@ export function unknownHanNumbers(text: string, sources: string[]): string[] {
   return [...new Set(numbersIn(arabic(text)).filter((n) => !known.has(n.keys[0]!)).map((n) => n.raw))];
 }
 
-/** 模型爱往话术里加、工具结果里没有的说法：和客户的关系，恭维，已经替客户办了什么，名额和时间紧，比较，把打进来的电话说成打出去的。 */
-const UNFOUNDED = new RegExp([
+/** 模型爱往话术里加、工具结果里没有的说法：和客户的关系，恭维，已经替客户办了什么，名额和时间紧，比较。 */
+const UNFOUNDED = [
   '老客户|老朋友|老用户|多年|长期以来|一直以来|一如既往|一直(?:支持|信任|信赖|关注|是我们)|长期(?:支持|信任|合作)|忠实',
   '优质的?客户|贵宾客户|尊贵|VIP|重要客户|高端客户|像您这样的|长辈客户|(?:珍视|看重|重视)的[^，。]{0,4}客户',
   '(?:给|为|帮)您(?:预留|保留|争取|申请|开通|留)了|已经(?:给|为|帮)您(?:预留|保留|争取|申请|开通)|(?:特意|特地|专门)(?:给|为|向)您(?!介绍|说|讲|提)',
   '(?:名额|额度)(?:有限|不多|紧张|快没)|数量有限|先到先得|机会难得|不要错过|别错过|抓紧|最后(?:几[天个]|一[天个]|机会|名额)|马上(?:就要)?(?:截止|结束)',
   '最(?:优惠|划算|合适|便宜)|(?:很|非常|特别|十分)划算|(?:很多|不少|许多)客户|大家都|卖得|热销',
-  '感谢您?的?接听|接听我们|(?:这次|今天)(?:给您)?(?:联系|致电|打电话|来电(?:是|特意|就是)?(?:特意)?想?(?:跟|和|给)您)',
-].join('|'), 'g');
+].join('|');
+/** 打进来的电话说成打出去的。 */
+const AS_IF_CALLED = '感谢您?的?接听|接听我们|(?:这次|今天)(?:给您)?(?:联系|致电|打电话|来电(?:是|特意|就是)?(?:特意)?想?(?:跟|和|给)您)';
+/** 主动联系时，上次谈过什么没有查到，只知道约好了。 */
+const LAST_TIME = '上次(?:和|跟|给|向)您(?!约)';
+const [INBOUND, OUTREACH] = [AS_IF_CALLED, LAST_TIME].map((more) => new RegExp(`${UNFOUNDED}|${more}`, 'g')) as [RegExp, RegExp];
 /** 同一小句里说了这些的，是在说不准、不能讲：“是否属于老客户”“没法比较哪个最划算”。 */
 const HEDGED = /是否|是不是|还是|不能|不要|不[作做]|没法|无法|没办法|(?<![特分区个级类])别/;
-/** said 是念给客户的话。 */
-export function unfounded(said: string[], results: string[]): string[] {
+/** said 是念给客户的话。outreach 是主动联系：电话本来就是打过去的。 */
+export function unfounded(said: string[], results: string[], outreach = false): string[] {
   const seen = results.join('\n');
   const found = said.flatMap((part) => part.split(/[，。；：！？“”\n]/))
-    .flatMap((clause) => (clause.match(UNFOUNDED) ?? []).filter((words) => !HEDGED.test(clause.replace(words, ''))));
+    .flatMap((clause) => (clause.match(outreach ? OUTREACH : INBOUND) ?? []).filter((words) => !HEDGED.test(clause.replace(words, ''))));
   return [...new Set(found)].filter((words) => !seen.includes(words));
 }
 

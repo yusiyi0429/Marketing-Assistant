@@ -9,20 +9,25 @@ import type { PropertyTerm } from '../semantic/vocabulary.ts';
 import { actionRule, type ActionRule } from './schema.ts';
 
 /** 要写进一列的值：写死的，或者提交的时候才知道的。part 是参数填的那个活动，现行口径的编号或版本。 */
-export type Value = { literal: Scalar } | { from: 'customer' | 'call' | 'today' } | { param: string; part?: 'rule' | 'version' };
+export type Value = { literal: Scalar } | { from: 'customer' | 'call' | 'today' | 'kind' } | { param: string; part?: 'rule' | 'version' };
 
 export type Choice = { code: string; label: string; comment: string | null };
-export type Param = { name: string; label: string; comment: string | null; optional: boolean } & ({ type: 'text' | 'campaign' } | { type: 'choice'; choices: Choice[] });
+/** retired 是 except 去掉的取值：不能再填，以前提交过的要说得出名字。 */
+export type Param = { name: string; label: string; comment: string | null; optional: boolean }
+  & ({ type: 'text' | 'campaign' | 'date' | 'time' | 'boolean' } | { type: 'choice'; choices: Choice[]; retired?: Choice[] });
 
 /** 一类对象存在哪张表，主键是哪一列。 */
 export type Target = { class: string; table: string; key: string };
-export type Effect = Target & { kind: 'update' | 'create'; set: { property: string; column: string; value: Value }[] };
+/** when 是填了哪个参数才写，不写就是总要写。 */
+export type Effect = Target & { kind: 'update' | 'create'; when?: string; set: { property: string; column: string; value: Value }[] };
 export type Requirement = { message: string } & ({ column: string; value: Scalar } | { oncePerCall: true });
 
 /** 检查过的动作。存成 actions.json，提交时照着做，不再查本体。 */
 export type Action = Pick<ActionRule, 'action' | 'label' | 'description'> & {
   /** 助手能不能提议。 */
   assistant: boolean;
+  /** 只在主动联系时用。不写就是两种谈话都能用。 */
+  kind?: 'outreach';
   on: Target;
   params: Param[];
   requires: Requirement[];
@@ -36,8 +41,22 @@ const RESERVED: Record<string, Reference> = {
   customer: { value: { from: 'customer' }, range: 'Customer' },
   call: { value: { from: 'call' }, range: 'xsd:string' },
   today: { value: { from: 'today' }, range: 'xsd:date' },
+  kind: { value: { from: 'kind' }, range: 'xsd:string', property: 'appointmentKind' },
 };
 const PARTS: Record<string, Reference['range']> = { rule: 'xsd:string', version: 'xsd:integer' };
+
+/** 直接写着类型的参数在本体里没有名字。word 是报错时怎么说。 */
+const PLAIN: Record<string, { type: 'text' | 'date' | 'time' | 'boolean'; range: string; word: string }> = {
+  string: { type: 'text', range: 'xsd:string', word: '文字' }, date: { type: 'date', range: 'xsd:date', word: '日期' },
+  time: { type: 'time', range: 'xsd:time', word: '时间' }, boolean: { type: 'boolean', range: 'xsd:boolean', word: '是否' },
+};
+const KNOWN_TYPES = Object.values(PLAIN);
+const RANGES: Record<Param['type'], string> = {
+  campaign: 'Campaign', choice: 'xsd:string', text: 'xsd:string', date: 'xsd:date', time: 'xsd:time', boolean: 'xsd:boolean',
+};
+/** 24 小时制。口径里没有按时刻判断的条件，所以不在 TYPES 里。 */
+export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const LITERALS: typeof TYPES = { ...TYPES, 'xsd:time': { name: 'HH:MM 格式的时间', accepts: (v) => TIME.test(String(v)), ordered: true } };
 
 /** files 是路径到全文，只看 actions/ 下的。以前的发布里没有动作，结果是空的。 */
 export function compileActions(files: Record<string, string>, semantics: Semantics): Action[] {
@@ -47,7 +66,7 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
   const said = (p: PropertyTerm) => `${p.name}（${p.label}）`;
 
   function compile(f: RuleFile<ActionRule>): Action | null {
-    const { action, label, description, assistant = false, on } = f.rule;
+    const { action, label, description, assistant = false, kind, on } = f.rule;
     const report = (path: Path, message: string): null => {
       problems.push({ file: f.file, ...f.locate(path), message });
       return null;
@@ -55,22 +74,28 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
     if (Object.hasOwn(QUERY_TOOLS, action)) report(['action'], `${action} 是查询工具的名字，换一个`);
     if (f.file !== `actions/${action}.yaml`) report(['action'], `文件名要和动作名相同，应当是 actions/${action}.yaml`);
 
-    const params = Object.entries(f.rule.params ?? {}).flatMap(([name, { type, label: own, optional = false }]): (Param & { property?: string })[] => {
+    const params = Object.entries(f.rule.params ?? {}).flatMap(([name, { type, label: own, optional = false, except = [] }]): (Param & { property?: string })[] => {
       const path = ['params', name];
       if (Object.hasOwn(RESERVED, name)) report(path, `${name} 是保留的名字，换一个`);
-      if (type === 'Campaign') return [{ name, type: 'campaign', label: own ?? labelOf(type), comment: null, optional }];
-      if (type === 'string') {
-        if (own === undefined) report(path, '文字参数在本体里没有名字，要写 label');
-        return [{ name, type: 'text', label: own ?? name, comment: null, optional }];
-      }
       const property = properties.get(type);
-      if (property?.kind !== 'data' || property.range !== 'xsd:string') {
-        report([...path, 'type'], `不认识 ${type}。可以写 string、Campaign，或者取值是文字的属性名`);
+      const known = enumValues.filter((e) => e.property === type).map(({ code, label, comment }) => ({ code, label, comment }));
+      if (except.length > 0 && known.length === 0) report([...path, 'except'], '只有取值固定的参数能去掉几个取值');
+      if (type === 'Campaign') return [{ name, type: 'campaign', label: own ?? labelOf(type), comment: null, optional }];
+      if (Object.hasOwn(PLAIN, type)) {
+        if (own === undefined) report(path, `${PLAIN[type]!.word}参数在本体里没有名字，要写 label`);
+        return [{ name, type: PLAIN[type]!.type, label: own ?? name, comment: null, optional }];
+      }
+      const plain = property?.kind === 'data' ? KNOWN_TYPES.find((t) => t.range === property.range) : undefined;
+      if (!property || !plain) {
+        report([...path, 'type'], `不认识 ${type}。可以写 ${Object.keys(PLAIN).join('、')}、Campaign，或者取值是${KNOWN_TYPES.map((t) => t.word).join('、')}的属性名`);
         return [];
       }
-      const choices = enumValues.filter((e) => e.property === type).map(({ code, label, comment }) => ({ code, label, comment }));
       const common = { name, property: type, label: own ?? property.label, comment: property.comment, optional };
-      return [choices.length > 0 ? { ...common, type: 'choice', choices } : { ...common, type: 'text' }];
+      if (known.length === 0) return [{ ...common, type: plain.type }];
+      for (const [i, code] of except.entries()) if (!known.some((c) => c.code === code)) report([...path, 'except', i], `没有 ${code} 这个取值，可以写 ${known.map((c) => c.code).join('、')}`);
+      const [choices, retired] = [known.filter((c) => !except.includes(c.code)), known.filter((c) => except.includes(c.code))];
+      if (choices.length === 0) report([...path, 'except'], '取值都去掉了，没有可以填的');
+      return [{ ...common, type: 'choice', choices, ...(retired.length > 0 && { retired }) }];
     });
 
     function reference(raw: string, path: Path): Reference | null {
@@ -79,12 +104,12 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
       if (part === undefined && Object.hasOwn(RESERVED, name)) return RESERVED[name]!;
       if (part === undefined && param) {
         const { type, property, optional } = param;
-        return { value: { param: name }, range: type === 'campaign' ? 'Campaign' : 'xsd:string', property, optional };
+        return { value: { param: name }, range: RANGES[type], property, optional };
       }
       if (param?.type === 'campaign' && Object.hasOwn(PARTS, part ?? '')) {
         return { value: { param: name, part: part as 'rule' | 'version' }, range: PARTS[part!]!, optional: param.optional };
       }
-      return report(path, `不认识 ${raw}。可以写 $customer、$call、$today、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version`);
+      return report(path, `不认识 ${raw}。可以写 ${Object.keys(RESERVED).map((r) => `$${r}`).join('、')}、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version`);
     }
 
     const constraintOn = (p: PropertyTerm) => semantics.constraints.find((c) => c.class === p.domain && c.property === p.name);
@@ -100,7 +125,7 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
 
     /** 写死的值，类型和取值对不对。 */
     function isAllowed(value: Scalar, property: PropertyTerm, path: Path): boolean {
-      const type = TYPES[property.range!];
+      const type = LITERALS[property.range!];
       const { oneOf = null, min = null, max = null } = constraintOn(property) ?? {};
       if (!type) report(path, `${said(property)}指向${labelOf(property.range!)}，不能写死，要写 $ 开头的引用`);
       else if (!type.accepts(value)) report(path, `${JSON.stringify(value)} 不对，要写${type.name}`);
@@ -110,7 +135,8 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
       return false;
     }
 
-    function assign(name: string, raw: Scalar, binding: TableBinding, path: Path): Effect['set'] {
+    /** given 是这一条写的时候一定填了的参数。 */
+    function assign(name: string, raw: Scalar, binding: TableBinding, path: Path, given?: string): Effect['set'] {
       const found = locate(name, binding, path);
       if (!found) return [];
       const { property, column } = found;
@@ -119,12 +145,13 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
       if (!from) return [];
       const isEnum = enumValues.some((e) => e.property === name);
       if (from.range !== property.range || (isEnum && from.property !== name)) report(path, `${raw} 和 ${said(property)}不是同一种值`);
-      if (from.optional && isRequired(property)) report(path, `${said(property)}是必填的，参数 ${raw} 却可以不填`);
+      const isGiven = 'param' in from.value && from.value.param === given;
+      if (from.optional && !isGiven && isRequired(property)) report(path, `${said(property)}是必填的，参数 ${raw} 却可以不填`);
       return [{ property: name, column, value: from.value }];
     }
 
-    /** 指向别的对象的也算必填：记录不知道是谁的，就没有用。 */
-    const isRequired = (p: PropertyTerm) => p.kind === 'object' || (constraintOn(p)?.required ?? false);
+    /** 约束里没有写的，指向别的对象的也算必填：记录不知道是谁的，就没有用。 */
+    const isRequired = (p: PropertyTerm) => constraintOn(p)?.required ?? p.kind === 'object';
 
     const bindingOf = (cls: string, path: Path): (TableBinding & { key: string }) | null => {
       const binding = semantics.bindings.find((b) => b.class === cls);
@@ -146,19 +173,24 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
     });
 
     const effects = f.rule.effects.flatMap((e, i): Effect[] => {
-      if ('update' in e) {
-        return [{ kind: 'update', ...targetOf(subject), set: Object.entries(e.update).flatMap(([name, raw]) => assign(name, raw, subject, ['effects', i, 'update', name])) }];
-      }
       const path = ['effects', i];
+      const when = e.when?.slice(1);
+      const awaited = params.find((p) => p.name === when);
+      if (when !== undefined && !awaited) report([...path, 'when'], `没有参数 ${when}`);
+      if (awaited && !awaited.optional) report([...path, 'when'], `参数 ${e.when} 总是要填的，不用写 when`);
+      const conditional = when === undefined ? {} : { when };
+      if ('update' in e) {
+        return [{ kind: 'update', ...targetOf(subject), ...conditional, set: Object.entries(e.update).flatMap(([name, raw]) => assign(name, raw, subject, [...path, 'update', name], when)) }];
+      }
       const binding = bindingOf(e.create, [...path, 'create']);
       if (!binding) return [];
       const own = [...properties.values()].filter((p) => p.domain === e.create && columnOf(binding, p.name) !== null);
       if (!own.some((p) => p.range === on)) report([...path, 'create'], `${e.create}（${labelOf(e.create)}）里没有写是哪位${labelOf(on)}的`);
       for (const p of own) if (isRequired(p) && !Object.hasOwn(e.set, p.name)) report([...path, 'set'], `缺 ${said(p)}，它是必填的`);
-      return [{ kind: 'create', ...targetOf(binding), set: Object.entries(e.set).flatMap(([name, raw]) => assign(name, raw, binding, [...path, 'set', name])) }];
+      return [{ kind: 'create', ...targetOf(binding), ...conditional, set: Object.entries(e.set).flatMap(([name, raw]) => assign(name, raw, binding, [...path, 'set', name], when)) }];
     });
 
-    return { action, label, description, assistant, on: targetOf(subject), params: params.map(({ property: _, ...p }) => p), requires, effects };
+    return { action, label, description, assistant, ...(kind && { kind }), on: targetOf(subject), params: params.map(({ property: _, ...p }) => p), requires, effects };
   }
 
   const own = Object.keys(files).filter((file) => file.startsWith('actions/')).sort();

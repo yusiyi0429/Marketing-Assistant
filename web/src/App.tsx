@@ -1,5 +1,5 @@
-// 坐席页面，见实施计划第 12.4 节。先签入；没有来电时等候，接通后变成这一通的工作台。
-import { useEffect, useState } from 'react';
+// 客户经理的页面，见实施计划第 12.4 节。先签入；没有在谈时看首页或一个活动的名单，开始谈以后变成这一位客户的工作台。
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LogOut } from 'lucide-react';
 import type { Health, Operator } from '../../src/api.ts';
 import { Avatar, AvatarFallback } from '#ui/avatar';
@@ -7,13 +7,21 @@ import { Button } from '#ui/button';
 import { useCall } from './call.ts';
 import { Desk } from './Desk.tsx';
 import { Header } from './Header.tsx';
+import { Home } from './Home.tsx';
 import { get, health } from './http.ts';
-import { Idle } from './Idle.tsx';
-import { Island, Unregistered } from './Phone.tsx';
+import { List } from './List.tsx';
+import { Dial, Island, Unregistered } from './Phone.tsx';
+import { campaignAt } from './places.ts';
 import { SignIn } from './SignIn.tsx';
 
+const NAME = '客户经理工作台';
 /** 签入的工号存在这里，刷新页面不用再选。 */
 const SIGNED_IN = 'operator';
+
+const onHash = (listener: () => void) => {
+  addEventListener('hashchange', listener);
+  return () => removeEventListener('hashchange', listener);
+};
 
 export function App() {
   const [operators, setOperators] = useState<Operator[] | null>(null);
@@ -32,33 +40,47 @@ export function App() {
   if (operator) return <Station operator={operator} onSignOut={signOut} />;
   return (
     <div className="flex min-h-dvh flex-col">
-      <Header name="坐席工作台" />
+      <Header name={NAME} />
       {(operators ?? trouble) !== null && <SignIn operators={operators ?? []} trouble={trouble} onPick={signIn} />}
     </div>
   );
 }
 
-/** 签入以后。换一位签入就从头来，前一位接过的来电不留在画面上。 */
+/** 签入以后。换一位签入就从头来，前一位谈过的不留在画面上。 */
 function Station({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
   const desk = useCall(operator);
-  const { call } = desk;
+  const { call, open } = desk;
+  const campaign = campaignAt(useSyncExternalStore(onHash, () => location.hash));
+  const queues = useRef(new Map<string, string[]>());
   const [state, setState] = useState<Health | null | undefined>(undefined);
-  // 打开页面和每次回到等来电时看一眼，发布可能换过
+  // 打开页面和每次谈完时看一眼，发布可能换过
   useEffect(() => { if (call === null) void health().then(setState); }, [call === null]);
-  useEffect(() => { document.title = call ? `${call.customerId} ${call.until === null ? '通话中' : '已完成'}` : '坐席工作台'; }, [call?.no, call?.until]);
+  const live = call?.until === null;
+  useEffect(() => { document.title = call ? `${call.customerId} ${live ? '谈话中' : '已结束'}` : NAME; }, [call?.no, live]);
+  // 接通没有要到结束才登记，所以谈到一半不让后退和刷新带走。看的是谈过的，后退就是回到来的地方
+  useEffect(() => {
+    if (call === null) return;
+    const here = location.hash;
+    const back = () => { if (!live) open(null); else if (location.hash !== here) location.hash = here; };
+    const ask = (e: BeforeUnloadEvent) => { if (live) e.preventDefault(); };
+    addEventListener('hashchange', back);
+    addEventListener('beforeunload', ask);
+    return () => { removeEventListener('hashchange', back); removeEventListener('beforeunload', ask); };
+  }, [call?.no, live]);
   const run = call?.cards ?? state;
   const who = <><Avatar size="sm"><AvatarFallback className="bg-primary text-primary-foreground">{operator.name[0]}</AvatarFallback></Avatar><span className="max-lg:hidden">{operator.name}</span></>;
   return (
-    <div className={`flex min-h-dvh flex-col ${call ? 'md:h-dvh' : ''}`}>
-      <Header name="坐席工作台" center={call && <Island call={call} desk={desk} />}>
+    <div className={`flex min-h-dvh flex-col ${call ?? campaign ? 'md:h-dvh' : ''}`}>
+      <Header name={NAME} center={call ? <Island call={call} desk={desk} /> : <Dial desk={desk} />} narrow={call ? 'alone' : 'below'}>
         {run?.release && <p className="mr-1 text-xs text-muted-foreground max-xl:hidden">基准日 {run.as_of} · 发布 {run.release}</p>}
-        {/* 通话中不能签出，先挂断 */}
-        {call ? <span className="flex h-9 items-center gap-2 px-1.5 text-sm font-medium max-sm:hidden">{who}</span>
+        {/* 谈话中不能签出，先结束 */}
+        {call ? <span className="flex h-9 items-center gap-2 px-1.5 text-sm font-medium">{who}</span>
           : <Button variant="ghost" className="gap-2 pl-1.5" aria-label={`${operator.name}，签出`} title="签出" onClick={onSignOut}>{who}<LogOut data-icon="inline-end" /></Button>}
       </Header>
-      {call?.until && call.unsaved.opt_out?.reason && <Unregistered what="谢绝营销" reason={call.unsaved.opt_out.reason} onRetry={() => void desk.retry('opt_out')} />}
-      {call?.untouched && <Unregistered what="电话触达" reason={call.untouched} onRetry={() => void desk.retouch()} />}
-      {call ? <Desk key={call.no} call={call} desk={desk} /> : <Idle state={state} desk={desk} />}
+      {call && !live && <Unregistered call={call} onRetry={(key) => void desk.retry(key)} />}
+      {call ? <Desk key={call.no} call={call} desk={desk} />
+        : campaign ? <List key={campaign} operator={operator} campaign={campaign} queues={queues} desk={desk} />
+          : <Home operator={operator} state={state} desk={desk} />}
     </div>
   );
 }

@@ -1,8 +1,9 @@
 // 量在线评估和证据查询的耗时，依次发出，不并发。用法：pnpm online:measure [--samples 500]
 import { parseArgs } from 'node:util';
 import { connect } from '../src/db/client.ts';
-import { campaignsFor, evidence, recommend } from '../src/engine/evaluate.ts';
+import { campaignsFor, evidence } from '../src/engine/evaluate.ts';
 import { activeRun } from '../src/engine/release.ts';
+import { recommend } from '../src/outreach/standing.ts';
 
 const { values } = parseArgs({ options: { samples: { type: 'string', default: '500' } } });
 const WARM_UP = 50; // 刚启动的 JVM 前几十次偏慢，不算在内

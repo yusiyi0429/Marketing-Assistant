@@ -69,7 +69,12 @@ export const condition: z.ZodType<Condition> = z.union([
 
 const version = z.int().positive();
 const subject = z.literal('Customer');
+const functionName = z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头');
+/** 引用一个函数，不和什么比。 */
+const reference = z.strictObject({ function: functionName, with: z.record(z.string(), scalar).optional() });
+export type Reference = z.infer<typeof reference>;
 
+/** order 是名单照哪个函数从大到小排，不影响圈到谁。可以不写。 */
 export const campaignRule = z.strictObject({
   rule: z.string().regex(/^R-\d+$/, '要写成 R-<数字>'),
   campaign: name,
@@ -77,13 +82,18 @@ export const campaignRule = z.strictObject({
   effective: z.strictObject({ from: z.iso.date(), to: z.iso.date() }),
   subject,
   when: group,
+  order: reference.optional(),
   source: z.strictObject({ doc: z.string().min(1), section: z.string().min(1) }),
 });
 export const segmentRule = z.strictObject({ segment: name, version, subject, when: group });
-/** layer 是策略管哪一种情况：适合，客户来问和主动联系都看；能联系，主动联系时才看。以前的发布没有写，两种情况都拦。 */
-export const policyRule = z.strictObject({ policy: name, applies_to: name, layer: z.enum(['suitability', 'contact']).optional(), version, subject, unless: group });
+/**
+ * layer 是策略管哪一种情况：适合，客户来问和主动联系都看；能联系，主动联系时才看。以前的发布没有写，两种情况都拦。
+ * waived_by 是什么情况下可以放过它。只有一种：客户自己约了时间，日子到了。
+ */
+export const policyRule = z.strictObject({
+  policy: name, applies_to: name, layer: z.enum(['suitability', 'contact']).optional(), waived_by: z.literal('appointment').optional(), version, subject, unless: group,
+});
 
-const functionName = z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头');
 export const call: z.ZodType<Call> = z.strictObject({ function: functionName, with: z.record(z.string(), scalar).optional(), ...comparison, quote })
   .refine(hasOneValue, ONE_VALUE);
 

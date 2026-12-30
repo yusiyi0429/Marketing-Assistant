@@ -49,6 +49,7 @@ const CLASSES: Record<string, string> = {
   MonthlyAsset: 'SELECT count(*) FROM asset_monthly',
   Feedback: 'SELECT count(*) FROM feedback',
   Answer: 'SELECT count(*) FROM last_answer',
+  Appointment: 'SELECT count(*) FROM appointment',
   ...Object.fromEntries(Object.entries(PRODUCT_CLASSES).map(([c, where]) => [c, `SELECT count(*) FROM product WHERE ${where}`])),
 };
 
@@ -81,6 +82,11 @@ const DATA_PROPERTIES: Record<string, string> = {
   declineReason: 'SELECT count(decline_reason), min(decline_reason), max(decline_reason) FROM feedback',
   answer: 'SELECT count(outcome), min(outcome), max(outcome) FROM last_answer',
   answerDate: 'SELECT count(feedback_date), min(feedback_date), max(feedback_date) FROM last_answer',
+  appointmentDate: 'SELECT count(appointment_date), min(appointment_date), max(appointment_date) FROM appointment',
+  appointmentTime: 'SELECT count(appointment_time), min(appointment_time), max(appointment_time) FROM appointment',
+  appointmentReason: 'SELECT count(reason), min(reason), max(reason) FROM appointment',
+  appointmentKind: 'SELECT count(kind), min(kind), max(kind) FROM appointment',
+  bookedIn: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM appointment',
 };
 const BOOLEAN_PROPERTIES: Record<string, string> = {
   marketingOptOut: 'SELECT count(*) FILTER (WHERE marketing_opt_out), count(*) FILTER (WHERE NOT marketing_opt_out) FROM customer',
@@ -99,6 +105,8 @@ const OBJECT_PROPERTIES: Record<string, string> = {
   aboutCampaign: 'SELECT count(*), count(DISTINCT campaign) FROM feedback',
   answerOf: 'SELECT count(*), count(DISTINCT customer_id) FROM last_answer',
   answerAbout: 'SELECT count(*), count(DISTINCT campaign) FROM last_answer',
+  appointmentOf: 'SELECT count(*), count(DISTINCT customer_id) FROM appointment',
+  appointmentAbout: 'SELECT count(campaign), count(DISTINCT campaign) FROM appointment',
 };
 
 describe('有绑定的类和属性', () => {

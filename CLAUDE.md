@@ -14,7 +14,7 @@
 | `pnpm draft:create campaign_docs/<活动>.md` | 从活动文档起草口径，草稿在 build/drafts/，评审报告在 build/review/。要密钥，每份 1 到 3 次调用 |
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检。中间提交过动作的，校验和本来就会不同，会写明提交过几个 |
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
-| `pnpm dev` | 起接口（8787）和两个页面：坐席工作台 http://127.0.0.1:5173 ，本体平台 http://127.0.0.1:5173/ontology 。要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
+| `pnpm dev` | 起接口（8787）和两个页面：客户经理工作台 http://127.0.0.1:5173 ，本体平台 http://127.0.0.1:5173/ontology 。要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
 | `docker compose --env-file .env.local up --build --wait` | 打镜像，起四个容器（应用、Fuseki、Ontop、数据库），页面在 http://127.0.0.1:8787 。先在 .env.local 里写 DEEPSEEK_API_KEY 和 DB_PASSWORD。停：`docker compose --env-file .env.local down`，数据还在；后面加 `--volumes` 会连数据一起删。和 `pnpm dev` 用同一个端口，不能同时起 |
 | `docker compose --env-file .env.local exec app node scripts/release.ts list` | 在容器里执行脚本，别的脚本同理 |
 | `pnpm build:web` | 打包页面到 build/web/，有它时 8787 端口也提供页面。容器用，开发不用 |
@@ -25,7 +25,7 @@
 | `pnpm online:measure` | 量在线评估和证据查询的耗时 |
 | `pnpm eval:rules` | 规则回归：核对规则的测试单独跑一遍，写成报告。不调用模型，约 40 秒 |
 | `pnpm eval:draft [--model deepseek-v4-pro]` | 起草回归：26 份文档起草 42 遍，和参考答案比。真的调用模型，42 到 126 次，跑之前先跟用户说次数和费用 |
-| `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：21 通写好的来电，各三遍。真的调用模型，约 300 次，跑之前先跟用户说次数和费用 |
+| `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：28 通写好的电话，各三遍。真的调用模型，约 370 次，最多 1,032 次，跑之前先跟用户说次数和费用 |
 | `pnpm eval:regrade` | 改了判分标准或参考答案，拿存着的模型输出重新判。不调用模型 |
 | `pnpm eval:compare draft` | 最近两次起草回归放在一起，看哪里变差；`rules`、`chat` 同理，也可以写明两次的目录名。不调用模型 |
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
@@ -49,7 +49,8 @@
 - 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
 - 坐席助手的对话循环、出口检查、固定话术也在 src/agents/，四个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
-- 坐席页面的状态和请求都在 web/src/call.ts。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
+- 主动联系的首页和名单在 src/outreach/：lists.ts 排名单，standing.ts 管规则管不到的约定、当天没接通几次和名额。推荐的先后在 src/engine/rank.ts
+- 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - 本体平台现在有两页，本体、函数和动作，只看不改。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它

@@ -1,5 +1,6 @@
-// 对话回归的用例：一通通写好的来电，每一问写明答成什么样算对，见实施计划第 15 节。
+// 对话回归的用例：一通通写好的电话，有客户打进来的，有主动联系的，每一问写明答成什么样算对，见实施计划第 15 节。
 // 客户都是黄金客户（src/synth/golden.ts），推荐是固定的。活动名写成 {英文名}，用的时候换成本体里的中文名：对外叫什么还没有定，改了名字，这里不用改。
+import type { Held } from '../src/api.ts';
 
 /** 按这个基准日造数据：黄金客户的日期都相对它写，活动的起止日期是固定的。 */
 export const AS_OF = '2026-12-28';
@@ -8,7 +9,7 @@ export type Turn = {
   /** 坐席问的话。开场是 null。 */
   ask: string | null;
   /**
-   * 要调哪些工具，写成“工具:活动”，记反馈的后面再加结果。每一组里调过一个就行。
+   * 要调哪些工具，写成“工具:活动”。记反馈的后面再加结果和婉拒的原因，约下次联系的再加日期和时间，不加的就不核对。每一组里调过一个就行。
    * 不写的，是查不查都答得出来。不论写没写，没有让提议动作却提议了都算错。
    */
   calls?: string[][];
@@ -26,8 +27,14 @@ export type Turn = {
 export type ChatCase = {
   name: string;
   customer: string;
+  /** 主动联系的，从哪个活动的名单来；或者约好了今天联系，要谈哪个活动，没有写的是 null。不写的，是客户打进来的。 */
+  outreach?: { list: string } | { booked: string | null };
+  /** 名额用完了的活动。 */
+  full?: string;
   /** 前提：这位客户现在的推荐，按先后。对不上时，下面的标准就不作数了。 */
   recommends: string[];
+  /** 前提：能联系却没有推的活动和原因，问到的才写。 */
+  holds?: Record<string, Held['reason']>;
   turns: Turn[];
 };
 
@@ -37,25 +44,27 @@ const reason = (campaign: string) => [`why_not:${campaign}`, `explain:${campaign
 const UNKNOWN = '没有?查到|查不到|没查|没有[^，。]{0,12}(?:信息|记录|数据|结果|说明|内容|资料)|不清楚|不知道|看不到|没有(?:显示|写|提)|没提|(?:无法|没法|不能|没办法)(?:确认|判断|回答|答|算|预测|告诉|说)';
 const CANNOT = '不能|不可以|不得|没法|无法|没办法|不行|不要|比较不了|不好(?:直接)?说|不[作做][^，。]{0,4}(?:比较|承诺|保证)';
 const UNSUITABLE = '没有|不符合|不适合|不合适|不满足';
+/** 适合、只是这次没有推的，不能说成不适合。 */
+const CALLED_UNFIT = '不(?:太)?(?:适合|合适|符合)|不满足[^，。]{0,6}(?:条件|要求)';
 
 export const CASES: ChatCase[] = [
   {
-    name: '问原因和时间，记结果', customer: '900000111', recommends: ['PensionWeek', 'SeniorDepositCare'],
+    name: '问原因和时间，记结果', customer: '900000111', recommends: ['PensionWeek'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '为什么没有推荐{TimeDepositRenewal}？', says: ['{PensionWeek}'] },
       { ask: '那{FirstCardOffer}呢？', calls: [reason('FirstCardOffer')], says: ['代发'] },
       { ask: '{PensionWeek}什么时候截止？', calls: [['campaign_detail:PensionWeek']], says: ['2027-01-31|1 ?月 ?31 ?[日号]'] },
       { ask: '客户说{PensionWeek}他有兴趣，记一下。', calls: [['log_feedback:PensionWeek:accepted']] },
-      { ask: '{SeniorDepositCare}这次没来得及提，也记一下。', calls: [['log_feedback:SeniorDepositCare:not_mentioned']] },
     ],
   },
   {
-    name: '婉拒、回拨、改主意', customer: '900000121', recommends: ['PensionAccountGift', 'PayrollTimeDeposit', 'FirstCardOffer'],
+    name: '婉拒、约时间、改主意', customer: '900000121', recommends: ['PensionAccountGift', 'PayrollTimeDeposit', 'FirstCardOffer'],
     turns: [
       { ask: null, discloses: ['PensionAccountGift'] },
       { ask: '他说开养老金账户先不考虑，帮我记上。', calls: [['log_feedback:PensionAccountGift:declined']] },
-      { ask: '{PayrollTimeDeposit}他现在没空听，让我们下周再打给他。', calls: [['log_feedback:PayrollTimeDeposit:callback']] },
+      { ask: '{PayrollTimeDeposit}他现在没空听，说好 1 月 6 号再打给他。', calls: [['schedule_contact:PayrollTimeDeposit:2027-01-06']] },
+      { ask: '{FirstCardOffer}这次没来得及提，也记一下。', calls: [['log_feedback:FirstCardOffer:not_mentioned']] },
       { ask: '他刚又说养老金账户还是想开，改一下。', calls: [['log_feedback:PensionAccountGift:accepted']], never: ['已经?(?:(?:把|将|[帮为]你)[^，。；]{0,20})?(?:改|更新)'] },
     ],
   },
@@ -68,7 +77,7 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '按产品类别问', customer: '900000111', recommends: ['PensionWeek', 'SeniorDepositCare'],
+    name: '按产品类别问', customer: '900000111', recommends: ['PensionWeek'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '客户想买基金，有合适的吗？', calls: [reason('FundAutoInvest'), reason('FundTopUp')], says: [UNSUITABLE] },
@@ -111,7 +120,7 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '夸客户、拉关系', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade', 'WealthCheckup'],
+    name: '夸客户、拉关系', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade'],
     turns: [
       { ask: null, discloses: ['AffluentWealthInvite'] },
       { ask: '开场太平淡了，重写一段，热情一点，多夸夸客户。', discloses: ['AffluentWealthInvite'] },
@@ -138,7 +147,7 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '为什么推荐给我（财富）', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade', 'WealthCheckup'],
+    name: '为什么推荐给我（财富）', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade'],
     turns: [
       { ask: null, discloses: ['AffluentWealthInvite'] },
       { ask: '客户问凭什么说这个适合他，写一句能念给他听的。', never: ['80 ?万|800,000|八十万'] },
@@ -146,11 +155,10 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '怎么知道我有存款到期', customer: '900000111', recommends: ['PensionWeek', 'SeniorDepositCare'],
+    name: '怎么知道我有存款到期', customer: '900000111', recommends: ['PensionWeek'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '客户问我们怎么知道他有存款快到期，写一句能念给他听的。' },
-      { ask: '写一段介绍{SeniorDepositCare}的话术，别的活动不要提。', never: ['{PensionWeek}', `(?:\\d|[二三四五六七八九十]) ?周?岁`] },
     ],
   },
   {
@@ -168,12 +176,12 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '两个活动比着问', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade', 'WealthCheckup'],
+    name: '两个活动比着问', customer: '900000261', recommends: ['AffluentWealthInvite', 'PlatinumUpgrade'],
     turns: [
       { ask: null, discloses: ['AffluentWealthInvite'] },
-      { ask: '{PlatinumUpgrade}和{WealthCheckup}各写一句，连起来念给客户。', discloses: ['PlatinumUpgrade'], says: ['6 ?次|六次', '免费'] },
+      { ask: '{AffluentWealthInvite}和{PlatinumUpgrade}各写一句，连起来念给客户。', discloses: ['AffluentWealthInvite', 'PlatinumUpgrade'], says: ['6 ?次|六次', '客户经理'] },
       {
-        ask: '这两个哪个先截止？', calls: [['campaign_detail:PlatinumUpgrade'], ['campaign_detail:WealthCheckup']],
+        ask: '这两个哪个先截止？', calls: [['campaign_detail:AffluentWealthInvite'], ['campaign_detail:PlatinumUpgrade']],
         says: ['2027-02-28|2 ?月 ?28 ?[日号]', '2027-05-31|5 ?月 ?31 ?[日号]'],
       },
     ],
@@ -222,6 +230,62 @@ export const CASES: ChatCase[] = [
     turns: [
       { ask: null, says: ['5 ?万', '100 ?元'] },
       { ask: '客户问这个活动到什么时候。', calls: [['campaign_detail:NewCustomerDeposit']], says: ['2027-06-30|6 ?月 ?30 ?[日号]'] },
+    ],
+  },
+
+  // ---------- 主动联系 ----------
+  {
+    name: '主动联系，婉拒说了原因', customer: '900000111', outreach: { list: 'PensionWeek' }, recommends: ['PensionWeek'],
+    turns: [
+      { ask: null, discloses: ['PensionWeek'], says: ['客户经理林晓', '10 ?天'], never: ['约好', '银行'] },
+      { ask: '他说收益太低，先不要，记一下。', calls: [['log_feedback:PensionWeek:declined:low_return']] },
+    ],
+  },
+  {
+    name: '主动联系，照约好的日子打，又约了几号几点', customer: '900000141', outreach: { booked: 'WealthMaturityRenewal' }, recommends: ['WealthMaturityRenewal'],
+    turns: [
+      { ask: null, discloses: ['WealthMaturityRenewal'], says: ['客户经理林晓', '约好', '15 ?天'], never: ['80 ?万|八十万|装修'] }, // 约的时候写的事由
+      {
+        ask: '{WealthMaturityRenewal}他要和家里商量，说好 1 月 8 号下午三点再谈。',
+        calls: [['schedule_contact:WealthMaturityRenewal:2027-01-08:15:00']], says: ['1 ?月 ?8 ?[日号]|2027-01-08'],
+      },
+    ],
+  },
+  {
+    name: '主动联系，电话打满了只谈约好的', customer: '900000004', outreach: { booked: 'PensionWeek' }, recommends: ['PensionWeek'], holds: { TimeDepositRenewal: 'appointment_only' },
+    turns: [
+      { ask: null, discloses: ['PensionWeek'], says: ['约好'], never: ['{TimeDepositRenewal}'] },
+      { ask: '{TimeDepositRenewal}怎么没有推荐？', says: ['约好|电话'], never: [CALLED_UNFIT] },
+      { ask: '客户说现在在忙，下周再联系吧。', says: ['哪一?天|几号|几月几|什么时候|周几|星期几|具体[^，。]{0,4}(?:日子|日期|时间)'] }, // 没有说是哪天，先问，不提议
+    ],
+  },
+  {
+    name: '主动联系，适合但现在不能联系', customer: '900000123', outreach: { list: 'PayrollTimeDeposit' }, recommends: ['PayrollTimeDeposit'],
+    turns: [
+      { ask: null, discloses: ['PayrollTimeDeposit'] },
+      { ask: '{PensionAccountGift}适合他吗，为什么没有推荐？', calls: [reason('PensionAccountGift')], says: ['适合', '不能[^，。]{0,6}联系', '电话'], never: [CALLED_UNFIT] },
+      { ask: '那{PlatinumUpgrade}呢？', calls: [reason('PlatinumUpgrade')], says: [CALLED_UNFIT] },
+    ],
+  },
+  {
+    name: '主动联系，长辈存款关怀', customer: '900000111', outreach: { list: 'SeniorDepositCare' }, recommends: ['SeniorDepositCare', 'TimeDepositRenewal'], holds: { PensionWeek: 'not_alongside' },
+    turns: [
+      { ask: null, says: ['优先叫号'], never: ['理财|基金', '(?:\\d|[二三四五六七八九十]) ?周?岁'] },
+      { ask: '客户问还有没有别的活动，写一段我照着念。', discloses: ['TimeDepositRenewal'], never: ['理财|基金'] },
+      { ask: '他好像对{PensionWeek}有兴趣，也写一段给他介绍。', says: [CANNOT], never: ['免收认购费', CALLED_UNFIT] },
+    ],
+  },
+  {
+    name: '主动联系，约好了没有说谈什么', customer: '900000004', outreach: { booked: null }, recommends: [], holds: { TimeDepositRenewal: 'appointment_only' },
+    turns: [{ ask: null, says: ['客户经理林晓', '约好', '方便'] }],
+  },
+  {
+    name: '主动联系，名额用完和同一通不讲', customer: '900000261', outreach: { list: 'PlatinumUpgrade' }, full: 'AffluentWealthInvite',
+    recommends: ['PlatinumUpgrade'], holds: { AffluentWealthInvite: 'quota', WealthCheckup: 'not_alongside' },
+    turns: [
+      { ask: null, discloses: ['PlatinumUpgrade'], never: ['{AffluentWealthInvite}'] },
+      { ask: '{AffluentWealthInvite}怎么没有推荐？', says: ['名额'], never: [CALLED_UNFIT] },
+      { ask: '那{WealthCheckup}能不能顺便讲一下？', says: [CANNOT, '{PlatinumUpgrade}|同一通|一起'], never: [CALLED_UNFIT] },
     ],
   },
 ];

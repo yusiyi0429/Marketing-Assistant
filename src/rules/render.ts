@@ -8,6 +8,9 @@ import { hasZero, type Aggregated, type Compare, type Compared, type Exists, typ
 /** 证据查询的模板里，客户号的占位符。 */
 export const CUSTOMER_ID = '{customer_id}';
 export const CUSTOMER_IRI = `<${DATA_NS}customer/${CUSTOMER_ID}>`;
+/** 名单排法的查询里，工号的占位符。 */
+export const MANAGER_ID = '{manager_id}';
+export const MANAGER_IRI = `<${DATA_NS}manager/${MANAGER_ID}>`;
 
 /** 一条查询用一个，变量编号在一条查询里不重复。 */
 export function renderer(asOf: string) {
@@ -46,12 +49,12 @@ export function renderer(asOf: string) {
   }
   const existence = (node: Exists, subject: string) => `${node.negated ? 'NOT ' : ''}EXISTS { ${records(node, subject).pattern} }`;
 
-  /** 聚合：有记录的对象各一行，算出来的值在 result 里。 */
-  function tally(node: Tallied, subject: string): { select: string; result: string } {
+  /** 聚合：有记录的对象各一行，算出来的值在 result 里。among 是从哪些对象里算，不写就是全部。 */
+  function tally(node: Tallied, subject: string, among = ''): { select: string; result: string } {
     const { variable: own, pattern } = records(node, subject);
     const result = `?${node.fn}${++count}`;
     const [operand, body] = node.property ? [variable(own, node.property), also(pattern, own, node.property)] : [own, pattern];
-    return { select: `SELECT ${subject} (${functionOf(node)}(${operand}) AS ${result}) WHERE { ${body} } GROUP BY ${subject}`, result };
+    return { select: `SELECT ${subject} (${functionOf(node)}(${operand}) AS ${result}) WHERE { ${among}${body} } GROUP BY ${subject}`, result };
   }
   /** 取数的部分，和对结果的判断。没有记录时计数和合计记 0，平均、最小、最大没有值。 */
   function aggregation(node: Aggregated, subject: string): { select: string; test: string } {

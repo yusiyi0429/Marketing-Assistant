@@ -1,0 +1,150 @@
+// 首页、活动的名单、名单里的一位，见实施计划第 16 节 M8。都只读，一次请求在同一个发布上算完。
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Client, Pool } from 'pg';
+import type { CallList, CampaignAtHand, Candidacy, Candidate, Home } from '../api.ts';
+import { DATA_NS } from '../config.ts';
+import { daysBetween } from '../dates.ts';
+import { evidence, onRun, type OnRun } from '../engine/evaluate.ts';
+import { devStack } from '../engine/processes.ts';
+import { Rejected } from '../rejected.ts';
+import { relationIn } from '../rules/generate.ts';
+import { formatNumber } from '../rules/readback.ts';
+import { MANAGER_ID } from '../rules/render.ts';
+import { assertOperator, ownCustomer } from '../session.ts';
+import { select, shorten } from '../sparql.ts';
+import { appointments, checksOf, MAX_MISSED, quotaLeft, type Appointment } from './standing.ts';
+
+const customerOf = (iri: string) => iri.slice(`${DATA_NS}customer/`.length);
+
+/** 名下能联系的客户，各能为哪些活动联系。约好的日子没到的、当天没接通满次数的已经去掉。 */
+type Reachable = Map<string, string[]>;
+async function reachable({ client, run }: OnRun, manager: string, pending: Appointment[]): Promise<Reachable> {
+  const { rows } = await client.query<{ customer: string }>(
+    `SELECT customer_id AS customer FROM contact JOIN customer USING (customer_id)
+     WHERE manager_id = $1 AND channel = 'phone' AND contact_date = $2 AND NOT connected GROUP BY customer_id HAVING count(*) >= $3`, [manager, run.asOf, MAX_MISSED]);
+  const barred = new Set([...rows.map((r) => r.customer), ...pending.filter((a) => a.date > run.asOf).map((a) => a.customer)]);
+  const found = await select(run.endpoint, `SELECT ?c ?k WHERE { ?c :managedBy <${DATA_NS}manager/${manager}> ; :${relationIn(run.campaigns, 'contactableFor')} ?k }`);
+  const byCustomer = Map.groupBy(found.map((r) => ({ customer: customerOf(r.c!), campaign: shorten(r.k!) })), (r) => r.customer);
+  return new Map([...byCustomer].filter(([customer]) => !barred.has(customer)).map(([customer, all]) => [customer, all.map((r) => r.campaign)]));
+}
+
+function atHand({ asOf, campaigns }: OnRun['run'], name: string, left: Map<string, number>): CampaignAtHand {
+  const { campaign, label, effective } = campaigns.find((c) => c.campaign === name)!;
+  return { campaign, label, valid_to: effective.to, days_left: daysBetween(asOf, effective.to), quota_left: left.get(name) ?? null };
+}
+
+/** 排法是一个函数的，名下的客户各算一遍。 */
+async function measures({ run }: OnRun, manager: string, name: string): Promise<Map<string, number>> {
+  if (!run.campaigns.find((c) => c.campaign === name)!.order) return new Map();
+  const query = readFileSync(join(run.directory, `${name}.order.rq`), 'utf8').replaceAll(MANAGER_ID, manager);
+  return new Map((await select(run.endpoint, query)).map((r) => [customerOf(r.c!), Number(r.value)]));
+}
+
+/** 有到期日的只有存款和理财。 */
+async function detailsOf(client: Client, asOf: string, customers: string[]) {
+  const { rows } = await client.query<{ customer: string; name: string | null; amount: number; matures: string; connected: number; missed: number }>(
+    `SELECT c.id::text AS customer, h.*, t.*
+     FROM unnest($1::bigint[]) c (id)
+     LEFT JOIN LATERAL (SELECT product_name AS name, amount::float8, maturity_date AS matures FROM holding JOIN product USING (product_id)
+                        WHERE customer_id = c.id AND maturity_date BETWEEN $2::date AND $2::date + 30 ORDER BY maturity_date, amount DESC, holding_id LIMIT 1) h ON true
+     CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE connected)::int AS connected, count(*) FILTER (WHERE NOT connected AND contact_date = $2::date)::int AS missed
+                         FROM contact WHERE customer_id = c.id AND channel = 'phone' AND contact_date > $2::date - 30 AND contact_date <= $2::date) t`, [customers, asOf]);
+  return rows;
+}
+
+/** 今天没接通过的放最后；30 天内有到期的在前，日子近的更前；再照活动的排法从大到小；都一样的按客户号。 */
+export const arrange = (candidates: Candidate[]): Candidate[] => candidates.toSorted((a, b) =>
+  Number(a.missed_today > 0) - Number(b.missed_today > 0)
+  || (a.maturing?.due_in ?? Infinity) - (b.maturing?.due_in ?? Infinity) // 两边都没有的得 NaN，接着往下比
+  || (b.measure ?? -Infinity) - (a.measure ?? -Infinity)
+  || Number(a.customer_id) - Number(b.customer_id));
+
+/** 一个活动的名单，排好了的。 */
+async function candidates(context: OnRun, manager: string, name: string, left: Map<string, number>): Promise<Candidate[]> {
+  if (left.get(name) === 0) return [];
+  const { client, run } = context;
+  const pending = await appointments(client, { manager });
+  const [reached, measured] = await Promise.all([reachable(context, manager, pending), measures(context, manager, name)]);
+  const listed = [...reached].filter(([, campaigns]) => campaigns.includes(name)).map(([customer]) => customer);
+  return arrange((await detailsOf(client, run.asOf, listed)).map((r) => ({
+    customer_id: r.customer, measure: measured.get(r.customer) ?? null,
+    maturing: r.name === null ? null : { name: r.name, amount: r.amount, due_in: daysBetween(run.asOf, r.matures) },
+    connected_calls: r.connected, missed_today: r.missed,
+    other_campaigns: reached.get(r.customer)!.filter((k) => k !== name && left.get(k) !== 0).length,
+  })));
+}
+
+/** 排在这里是因为什么，和 arrange 的先后一致。 */
+export function placeReason({ missed_today: missed, maturing, measure }: Candidate, order: CallList['order']): string {
+  const place = maturing ? `${maturing.name}${maturing.due_in === 0 ? '今天' : ` ${maturing.due_in} 天后`}到期，30 天内有到期的排在前面`
+    : order && measure !== null ? `${order.label} ${formatNumber(measure)}${order.unit === null ? '' : ` ${order.unit}`}，从大到小排` : '30 天内没有到期的，按客户号排';
+  return missed > 0 ? `今天没接通过 ${missed} 次，排在最后几位；${place}` : place;
+}
+
+export function outreach(pool: Pool, stack = devStack) {
+  /** 工号和活动都核对过，再做事。 */
+  const within = <T>(manager: string, work: (context: OnRun) => Promise<T>) => onRun(pool, stack, async (context) => {
+    await assertOperator(context.client, manager, 404);
+    return work(context);
+  });
+  const known = ({ run }: OnRun, name: string) => {
+    const campaign = run.campaigns.find((c) => c.campaign === name);
+    if (!campaign) throw new Rejected(404, `没有 ${name} 这个活动`);
+    return campaign;
+  };
+
+  return {
+    /** 签入以后看到的：约好今天联系的，和手上的活动。 */
+    home: (manager: string): Promise<Home> => within(manager, async (context) => {
+      const { client, run } = context;
+      const pending = await appointments(client, { manager });
+      const left = await quotaLeft(client, run);
+      const reached = [...(await reachable(context, manager, pending)).values()];
+      const { rows: answered } = await client.query<{ campaign: string; customers: number }>(
+        `SELECT campaign, count(*)::int AS customers FROM last_answer JOIN customer USING (customer_id) WHERE manager_id = $1 GROUP BY campaign`, [manager]);
+      const due = pending.filter((a) => a.date <= run.asOf);
+      const missed = await detailsOf(client, run.asOf, due.map((a) => a.customer));
+      return {
+        release: run.releaseId, as_of: run.asOf,
+        appointments: due.filter((a) => missed.find((r) => r.customer === a.customer)!.missed < MAX_MISSED)
+          .toSorted((a, b) => a.date.localeCompare(b.date) || (a.time ?? '24:00').localeCompare(b.time ?? '24:00') || Number(a.customer) - Number(b.customer))
+          .map(({ customer, date, time, reason, campaign, kind }) => ({
+            customer_id: customer, date, days_over: daysBetween(date, run.asOf), time, reason, kind,
+            campaign: campaign === null ? null : { name: campaign, label: run.campaigns.find((c) => c.campaign === campaign)?.label ?? campaign },
+          })),
+        campaigns: run.campaigns.filter((c) => c.inEffect && left.get(c.campaign) !== 0)
+          .map(({ campaign }) => ({
+            ...atHand(run, campaign, left), contacted: answered.find((a) => a.campaign === campaign)?.customers ?? 0,
+            contactable: reached.filter((campaigns) => campaigns.includes(campaign)).length,
+          }))
+          .toSorted((a, b) => a.days_left - b.days_left || (a.campaign < b.campaign ? -1 : 1)),
+      };
+    }),
+
+    /** 一个活动名下还能联系的客户。 */
+    list: (manager: string, name: string): Promise<CallList> => within(manager, async (context) => {
+      const { client, run } = context;
+      const { order = null } = known(context, name);
+      const left = await quotaLeft(client, run);
+      return { release: run.releaseId, as_of: run.asOf, ...atHand(run, name, left), order, customers: await candidates(context, manager, name, left) };
+    }),
+
+    /** 名单里的一位：为什么适合，为什么排在这里，核对了什么。已经离开名单的也看得到是因为什么。 */
+    candidate: (manager: string, name: string, customerId: string): Promise<Candidacy> => within(manager, async (context) => {
+      const { client, run } = context;
+      const { order = null } = known(context, name);
+      const customer = await ownCustomer(client, customerId, manager);
+      const [appointment] = await appointments(client, { customer });
+      const left = await quotaLeft(client, run);
+      const [about] = await detailsOf(client, run.asOf, [customer]);
+      const [listed, explained] = await Promise.all([candidates(context, manager, name, left), evidence(run, customer, name)]);
+      const at = listed.findIndex((c) => c.customer_id === customer);
+      return {
+        release: run.releaseId, as_of: run.asOf, customer_id: customer, ...explained,
+        checks: checksOf(run.asOf, { appointment, missed: about!.missed, left: left.get(name) }),
+        place: at < 0 ? null : { rank: at + 1, of: listed.length, reason: placeReason(listed[at]!, order) },
+      };
+    }),
+  };
+}

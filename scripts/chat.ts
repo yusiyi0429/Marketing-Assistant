@@ -2,6 +2,7 @@
 // 用法：pnpm chat <客户号> [工号，不写是 1001]，也可以从管道进问题：echo '为什么没有推荐财富体检？' | pnpm chat <客户号>
 import { createInterface } from 'node:readline';
 import { assistant } from '../src/agents/assistant.ts';
+import { heldBy } from '../src/agents/fixed-reply.ts';
 import { FIXED_REASONS, type Reply } from '../src/api.ts';
 import { openPool } from '../src/db/client.ts';
 import { recordCall } from '../src/llm/calls.ts';
@@ -27,7 +28,7 @@ try {
   const { recommendation_id: id, items, suppressed, as_of: asOf, release } = await tools.call(session, 'recommend', {});
   console.log(`会话 ${session.id}，推荐 ${id}，发布 ${release}，基准日 ${asOf}`);
   for (const item of items) console.log(`${item.rank}. ${item.label}：${item.conditions.map((c) => c.shown ?? '没有数据').join('，')}`);
-  for (const s of suppressed) console.log(`适合但不推：${s.label}，${s.reason === 'top_n' ? '名额满了' : `和${s.by}一次只推一个`}`);
+  for (const s of suppressed) console.log(`能联系但不推：${s.label}，${heldBy(s)}`);
   let last = await open(session);
   print(last);
 

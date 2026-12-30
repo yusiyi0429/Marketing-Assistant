@@ -32,7 +32,7 @@ const COLUMNS = `
   ORDER BY c.relname, a.attnum`;
 
 const TYPES: Record<string, string> = {
-  date: 'xsd:date', boolean: 'xsd:boolean', smallint: 'xsd:integer', integer: 'xsd:integer', bigint: 'xsd:integer',
+  date: 'xsd:date', 'time without time zone': 'xsd:time', boolean: 'xsd:boolean', smallint: 'xsd:integer', integer: 'xsd:integer', bigint: 'xsd:integer',
   numeric: 'xsd:decimal', real: 'xsd:decimal', 'double precision': 'xsd:decimal',
   text: 'xsd:string', 'character varying': 'xsd:string', character: 'xsd:string', uuid: 'xsd:string',
   'timestamp without time zone': 'xsd:dateTime', 'timestamp with time zone': 'xsd:dateTime',

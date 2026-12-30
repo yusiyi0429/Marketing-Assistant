@@ -26,7 +26,7 @@ export type Definitions = {
   view: Omit<Ontology, 'release' | 'as_of' | 'classes'> & { classes: Omit<OntologyClass, 'count'>[] };
 };
 
-const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
+const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
 
 /** 一条条件用到的类、属性、关系。客群连同它的定义一起算。 */
 export function* termsIn(node: Node): Generator<string> {
@@ -172,7 +172,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
   /** 一项要写的值，说成中文。 */
   function saidValue(value: Value, property: PropertyTerm, action: Action): string {
     if ('literal' in value) return typeof value.literal === 'boolean' ? (value.literal ? '是' : '否') : labelOf(property, value.literal, enumValues);
-    if ('from' in value) return { customer: '这位客户', call: '这通来电', today: '基准日' }[value.from];
+    if ('from' in value) return { customer: '这位客户', call: '这次谈话', today: '基准日', kind: '这次谈话是哪一种' }[value.from];
     const { label } = action.params.find((p) => p.name === value.param)!;
     return value.part === undefined ? label : `${label}的口径${value.part === 'rule' ? '编号' : '版本'}`;
   }
@@ -228,9 +228,9 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       actions: actions.map((a) => ({
         name: a.action, label: a.label, comment: a.description, assistant: a.assistant, definition: whole(files, `actions/${a.action}.yaml`),
         params: a.params.map((p) => ({ label: p.label, optional: p.optional, choices: p.type === 'choice' ? p.choices.map((c) => c.label) : [] })),
-        requires: a.requires.map((r) => r.message),
+        requires: [...(a.kind ? ['不是主动联系'] : []), ...a.requires.map((r) => r.message)],
         writes: a.effects.map((e) => ({
-          kind: e.kind, class: e.class,
+          kind: e.kind, class: e.class, when: a.params.find((p) => p.name === e.when)?.label ?? null,
           set: e.set.map(({ property, column, value }) => ({ property, column: `${e.table}.${column}`, value: saidValue(value, properties.get(property)!, a) })),
         })),
         // 新增一条记录，读这类记录的都算；改一个属性，只算读这个属性的

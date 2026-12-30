@@ -1,7 +1,7 @@
 // 数据质量检查：把 shapes.ttl 的约束按绑定转成对业务表的 SQL，外加一条“产品类名必须在本体里”。
 import type { Client } from 'pg';
 import { escapeIdentifier, escapeLiteral } from 'pg';
-import type { TableBinding } from '../semantic/bindings.ts';
+import { columnOf, type TableBinding } from '../semantic/bindings.ts';
 import type { Constraint } from '../semantic/constraints.ts';
 import type { Vocabulary } from '../semantic/vocabulary.ts';
 
@@ -27,7 +27,7 @@ function plan(bindings: TableBinding[], constraints: Constraint[], vocabulary: V
   for (const c of constraints) {
     const name = `${c.class}.${c.property}`;
     const binding = bindings.find((b) => b.class === c.class);
-    const raw = binding?.columns.get(c.property);
+    const raw = binding && columnOf(binding, c.property);
     // 约束写了却查不了，比不写更糟：会让人以为查过了
     if (!binding || !raw) throw new Error(`shapes.ttl 约束了 ${name}，但 mapping.ttl 里没有它的绑定`);
     const column = escapeIdentifier(raw);

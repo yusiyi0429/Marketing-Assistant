@@ -287,7 +287,7 @@ const FORMS: Form[] = [
     unless(is('marketingOptOut', '=', true), exists('hasAnswer', aboutThis, ...answeredIn(90)), is('age', '<', 18), named('connected_calls', { days: 30 }, '>=', 2)),
     `NOT c.marketing_opt_out AND NOT ${answers(RECENT)} AND ${AGE} >= 18 AND ${answeredCalls(30)} < 2`,
   ],
-  ['有回拨', when(exists('hasAnswer', is('answer', '=', 'callback'))), answers("a.outcome = 'callback'", 'true')],
+  ['有约时间', when(exists('hasAnswer', is('answer', '=', 'callback'))), answers("a.outcome = 'callback'", 'true')],
   [
     '近 90 天内有答复的活动为理财类活动的采纳或婉拒', when(exists('hasAnswer', { path: 'answerAbout', is_a: 'WealthCampaign' }, ...answeredIn(90))),
     answers(RECENT, "f.campaign = 'PensionWeek'"),

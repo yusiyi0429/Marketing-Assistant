@@ -55,11 +55,25 @@ describe('图怎么摆', () => {
     }
   });
 
+  test('说法不压着别的线，不然看不出说的是哪一条', () => {
+    /** 线上隔一小段取一点。直线的两个控制点就在线上。 */
+    const pointsOf = (path: string) => {
+      const n = path.match(/-?[\d.]+/g)!.map(Number);
+      const [a, b, c, d] = n.length === 4 ? [n.slice(0, 2), n.slice(0, 2), n.slice(2), n.slice(2)] : [0, 2, 4, 6].map((i) => n.slice(i, i + 2));
+      const on = (t: number, k: 0 | 1) => (1 - t) ** 3 * a![k]! + 3 * (1 - t) ** 2 * t * b![k]! + 3 * (1 - t) * t ** 2 * c![k]! + t ** 3 * d![k]!;
+      return Array.from({ length: 101 }, (_, i) => [on(i / 100, 0), on(i / 100, 1)] as const);
+    };
+    for (const [width, height] of SIZES.filter(([w]) => w >= 920)) {
+      const layout = layoutOf(ontology, width, height);
+      expect(labelsOf(layout).flatMap((l) => layout.lines.filter((line) => line.relation !== l.name && pointsOf(line.path).some(([x, y]) => x > l.left && x < l.right && y > l.top && y < l.bottom)).map((line) => `${l.name} 压着 ${line.relation}`)), `${width}×${height}`).toEqual([]);
+    }
+  });
+
   test('一个类、一条关系都不少。一列有正反两个说法的只画一条', () => {
     const { subject, segments, records, trees, lines } = layoutOf(ontology, 984, 804);
     const placed = [subject.name, ...segments.map((s) => s.name), ...records.map((r) => r.name), ...trees.flatMap((t) => [t.name, ...t.rows.map((r) => r.name)])];
     expect(placed.sort()).toEqual(ontology.classes.map((c) => c.name).sort());
-    expect(lines.map((l) => l.relation).sort()).toEqual(['aboutCampaign', 'answerAbout', 'appliesTo', 'contactableFor', 'feedbackOf', 'hasAnswer', 'hasContact', 'hasMonthlyAsset', 'hasTransaction', 'holds', 'managedBy', 'ofProduct', 'suitableFor']);
+    expect(lines.map((l) => l.relation).sort()).toEqual(['aboutCampaign', 'answerAbout', 'appliesTo', 'appointmentAbout', 'appointmentOf', 'contactableFor', 'feedbackOf', 'hasAnswer', 'hasContact', 'hasMonthlyAsset', 'hasTransaction', 'holds', 'managedBy', 'ofProduct', 'suitableFor']);
     expect(trees.map((t) => t.rows.map((r) => [r.name, r.depth]).slice(0, 4))).toEqual([
       [['DemandDeposit', 0], ['TimeDeposit', 0], ['LumpSumDeposit', 1], ['InstallmentDeposit', 1]], [['WealthCampaign', 0], ['PensionCampaign', 1], ['FundCampaign', 1], ['DepositCampaign', 0]],
     ]);
@@ -75,7 +89,7 @@ describe('搜索', () => {
     expect(found('Holding')[0]).toEqual(['持有记录', '类', 'Holding']);
     expect(found('转账')).toEqual([['转账', '交易种类的取值', null]]);
     expect(found('R-12')).toEqual([['养老理财体验周', '活动', 'R-12']]);
-    expect(found('电话触达').map(([label]) => label)).toEqual(['近 N 天电话触达次数', '登记电话触达']);
+    expect(found('登记').map(([label]) => label)).toEqual(['登记联系', '登记谢绝营销']);
     expect(search(entries, '转账')[0]!.href).toBe('#/kind');
   });
 

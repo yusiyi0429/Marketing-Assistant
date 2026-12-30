@@ -1,9 +1,10 @@
-// 电话。没有来电时是页面中间的号码框，接通后缩成顶上的通话条，是同一个东西。
+// 页头中间那一块：没有在谈时输入客户号，开始谈以后变成这次谈话，是同一个东西。
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Phone, PhoneOff, RotateCw } from 'lucide-react';
+import { ArrowRight, PhoneMissed, RotateCw, UserRound } from 'lucide-react';
 import { Button } from '#ui/button';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '#ui/input-group';
-import type { Call, Desk } from './call.ts';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '#ui/input-group';
+import { Kbd } from '#ui/kbd';
+import { canMiss, unregisteredIn, type Call, type Desk } from './call.ts';
 import { clock } from './format.ts';
 
 /** 上一个消失时的位置、大小和颜色。 */
@@ -32,51 +33,73 @@ function useMorph() {
   return ref;
 }
 
-export function Dial({ desk: { connecting, refused, answer }, trouble }: { desk: Desk; trouble: string | null }) {
+/** 斜杠跳到输入框，手不离键盘。中文输入法下这个键出来的是顿号，所以看的是键位。 */
+export function useSlash() {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const jump = (e: KeyboardEvent) => {
+      if (e.code !== 'Slash' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.target instanceof Element && e.target.matches('input, textarea'))) return;
+      e.preventDefault();
+      input.current?.focus();
+    };
+    addEventListener('keydown', jump);
+    return () => removeEventListener('keydown', jump);
+  }, []);
+  return input;
+}
+
+/** 客户来问的，输入客户号就开始谈。 */
+export function Dial({ desk: { connecting, start } }: { desk: Desk }) {
   const [customerId, setCustomerId] = useState('');
+  const [refused, setRefused] = useState<string | null>(null);
+  const input = useSlash();
   const box = useMorph();
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    void answer(customerId);
+    setRefused(null);
+    setRefused(await start(customerId, { from: 'typed' }));
   };
-  const problem = refused ?? trouble;
   return (
-    <form onSubmit={submit} className="relative w-full max-w-md">
-      {problem === null && [0, 1.5, 3].map((delay) => <span key={delay} style={{ animationDelay: `${delay}s` }} className="pointer-events-none absolute inset-x-0 top-0 h-16 animate-wait rounded-full outline outline-foreground/15" />)}
-      <InputGroup ref={box} className={`relative h-16 rounded-full bg-card pl-3 shadow-xl shadow-shade/8 dark:bg-card ${refused === null ? '' : 'animate-shake'}`}>
-        <InputGroupAddon><Phone className={`size-5 ${connecting === null ? '' : 'animate-ring'}`} /></InputGroupAddon>
-        <InputGroupInput id="customer" className="h-full text-lg md:text-lg" value={customerId} onChange={(e) => setCustomerId(e.target.value.replace(/\D/g, '').slice(0, 18))}
-          aria-label="客户号" placeholder="客户号" autoFocus required inputMode="numeric" autoComplete="off"
-          aria-invalid={refused !== null} aria-describedby="refused" />
-        <InputGroupAddon align="inline-end" className="pr-2"><Button type="submit" variant="brand" size="xl" className="rounded-full" aria-disabled={connecting !== null}>接听</Button></InputGroupAddon>
+    <form onSubmit={(e) => void submit(e)} className="relative">
+      <InputGroup ref={box} className={`h-12 rounded-full bg-card pl-1.5 shadow-lg shadow-shade/6 sm:w-72 dark:bg-card ${refused === null ? '' : 'animate-shake'}`}>
+        <InputGroupAddon><UserRound /></InputGroupAddon>
+        <InputGroupInput ref={input} id="customer" className="h-full text-base md:text-base" value={customerId} onChange={(e) => { setCustomerId(e.target.value.replace(/\D/g, '').slice(0, 18)); setRefused(null); }}
+          aria-label="客户号" placeholder="客户号" required inputMode="numeric" autoComplete="off" aria-invalid={refused !== null} aria-describedby="refused" />
+        <InputGroupAddon align="inline-end" className="pr-2.5">
+          <Kbd className="group-focus-within/input-group:hidden max-md:hidden">/</Kbd>
+          <InputGroupButton type="submit" variant="default" size="icon-sm" className="size-9 rounded-full" aria-label="开始谈" aria-disabled={connecting !== null}><ArrowRight /></InputGroupButton>
+        </InputGroupAddon>
       </InputGroup>
-      <p id="refused" role="alert" className="mt-3 min-h-5 text-center text-sm text-destructive">{problem}</p>
+      <p id="refused" role="alert" className={refused === null ? 'sr-only' : 'absolute top-full left-1/2 z-10 mt-2 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-in rounded-full bg-card px-4 py-2 text-sm text-destructive shadow-lg shadow-shade/10 duration-300 fade-in slide-in-from-top-1'}>{refused}</p>
     </form>
   );
 }
 
-/** 唯一能挂断的地方。结果都记了，挂断就亮起来。 */
+/** 唯一能结束的地方。答复都记了，结束就亮起来。 */
 export function Island({ call, desk }: { call: Call; desk: Desk }) {
-  const { customerId, since, until, cards, outcomes } = call;
-  const done = cards.items.every(({ campaign }) => outcomes[campaign] !== undefined);
+  const { customerId, since, until, cards, answers } = call;
+  const done = cards.items.length > 0 && cards.items.every(({ campaign }) => answers[campaign] !== undefined);
   const box = useMorph();
   return (
     <div ref={box} className="flex h-12 items-center gap-3 rounded-full bg-island pr-1.5 pl-5 text-island-foreground shadow-xl shadow-shade/15 *:animate-in *:duration-500 *:fade-in">
       <h1 className="font-medium">{customerId}</h1>
       <Timer since={since} until={until} />
-      {until === null
-        ? <Button variant={done ? 'brand' : 'island'} className="ml-auto shadow-none" onClick={() => void desk.hangUp()}><PhoneOff data-icon="inline-start" />挂断</Button>
-        : <Button variant="island" className="ml-auto" onClick={() => desk.open(null)}>关闭</Button>}
+      <span className="ml-auto flex gap-1.5">
+        {canMiss(call) && <Button variant="island" onClick={() => void desk.miss()}><PhoneMissed data-icon="inline-start" />没接通</Button>}
+        {until === null
+          ? <Button variant={done ? 'brand' : 'island'} className="shadow-none" onClick={() => void desk.end()}>结束</Button>
+          : <Button variant="island" onClick={() => desk.open(null)}>返回</Button>}
+      </span>
     </div>
   );
 }
 
-/** 挂断以后还没有登记成的，在通话条下面说一声。 */
-export const Unregistered = ({ what, reason, onRetry }: { what: string; reason: string; onRetry: () => void }) => (
-  <p role="alert" className="mx-4 mb-4 flex max-w-xl animate-in items-center gap-3 self-center rounded-3xl bg-card py-1.5 pr-1.5 pl-4 text-sm text-destructive shadow-lg shadow-shade/8 duration-300 fade-in slide-in-from-top-2">
-    {what}没有登记：{reason}<Button variant="secondary" size="sm" onClick={onRetry}><RotateCw data-icon="inline-start" />重试</Button>
+/** 结束以后还没有登记成的，在页头下面说一声。 */
+export const Unregistered = ({ call, onRetry }: { call: Call; onRetry: (key: string) => void }) => unregisteredIn(call).map(({ key, what, reason }) => (
+  <p key={key} role="alert" className="mx-4 mb-4 flex max-w-xl animate-in items-center gap-3 self-center rounded-3xl bg-card py-1.5 pr-1.5 pl-4 text-sm text-destructive shadow-lg shadow-shade/8 duration-300 fade-in slide-in-from-top-2">
+    {what}没有登记：{reason}<Button variant="secondary" size="sm" onClick={() => onRetry(key)}><RotateCw data-icon="inline-start" />重试</Button>
   </p>
-);
+));
 
 function Timer({ since, until }: { since: number; until: number | null }) {
   const [now, setNow] = useState(since);
@@ -84,5 +107,5 @@ function Timer({ since, until }: { since: number; until: number | null }) {
     const timer = setInterval(() => setNow(performance.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return <span className="min-w-11 text-island-foreground/65" role="timer" aria-label="通话时长">{clock(Math.max(0, Math.floor(((until ?? now) - since) / 1000)))}</span>;
+  return <span className="min-w-11 text-island-foreground/65" role="timer" aria-label="谈话时长">{clock(Math.max(0, Math.floor(((until ?? now) - since) / 1000)))}</span>;
 }

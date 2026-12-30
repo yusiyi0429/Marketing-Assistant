@@ -7,9 +7,10 @@ import { stringify } from 'yaml';
 import { BUILD_DIR } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
-import { campaignsFor, evidence, explain, recommend } from '../../src/engine/evaluate.ts';
+import { campaignsFor, evidence, explain } from '../../src/engine/evaluate.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun, type ActiveRun } from '../../src/engine/release.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate as generateRules } from '../../src/rules/generate.ts';
 import { checkHealth } from '../../src/rules/health.ts';
@@ -214,18 +215,22 @@ describe('推荐', () => {
   test('按优先级排，同一个互斥组只留一个，每个都带证据', async () => {
     const { asOf, release, items, suppressed } = await recommend(db, '900000111', 3, stack);
     expect({ asOf, release }).toEqual({ asOf: AS_OF, release: releaseId });
-    expect(items.map((i) => [i.rank, i.campaign, i.contactable])).toEqual([[1, 'PensionWeek', true], [2, 'SeniorDepositCare', true]]);
+    expect(items.map((i) => [i.rank, i.campaign, i.contactable])).toEqual([[1, 'PensionWeek', true]]);
     expect(items[0]!.conditions[1]).toEqual({
       id: 'R-12.2', layer: 'eligibility', text: '属于临期定存客户（持有 0 至 30 天内到期的定期存款）', status: 'met',
       shown: '1 笔，最近一笔 10 天后到期', source: 'campaign_docs/pension_week.md 二、目标客群',
     });
-    expect(suppressed).toEqual([{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: 'PensionWeek' }]);
+    expect(suppressed).toEqual([
+      { campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: 'PensionWeek' },
+      { campaign: 'SeniorDepositCare', label: '长辈存款关怀', reason: 'not_alongside', by: 'PensionWeek' },
+    ]);
+    expect((await recommend(db, '900000121', 3, stack)).items.map((i) => [i.rank, i.campaign])).toEqual([[1, 'PensionAccountGift'], [2, 'PayrollTimeDeposit'], [3, 'FirstCardOffer']]);
   });
 
   test('只取一个时，其余的说明是名额满了', async () => {
-    const { items, suppressed } = await recommend(db, '900000111', 1, stack);
-    expect(items.map((i) => i.campaign)).toEqual(['PensionWeek']);
-    expect(suppressed.map((s) => [s.campaign, s.reason])).toEqual([['TimeDepositRenewal', 'exclusive_group'], ['SeniorDepositCare', 'top_n']]);
+    const { items, suppressed } = await recommend(db, '900000121', 1, stack);
+    expect(items.map((i) => i.campaign)).toEqual(['PensionAccountGift']);
+    expect(suppressed.map((s) => [s.campaign, s.reason])).toEqual([['PayrollTimeDeposit', 'top_n'], ['FirstCardOffer', 'top_n']]);
   });
 
   test('没有这位客户时什么都不推；客户号不是数字、活动不存在时报错', async () => {
@@ -346,7 +351,7 @@ describe('发布和切换', () => {
   test('以前的发布没有函数，汇总直接写在口径里：照样切得过去，圈出的人相同', async () => {
     const older = await saveRelease('older', (files) => {
       const { campaigns, segments, policies } = parseRules(files);
-      for (const { file, rule } of [...campaigns, ...segments, ...policies]) files[file] = stringify(rule);
+      for (const { file, rule } of [...campaigns, ...segments, ...policies]) files[file] = stringify({ ...rule, order: undefined }); // 也没有名单的排法
       for (const path of Object.keys(files)) if (path.startsWith('functions/')) delete files[path];
       expect(files['rules/policies/wealth_campaign.yaml']).toContain('link: hasContact');
     });
@@ -363,7 +368,7 @@ describe('发布和切换', () => {
         into.rule.unless = { any: [...(from.rule.unless as { any: [] }).any, ...(into.rule.unless as { any: [] }).any] };
         delete files[from.file];
       }
-      for (const { file, rule: { layer: _, ...rule } } of [wealth!, card!, others.DepositContactPolicy!, others.CampaignContactPolicy!]) files[file] = stringify(rule);
+      for (const { file, rule: { layer: _, waived_by: __, ...rule } } of [wealth!, card!, others.DepositContactPolicy!, others.CampaignContactPolicy!]) files[file] = stringify(rule);
       for (const [path, block] of [['ontology/campaigns.ttl', /^:(Wealth|Card)SuitabilityPolicy [^]*?" \.\n/gm], ['ontology/bank.ttl', /^:contactableFor [^]*?@zh \.\n/gm]] as const) {
         expect(files[path]).toMatch(block);
         files[path] = files[path]!.replace(block, '');

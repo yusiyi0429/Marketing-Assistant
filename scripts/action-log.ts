@@ -1,12 +1,13 @@
 // 最近提交的动作：谁、哪位客户、做了什么、数据从什么改成了什么，是不是助手提议的。用法：pnpm action:log [--last 20]
 import { parseArgs } from 'node:util';
 import { described, type Edit } from '../src/actions/submit.ts';
+import type { Proposal } from '../src/api.ts';
 import { connect } from '../src/db/client.ts';
 import { activeRun } from '../src/engine/release.ts';
 
 const { values } = parseArgs({ options: { last: { type: 'string', default: '20' } } });
 
-type Row = { id: number; at: Date; operator: string; customer: string; action: string; params: Record<string, string>; edits: Edit[]; proposed: boolean };
+type Row = { id: number; at: Date; operator: string; customer: string; action: string; params: Proposal['params']; edits: Edit[]; proposed: boolean };
 const shown = (value: unknown) => (value === null ? '空' : String(value));
 /** 写的是本体里的名字，对得上 actions/ 里的定义。 */
 const changed = ({ class: cls, id, created, set }: Edit) => (created

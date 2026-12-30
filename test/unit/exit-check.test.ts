@@ -1,8 +1,8 @@
 // 出口检查和固定话术：编的数字、没查过的活动和产品、禁语、漏掉的披露语都拦得下，如实的回复不误伤。
 import { describe, expect, test } from 'vitest';
-import { OUTCOMES, type Condition, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Submission, type ToolUse, type WhyNot } from '../../src/api.ts';
+import { OUTCOMES, type Condition, type Held, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Submission, type ToolUse, type WhyNot } from '../../src/api.ts';
 import { forModel } from '../../src/agents/assistant.ts';
-import { contradicts, dueFact, exitCheck, introduced, namesOf, numbersIn, openingCheck } from '../../src/agents/exit-check.ts';
+import { callerCheck, contradicts, dueFact, exitCheck, introduced, namesOf, numbersIn, openingCheck, type Caller } from '../../src/agents/exit-check.ts';
 import { fixedReply } from '../../src/agents/fixed-reply.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
@@ -47,6 +47,13 @@ describe('数字', () => {
     const period = [forModel({ valid_from: '2026-12-01', valid_to: '2027-01-31' })];
     for (const text of ['12 月 1 日到 1 月 31 日。', '2027 年 1 月 31 日截止。', '到 2027.1.31。', '明年 1 月底结束。']) expect(exitCheck(text, period, names), text).toEqual([]);
     for (const date of ['12 月 31 日', '2026 年 1 月 31 日', '1 月 1 日', '2026 年 1 月']) expect(exitCheck(`到${date}。`, period, names)).toEqual([`数字“${date}”不在工具结果里`]);
+  });
+
+  test('几点：24 小时制和下午几点是一回事，差半小时也不行', () => {
+    expect(read('15:30 联系，下午 3 点半，下午 3 点，上午 9 点，晚上 8 点，中午 12 点')).toEqual(['15点', '30分', '15点', '30分', '15点', '9点', '20点', '12点']);
+    const booked = [forModel({ 约定日期: '2027-01-09', 约定时间: '15:30' })];
+    for (const text of ['1 月 9 日 15:30 再联系。', '1 月 9 日下午 3 点半。', '2027-01-09，15 点 30 分。']) expect(exitCheck(text, booked, names), text).toEqual([]);
+    expect(exitCheck('1 月 9 日 16:30 再联系。', booked, names)).toEqual(['数字“16 点”不在工具结果里']);
   });
 
   test('如实的回复通过，换算成万元、换个写法也行', () => {
@@ -219,6 +226,25 @@ describe('必须披露语', () => {
 
 test('空的回复不行', () => expect(exitCheck('  ', results, names)).toEqual(['回复是空的']));
 
+describe('称呼', () => {
+  const made = (name: string) => [`“${name}”这个称呼没有依据，没有查到客户叫什么，只称呼“您”`];
+  test.each([['林先生您好，您现在方便吗？', '林先生'], ['您好，王女士。', '王女士'], ['先生您好，打扰了。', '先生'], ['请问女士现在方便吗？', '女士'], ['李阿姨，您好。', '李阿姨']])('没有听说过的不能叫：%s', (text, name) =>
+    expect(exitCheck(text, results, names)).toEqual(made(name)));
+  test('客户经理说过的可以跟着叫，换一个姓不行', () => {
+    const heard = ['王先生问什么时候截止'];
+    expect(exitCheck('王先生您好。', results, names, { heard })).toEqual([]);
+    expect(exitCheck('这位先生问的是截止日。', results, names, { heard })).toEqual([]);
+    expect(exitCheck('林先生您好。', results, names, { heard })).toEqual(made('林先生'));
+    expect(exitCheck('王女士您好。', results, names, { heard })).toEqual(made('王女士'));
+  });
+  test('开场也查，客户经理自己的姓不能安到客户头上', () => {
+    const caller: Caller = { manager: '林晓', booked: null };
+    const text = `您好，我是您的客户经理林晓，您现在方便吗？${GOOD}`;
+    expect(openingCheck(text, recommendations, [], names, caller)).toEqual([]);
+    expect(openingCheck(`林先生${text}`, recommendations, [], names, caller)).toEqual(made('林先生'));
+  });
+});
+
 describe('开场话术', () => {
   const check = (text: string, items = recommendations.items, details: string[] = []) => openingCheck(text, { ...recommendations, items }, details, names);
   const wealth = [item('AffluentWealthInvite', 1, [condition('属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）', '800,000 元')])];
@@ -263,7 +289,32 @@ describe('开场话术', () => {
     expect(check(text)).toEqual(['数字“1 月 31 日”不在可以念给客户的内容里']);
     expect(check(text, undefined, [forModel({ valid_to: '2027-01-31' })])).toEqual([]);
   });
-  test('不夹带给坐席看的说明', () => expect(check(`开场话术：${GOOD}`)).toEqual(['夹带了给坐席看的说明，只写念给客户的话']));
+  test('不夹带给坐席看的说明', () => expect(check(`开场话术：${GOOD}`)).toEqual(['夹带了给客户经理看的说明，只写念给客户的话']));
+});
+
+describe('主动联系的开场', () => {
+  const caller: Caller = { manager: '林晓', booked: null };
+  const MISSING = ['开场要说自己是“您的客户经理林晓”', '开场要问客户现在方不方便', '电话是我们打过去的，不能感谢客户来电'];
+  const [WHO, FREE, THANKS] = MISSING;
+
+  test.each([
+    '您好，我是您的客户经理林晓。您现在方便说话吗？', '您好，这里是您的客户经理，我叫林晓，不知道您现在方不方便？', '您好，您的客户经理林晓给您来电，现在有空聊两句吗？',
+    '您好，我是您的客户经理林晓，上次和您约好今天再联系，您现在方便么？', '您好，我是您的客户经理林晓，看您现在是否方便。',
+  ])('通过：%s', (text) => expect(callerCheck(text, caller)).toEqual([]));
+
+  test.each([
+    ['您好，我是您的客户经理。您现在方便吗？', [WHO]], ['您好，我是您的客户经理林晓雯。您现在方便吗？', [WHO]], ['您好，我是您的客户经理周宁。您现在方便吗？', [WHO]],
+    // 权益里也有“客户经理”
+    ['您好，我是林晓。我们为您配备专属客户经理，您现在方便吗？', [WHO]],
+    ['您好，我是您的客户经理林晓。手机上办很方便，不用排队。', [FREE]], ['您好，我是您的客户经理林晓。方便的话，给您介绍一个活动。', [FREE]],
+    ['您好，感谢您来电，我是您的客户经理林晓，您现在方便吗？', [THANKS]], ['谢谢您今天打来电话，我是您的客户经理林晓，您现在方便吗？', [THANKS]], ['您好，感谢来电。', MISSING],
+  ])('打回：%s', (text, problems) => expect(callerCheck(text, caller)).toEqual(problems));
+
+  test('感谢接听可以说。只有主动联系的才查这几条', () => {
+    expect(callerCheck('您好，我是您的客户经理林晓，感谢您接听电话。您现在方便吗？', caller)).toEqual([]);
+    expect(openingCheck(GOOD, recommendations, [], names)).toEqual([]);
+    expect(openingCheck(GOOD, recommendations, [], names, caller)).toEqual([WHO, FREE]);
+  });
 });
 
 describe('有没有写下', () => {
@@ -271,14 +322,32 @@ describe('有没有写下', () => {
     action_id: 1, action: 'log_feedback', label: '记反馈', params: { campaign: 'PensionWeek', outcome: 'declined' },
     fields: [{ label: '活动', value: '养老理财体验周' }, { label: '客户的答复', value: '婉拒' }],
   };
-  const check = (text: string, { submitted = [], optedOut = false, proposals = [] }: { submitted?: Submission[]; optedOut?: boolean; proposals?: Proposal[] } = {}) =>
-    contradicts(text, { submitted, optedOut }, proposals, names);
-  const early = (sentence: string) => [`“${sentence}”说早了，还没有写下，坐席确认后才算`];
+  const check = (text: string, { submitted = [], optedOut = false, waiting = [], proposals = [] }: { submitted?: Submission[]; optedOut?: boolean; waiting?: Proposal[]; proposals?: Proposal[] } = {}) =>
+    contradicts(text, { submitted, optedOut, waiting }, proposals, names);
+  const early = (sentence: string) => [`“${sentence}”说早了，还没有写下，客户经理确认后才算`];
 
   test.each(['已经帮你记下', '已记录：客户对养老理财体验周有意向', '记好了', '已把养老理财体验周记为婉拒', '已改成采纳', '已经改过来了', '已经记下了，他还没想好要不要存', '已改：养老理财体验周改为采纳', '改好了：养老理财体验周现在是采纳', '客户谢绝营销，已经登记', '已经成功登记谢绝营销', '反馈提交成功了'])('还没有提交过，不能说：%s', (text) =>
     expect(check(`${text}。`)).toEqual(early(text)));
 
   test.each(['已为您准备好谢绝营销的登记卡片，请你点一下确认', '已经替你拟好一条反馈记录：养老理财体验周，客户采纳', '我已提交登记客户谢绝营销的提议，请你点一下确认，确认后才会写下', '请确认：给养老理财体验周记婉拒', '点了确认就记下了', '还没有，要你点确认才算记下了', '登记了谢绝营销以后，任何活动都不会再推荐给他', '还没有记下，要你确认', '确认后才会登记', '我先帮您记录，稍后请同事跟进', '近 90 天没有消费记录', '到期信息都记录在您的账户里'])('不算：%s', (text) =>
+    expect(check(`${text}。`, { waiting: [feedback] })).toEqual([]));
+
+  const noCard = (sentence: string) => [`“${sentence}”请人点确认，可是屏幕上没有这张卡片：要记就先调工具提议，不记就不要说确认`];
+  test.each(['我建议记一条反馈', '好的'])('没有提议，不能请人点确认：%s', (before) => {
+    const ask = '请你点一下确认，确认后才会写下：养老理财体验周，婉拒';
+    expect(check(`${before}。${ask}。`)).toEqual(noCard(ask));
+    expect(check(`${before}。${ask}。`, { proposals: [feedback] })).toEqual([]);
+    // 上一轮提议的还等着，也算有卡片
+    expect(check(`${before}。${ask}。`, { waiting: [feedback] })).toEqual([]);
+    // 提交过的，卡片已经没有了
+    expect(check(`${before}。${ask}。`, { submitted: [feedback] })).toEqual(noCard(ask));
+  });
+  test('有别的活动的卡片，不算有这一张', () => {
+    expect(check('财富体检记婉拒，请你点一下确认。', { waiting: [feedback] })).toEqual(noCard('财富体检记婉拒，请你点一下确认'));
+    expect(check('财富体检我来记婉拒。请你点一下确认。', { waiting: [feedback] })).toEqual(noCard('请你点一下确认'));
+    expect(check('请你点一下确认。', { waiting: [feedback] })).toEqual([]);
+  });
+  test.each(['额度要跟网点确认后才能告诉客户', '利率不能照客户说的百分之四点八去确认', '约在下午三点确认', '还没有提议，没有卡片可以点确认', '可以这样说：“您在手机屏幕上点确认，就能参加。”', '可以这样说：您在手机上点一下确认就行', '请你跟客户确认一下年龄'])('不是请人点卡片的，不算：%s', (text) =>
     expect(check(`${text}。`)).toEqual([]));
 
   const reply = (campaign: string, label: string, outcome: Outcome) =>
@@ -311,6 +380,18 @@ describe('有没有写下', () => {
     expect(check('养老理财体验周原来的婉拒已经记下，改成采纳要你确认。', { submitted, proposals: [changed] })).toEqual([]);
   });
 
+  test('约了下次联系的，也算这个活动的答复', () => {
+    const booking: Submission = {
+      action_id: 2, action: 'schedule_contact', label: '约下次联系', params: { date: '2027-01-09', campaign: 'PensionWeek', reason: '再想想' },
+      fields: [{ label: '约定日期', value: '2027-01-09' }, { label: '活动', value: '养老理财体验周' }, { label: '事由', value: '再想想' }],
+    };
+    for (const text of ['养老理财体验周已经记为约时间', '已经记下约时间', '养老理财体验周的约定已经登记']) {
+      expect(check(`${text}。`, { submitted: [booking] }), text).toEqual([]);
+      expect(check(`${text}。`, { proposals: [booking] }), text).toEqual(early(text));
+    }
+    expect(check('养老理财体验周已经记为婉拒。', { submitted: [booking] })).toEqual(early('养老理财体验周已经记为婉拒'));
+  });
+
   test('谢绝营销看客户的数据：本来就登记过的可以说', () => {
     for (const text of ['养老理财体验周没有推荐，这位客户已登记谢绝营销。', '原因是他登记了“谢绝营销”。']) {
       expect(check(text, { optedOut: true })).toEqual([]);
@@ -328,11 +409,11 @@ describe('有没有写下', () => {
 
 describe('固定话术', () => {
   const whyNot = (label: string, campaign: string, rest: Partial<WhyNot>): ToolUse =>
-    ({ name: 'why_not', args: { campaign }, result: { campaign, label, suitable: true, failed: [], suppressed: null, ...rest } });
+    ({ name: 'why_not', args: { campaign }, result: { campaign, label, suitable: true, contactable: true, failed: [], suppressed: null, ...rest } });
   const uses: ToolUse[] = [
     { name: 'recommend', args: {}, result: recommendations },
-    { name: 'explain', args: { campaign: 'PensionWeek' }, result: { campaign: 'PensionWeek', label: '养老理财体验周', suitable: true, conditions: recommendations.items[0]!.conditions } },
-    whyNot('财富体检', 'WealthCheckup', { suitable: false, failed: [{ ...condition('上月的月日均资产不低于 200,000 元', '0 个月'), status: 'not_met' }] }),
+    { name: 'explain', args: { campaign: 'PensionWeek' }, result: { campaign: 'PensionWeek', label: '养老理财体验周', suitable: true, contactable: true, conditions: recommendations.items[0]!.conditions } },
+    whyNot('财富体检', 'WealthCheckup', { suitable: false, contactable: false, failed: [{ ...condition('上月的月日均资产不低于 200,000 元', '0 个月'), status: 'not_met' }] }),
     whyNot('定期到期续存礼', 'TimeDepositRenewal', { suppressed: { reason: 'exclusive_group', by: '养老理财体验周' } }),
     whyNot('长辈存款关怀', 'SeniorDepositCare', {}),
     {
@@ -344,8 +425,8 @@ describe('固定话术', () => {
     },
   ];
   const proposal: Proposal = {
-    action: 'log_feedback', label: '记反馈', params: { campaign: 'PensionWeek', outcome: 'callback' },
-    fields: [{ label: '活动', value: '养老理财体验周' }, { label: '客户的答复', value: '回拨' }],
+    action: 'log_feedback', label: '记反馈', params: { campaign: 'PensionWeek', outcome: 'accepted' },
+    fields: [{ label: '活动', value: '养老理财体验周' }, { label: '客户的答复', value: '采纳' }],
   };
   const say = (used: ToolUse[], opening = false) => {
     const text = fixedReply('check_failed', used, names, opening);
@@ -358,6 +439,25 @@ describe('固定话术', () => {
       '可以介绍养老理财体验周：认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询。',
       `须原文告知：${RISK}`,
     ].join('\n'));
+  });
+  test('主动联系的开场：每个活动都能从头念到尾，自己也过得了检查', () => {
+    for (const { name } of semantics.campaigns) {
+      const result = { ...recommendations, items: [item(name, 1, recommendations.items[0]!.conditions)] };
+      for (const booked of [null, 'today', 'earlier'] as const) {
+        const caller: Caller = { manager: '林晓', booked };
+        const text = fixedReply('check_failed', [{ name: 'recommend', args: {}, result }], names, true, [], caller);
+        expect(openingCheck(text, result, [], names, caller), text).toEqual([]);
+        expect(text).toContain('您有 1 笔定期存款 10 天后到期。');
+      }
+    }
+  });
+  test('一个活动都没有推：约好的照样问候，说约好了；别的说清楚是没有能推荐的，不说不适合', () => {
+    const say = (caller: Caller | null) => fixedReply('nothing_suitable', [], names, true, [], caller);
+    expect(say({ manager: '林晓', booked: 'today' })).toBe('您好，我是您的客户经理林晓，上次和您约好今天再联系。您现在方便说话吗？');
+    expect(say({ manager: '林晓', booked: 'earlier' })).toBe('您好，我是您的客户经理林晓，上次和您约好了再联系。您现在方便说话吗？');
+    for (const booked of ['today', 'earlier'] as const) expect(callerCheck(say({ manager: '林晓', booked }), { manager: '林晓', booked })).toEqual([]);
+    expect(say({ manager: '林晓', booked: null })).toBe('这位客户现在没有能推荐的活动，这通电话先不用打。');
+    expect(say(null)).toBe('这位客户现在没有能主动推荐的活动，先办客户来电要办的事就好。');
   });
   test('追问：把这一轮查到的说清楚，提到的活动都带披露语', () => {
     expect(say(uses).text).toMatchInlineSnapshot(`
@@ -375,9 +475,17 @@ describe('固定话术', () => {
   });
   test('不适合的说不适合，查了两次的只说一次', () => {
     const failed = [{ ...condition('近 90 天内电话触达为 0 次', '2 次'), status: 'not_met' as const }];
-    const no = whyNot('财富体检', 'WealthCheckup', { suitable: false, failed });
-    const unfit: ToolUse = { name: 'explain', args: {}, result: { campaign: 'WealthCheckup', label: '财富体检', suitable: false, conditions: failed } };
+    const no = whyNot('财富体检', 'WealthCheckup', { suitable: false, contactable: false, failed });
+    const unfit: ToolUse = { name: 'explain', args: {}, result: { campaign: 'WealthCheckup', label: '财富体检', suitable: false, contactable: false, conditions: failed } };
     expect(say([no, no, unfit]).text).toBe('财富体检不适合这位客户，没有满足：近 90 天内电话触达为 0 次（2 次）。\n财富体检不适合这位客户：近 90 天内电话触达为 0 次（2 次）。');
+  });
+  test('适合但不能联系的，两样分开说；能联系却没有推的，各有各的原因', () => {
+    const failed = [{ ...condition('未谢绝营销', '谢绝营销'), layer: 'contact' as const, status: 'not_met' as const }];
+    expect(say([whyNot('财富体检', 'WealthCheckup', { contactable: false, failed })]).text).toBe('财富体检适合这位客户，但现在不能主动联系，没有满足：未谢绝营销（谢绝营销）。');
+    const held = (reason: Held['reason'], by: string | null) => say([whyNot('财富体检', 'WealthCheckup', { suppressed: { reason, by } })]).text;
+    expect([held('quota', null), held('appointment_only', '定期到期续存礼'), held('appointment_only', null), held('not_alongside', '定期到期续存礼'), held('top_n', null)]).toEqual([
+      '活动的名额已经用完了', '这次只谈客户约好的定期到期续存礼', '这次只谈客户约好的事', '不能和定期到期续存礼在同一通里讲', '这次推荐的名额满了',
+    ].map((why) => `财富体检适合这位客户，但${why}。`));
   });
   test('自己也过得了出口检查', () => {
     expect(say(uses.slice(0, 1), true).problems).toEqual([]);
@@ -386,8 +494,8 @@ describe('固定话术', () => {
   });
   test('提议了动作的，请坐席确认，不说已经写下', () => {
     const text = fixedReply('check_failed', [], names, false, [proposal]);
-    expect(text).toBe('记反馈等你确认：养老理财体验周，回拨。');
-    expect(contradicts(text, { submitted: [], optedOut: false }, [proposal], names)).toEqual([]);
+    expect(text).toBe('记反馈等你确认：养老理财体验周，采纳。');
+    expect(contradicts(text, { submitted: [], optedOut: false, waiting: [] }, [proposal], names)).toEqual([]);
   });
   test('什么也没查到时，请坐席换个问法', () => expect(say([]).text).toContain('换个问法'));
 });
