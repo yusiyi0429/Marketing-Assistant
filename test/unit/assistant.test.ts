@@ -317,6 +317,25 @@ describe('客户来问', () => {
     expect((await talk([said, '还想知道什么？'])).drafts[0]!.problems).toEqual(['数字“13 万元”不在工具结果里', '数字“6 个”不在工具结果里']);
   });
 
+  test('客户经理没有说过的需要，不照它找，告诉模型是哪几样；问话前面写着的、说过的照样填', async () => {
+    const asked = async (content: string, args: object, known: Needs = NOTHING) => {
+      const called: unknown[] = [];
+      const { llm, requests } = scripted([{ calls: [['find_products', args]] }, '有几款能买。']);
+      const turn = await converse(llm, catalog, queries(async (_, given) => { called.push(given); return found; }), [], {
+        ...QUESTION, kind: 'inquiry', messages: [{ role: 'user', content: withNeeds(content, known) }], standing: { ...FRESH, needs: known },
+      });
+      return { called, told: JSON.parse(requests[1]!.messages.at(-1)!.content as string).not_said, uses: turn.uses };
+    };
+    const made = await asked('客户手上有 5 万，想买股票基金丁，有没有一年期的？', { amount: 50_000, needed_in: '1y', fluctuation: 'large' });
+    expect(made).toMatchObject({ called: [{ amount: 50_000 }], told: '客户经理没有说过，没有照它找：什么时候要用，能接受的波动' });
+    // 记录里留着模型本来填的，好查它填错过几次
+    expect(made.uses).toEqual([{ name: 'find_products', args: { amount: 50_000, needed_in: '1y', fluctuation: 'large' }, result: found }]);
+    // 问话前面写着的不算客户经理又说了一遍：照抄的可以，改了的不行
+    const known = { ...NOTHING, amount: 130_000, needed_in: '6m' };
+    expect(await asked('还有别的吗？', { amount: 130_000, needed_in: '6m' }, known)).toMatchObject({ called: [{ amount: 130_000, needed_in: '6m' }], told: undefined });
+    expect(await asked('一年期的有吗？', { amount: 130_000, needed_in: '1y' }, known)).toMatchObject({ called: [{ amount: 130_000 }], told: '客户经理没有说过，没有照它找：什么时候要用' });
+  });
+
   test('理财的披露语没有写的打回重写；系统提示词用客户来问的', async () => {
     const short = '可以这样说：“您这 13 万元可以看看稳健理财 90 天，1 万元起购，2027-04-23 到期。”';
     const { text, drafts, requests } = await talk([FIND, short, `${short}${RISK}`]);

@@ -14,6 +14,7 @@ import type { Session } from '../session.ts';
 import type { Catalog, Toolbox } from '../tools/tools.ts';
 import { bookedAs, contradicts, dueFact, exitCheck, namesOf, openingCheck, type Caller, type Standing } from './exit-check.ts';
 import { fixedOpening, fixedReply } from './fixed-reply.ts';
+import { unsaid } from './needs-check.ts';
 import { fill, readPrompt } from './template.ts';
 
 /** 一轮最多调几次模型，重写也算。 */
@@ -89,6 +90,10 @@ const needsText = ({ amount, available_in: available, needed_in: needed, fluctua
 /** 客户的需要写在问话前面。页面上自己填的，模型没有别的办法知道。 */
 export const withNeeds = (text: string, needs: Needs): string => (needsText(needs) === '' ? text : `（客户的需要，现在填的是：${needsText(needs)}）\n${text}`);
 
+/** 问话前面由程序写的那几行，不是客户经理说的。 */
+const withoutNotes = (text: string): string => text.replace(/^（(?:客户的需要，现在填的是|客户经理已经提交)：.*）\n/gm, '');
+const NEED_LABELS: Record<keyof Needs, string> = { amount: '金额', available_in: '钱什么时候到手', needed_in: '什么时候要用', fluctuation: '能接受的波动' };
+
 /** 客户经理说过的话。 */
 const saidIn = (messages: ChatCompletionMessageParam[]): string[] => messages.filter((m) => m.role === 'user').map((m) => m.content as string);
 const resultsIn = (messages: ChatCompletionMessageParam[]): string[] =>
@@ -161,8 +166,11 @@ export async function converse(
         const proposal = await tools.propose(name, args);
         return { reply: reply(pending(proposal, catalog.products)), proposal };
       }
-      const result = await tools.call(name, args);
-      return { reply: reply(forModel(result)), use: { name, args, result } as ToolUse };
+      // 客户经理没有说过的需要，不照它找，也不存进这次谈话
+      const made = name === 'find_products' ? unsaid(args, saidIn([...history, ...kept]).map(withoutNotes), catalog.products, standing.needs) : [];
+      const result = await tools.call(name, made.length === 0 ? args : Object.fromEntries(Object.entries(args as object).filter(([key]) => !made.includes(key as keyof Needs))));
+      const told = made.length === 0 ? result : { ...result as object, not_said: `客户经理没有说过，没有照它找：${made.map((key) => NEED_LABELS[key]).join('，')}` };
+      return { reply: reply(forModel(told)), use: { name, args, result } as ToolUse };
     } catch (e) {
       // 参数不对的告诉模型，让它改；别的是系统出错，这一轮就不答了
       if (!(e instanceof Rejected)) throw e;
