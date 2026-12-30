@@ -1,7 +1,7 @@
 // 右边：助手。问答记录自己滚动，输入框贴着底边。
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUp, Check, FileText, ListChecks, Sparkles } from 'lucide-react';
-import { FIXED_REASONS, type Condition, type Proposal, type RecommendedItem, type ToolUse } from '../../src/api.ts';
+import { ArrowUp, Check, FileText, ListChecks, Scale, Search, Sparkles } from 'lucide-react';
+import { FIXED_REASONS, type Condition, type FitProduct, type Proposal, type ToolUse, type UnfitProduct } from '../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Bubble, BubbleContent } from '#ui/bubble';
 import { Button } from '#ui/button';
@@ -15,10 +15,11 @@ import { isPending, type Asked, type Call, type Desk, type Progress } from './ca
 import { Evidence } from './Evidence.tsx';
 import { withWeekday } from './format.ts';
 import { heldBy, verdictOf } from './held.ts';
+import { needsText, productText } from './needs.ts';
 import { useSlash } from './Phone.tsx';
 import { Prose } from './Speech.tsx';
 
-export function Assistant({ call: { asked, cards, offered }, item, desk: { ask, confirm } }: { call: Call; item: RecommendedItem | undefined; desk: Desk }) {
+export function Assistant({ call: { asked, offered }, suggestions, desk: { ask, confirm } }: { call: Call; suggestions: string[]; desk: Desk }) {
   const [question, setQuestion] = useState('');
   const input = useSlash();
 
@@ -28,8 +29,6 @@ export function Assistant({ call: { asked, cards, offered }, item, desk: { ask, 
     void ask(question.trim());
     setQuestion('');
   };
-  const suggestions = [...(item ? [`${item.label}什么时候截止？`] : ['为什么什么都没有推荐？']), ...cards.suppressed.slice(0, 2).map((held) => `为什么没有推荐${held.label}？`)]
-    .filter((s) => asked.every((x) => x.question !== s));
   return (
     <section aria-label="助手" className={`flex min-h-0 flex-col gap-3 rounded-4xl bg-muted/45 p-3 md:col-start-2 xl:col-start-3 ${asked.length > 0 ? 'max-md:h-[75dvh]' : ''}`}>
       <MessageScrollerProvider autoScroll>
@@ -42,7 +41,7 @@ export function Assistant({ call: { asked, cards, offered }, item, desk: { ask, 
         </MessageScroller>
       </MessageScrollerProvider>
       <div className="flex flex-col items-start gap-2">
-        {suggestions.map((s) => <Button key={s} variant="outline" className="h-auto min-h-9 bg-card py-1.5 text-left whitespace-normal shadow-xs" onClick={() => { void ask(s); input.current?.focus(); }}>{s}</Button>)}
+        {suggestions.filter((s) => asked.every((x) => x.question !== s)).map((s) => <Button key={s} variant="outline" className="h-auto min-h-9 bg-card py-1.5 text-left whitespace-normal shadow-xs" onClick={() => { void ask(s); input.current?.focus(); }}>{s}</Button>)}
       </div>
       <form onSubmit={submit}>
         <InputGroup className="h-13 rounded-full bg-card shadow-lg shadow-shade/6 dark:bg-muted">
@@ -56,8 +55,17 @@ export function Assistant({ call: { asked, cards, offered }, item, desk: { ask, 
   );
 }
 
+/** 这次工具结果里要照念的话，正文里提到了就标出来。 */
+function disclosuresIn(use: ToolUse): (string | null)[] {
+  switch (use.name) {
+    case 'campaign_detail': return [use.result.disclosure];
+    case 'find_products': case 'compare_products': return use.result.products.flatMap((p) => ('campaigns' in p ? [p.disclosure, ...p.campaigns.map((c) => c.disclosure)] : []));
+    default: return [];
+  }
+}
+
 function Exchange({ at, asked: { question, reply, error, confirmed }, known, onConfirm }: { at: number; asked: Asked; known: (string | null)[]; onConfirm: Desk['confirm'] }) {
-  const details = reply?.tools.flatMap((use) => (use.name === 'campaign_detail' ? [use.result.disclosure] : [])) ?? [];
+  const details = reply?.tools.flatMap(disclosuresIn) ?? [];
   return (
     <>
       <MessageScrollerItem messageId={`${at}-q`} scrollAnchor className="animate-in duration-300 fade-in slide-in-from-bottom-3">
@@ -111,8 +119,25 @@ function Basis({ use }: { use: ToolUse }) {
         : <Source icon={ListChecks}>{`${label}：${verdictOf(use.result)}，${suppressed === null ? '已经推荐了' : heldBy(suppressed)}`}</Source>;
     }
     case 'campaign_detail': return <Source icon={FileText}>{use.result.label} <span className="whitespace-nowrap">{use.result.valid_from} 至 {use.result.valid_to}</span></Source>;
+    case 'find_products': {
+      const { needs, products, unfit } = use.result;
+      return <Listed icon={Search} title={`找产品：${needsText(needs)}，${products.length} 款合适`} products={products.length > 0 ? products : unfit} />;
+    }
+    case 'compare_products': return <Listed icon={Scale} title={`比较：${use.result.products.map((p) => p.name).join('、')}`} products={use.result.products} />;
   }
 }
+
+/** 工具给的几款产品，点开看各款的期限、起购和等级，不能买的看原因。 */
+const Listed = ({ icon, title, products }: { icon: typeof Check; title: string; products: (FitProduct | UnfitProduct)[] }) => (
+  <TraceCollapsible>
+    <TraceCollapsibleTrigger><Source icon={icon}>{title}</Source></TraceCollapsibleTrigger>
+    <TraceCollapsibleContent className="ml-0 border-0 px-0">
+      <ul className="divide-y divide-border/70 rounded-3xl bg-muted/50 px-5 text-sm">
+        {products.map((p) => <li key={p.name} className="py-3"><b className="block font-medium text-foreground">{p.name}</b>{productText(p)}</li>)}
+      </ul>
+    </TraceCollapsibleContent>
+  </TraceCollapsible>
+);
 
 const Conditions = ({ title, conditions }: { title: string; conditions: Condition[] }) => (
   <TraceCollapsible>

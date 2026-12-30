@@ -14,12 +14,18 @@ import { monthOf, whenOf, yuan } from './format.ts';
 const CHANNELS = { phone: ['电话', Phone], sms: ['短信', MessageSquareText], app: ['手机银行推送', Smartphone] } as const;
 const dueText = (days: number) => (days > 0 ? `${days} 天后到期` : days === 0 ? '今天到期' : `已到期 ${-days} 天`);
 
-export const CustomerPanel = ({ call: { customer: { age, risk_level: risk, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts }, booked, cards }, desk }: { call: Call; desk: Desk }) => (
+/** 等级和测评过了多久，过期的看得出来。 */
+function Assessed({ customer: { risk_level: level, assessed_days_ago: ago, assessment_expired: expired } }: { customer: Customer }) {
+  if (level === null) return <Badge className="bg-card text-foreground">风险未评估</Badge>;
+  return <Badge className={`bg-card ${expired ? 'text-destructive' : 'text-foreground'}`}>风险 {level} 级{expired ? '，测评过期' : ago === null ? '' : `，${ago} 天前测评`}</Badge>;
+}
+
+export const CustomerPanel = ({ call: { customer, customer: { age, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts }, booked, cards }, desk }: { call: Call; desk: Desk }) => (
   <aside aria-label="客户资料" className="no-scrollbar flex flex-col gap-5 *:shrink-0 md:max-h-[46dvh] md:scroll-fade-b md:overflow-y-auto xl:col-start-1 xl:max-h-none xl:min-h-0">
     <div className="px-1 pt-1">
       <p className="font-heading text-3xl font-semibold">{age} 岁</p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <Badge className="bg-card text-foreground">{risk === null ? '风险未评估' : `风险 ${risk} 级`}</Badge>
+        <Assessed customer={customer} />
         <Badge className="bg-card text-foreground">开户 {years > 0 ? `${years} 年` : `${days} 天`}</Badge>
         {optedOut ? <Badge className="bg-card text-destructive"><BellOff data-icon="inline-start" />谢绝营销</Badge> : <OptOut onSubmit={desk.optOut} />}
         {/* 改约的还是谈原来那个活动：一位客户只有一个下次联系 */}

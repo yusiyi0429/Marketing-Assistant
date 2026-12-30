@@ -1,13 +1,13 @@
 // 首页，签入以后先看这里：左边是约好今天联系的人，右边是手上的活动。
 import { useState, type ReactNode } from 'react';
 import { BellOff, CalendarCheck, CalendarClock, ChevronRight, Megaphone, Phone } from 'lucide-react';
-import { OUTCOMES, type DueAppointment, type Health, type Home as Content, type Operator } from '../../src/api.ts';
+import { INQUIRY_ANSWERS, OUTCOMES, type DueAppointment, type Health, type Home as Content, type Operator } from '../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Card } from '#ui/card';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '#ui/empty';
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '#ui/item';
 import { Skeleton } from '#ui/skeleton';
-import { OUTCOME_ICONS } from './Answers.tsx';
+import { ANSWER_ICONS } from './Answers.tsx';
 import { lostIn, unregisteredIn, type Call, type Desk } from './call.ts';
 import { clock, dayOf, rounded, weekdayOf, whenOf } from './format.ts';
 import { troubleIn } from './http.ts';
@@ -137,12 +137,17 @@ const Results = ({ call }: { call: Call }) => (
     {unregisteredIn(call).map(({ key, what }) => <Badge key={key} variant="destructive">{what}没有登记</Badge>)}
     {call.customer.opted_out && <Badge variant="secondary"><BellOff data-icon="inline-start" />谢绝营销</Badge>}
     {call.booked && call.booked.campaign === undefined && <Badge variant="secondary"><CalendarClock data-icon="inline-start" />约了 {whenOf(call.booked)}</Badge>}
+    {Object.entries(call.inquiries).map(([product, answer]) => {
+      if (answer === undefined || answer === 'callback') return null; // 约时间的，约在哪天已经写了
+      const Icon = ANSWER_ICONS[answer];
+      return <Badge key={product} variant="secondary"><Icon data-icon="inline-start" />{product} {INQUIRY_ANSWERS[answer]}</Badge>;
+    })}
     {call.offered.map(({ campaign, label }) => {
-      const lost = lostIn(call, campaign);
+      const lost = call.search === null ? lostIn(call, campaign) : null; // 客户来问的，没有记下的都写在前面了
       if (lost) return <Badge key={campaign} variant="destructive">{label} {lost.answer}没有记下</Badge>;
       const answer = call.answers[campaign];
       if (answer === undefined) return null;
-      const Icon = OUTCOME_ICONS[answer.outcome];
+      const Icon = ANSWER_ICONS[answer.outcome];
       return <Badge key={campaign} variant="secondary"><Icon data-icon="inline-start" />{label} {OUTCOMES[answer.outcome]}</Badge>;
     })}
   </>
