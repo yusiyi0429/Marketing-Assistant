@@ -84,7 +84,7 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
   return { campaigns, files };
 }
 
-const topLevel = (node: Node): Node[] => (node.kind === 'all' ? node.items : [node]);
+export const topLevel = (node: Node): Node[] => (node.kind === 'all' ? node.items : [node]);
 
 function where(nodes: Node[], say: (node: Node) => string, asOf: string): string {
   const { clause } = renderer(asOf);
@@ -105,7 +105,7 @@ function conditionsOf({ rule, eligibility, policies }: CompiledCampaign) {
 }
 
 /** 单客户证据查询的模板，和每个条件看哪一列。条件里的客群都已经内联。 */
-function evidence(nodes: Node[], asOf: string): { query: string; judgements: Judgement[] } {
+export function evidence(nodes: Node[], asOf: string): { query: string; judgements: Judgement[] } {
   const { fact, found } = renderer(asOf);
   const patterns = new Set<string>(); // 几个条件用到同一个属性时只取一次
   const columns = new Set<string>();

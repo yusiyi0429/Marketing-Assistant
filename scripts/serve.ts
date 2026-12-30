@@ -22,7 +22,7 @@ const tools = toolbox(pool);
 const api = createApp(pool, tools, assistant(pool, tools, llm));
 const app = new Hono().use(logger());
 // 打包过页面就一起提供；开发时页面由 Vite 提供
-if (existsSync(WEB_DIST)) app.use(serveStatic({ root: WEB_DIST }));
+if (existsSync(WEB_DIST)) app.use(serveStatic({ root: WEB_DIST, rewriteRequestPath: (path) => path.replace(/^\/ontology\/?$/, '/ontology.html') }));
 app.all('*', (c) => api.fetch(c.req.raw));
 
 const server = serve({ fetch: app.fetch, hostname: LISTEN_HOST, port: API_PORT }, () => console.log(`接口在 http://${LISTEN_HOST}:${API_PORT}`));

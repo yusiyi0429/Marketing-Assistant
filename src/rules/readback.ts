@@ -1,15 +1,17 @@
 // 中文回读：把条件树说成中文。用词取自本体的标签和单位，由程序拼出来，不经过大模型。
-import type { ClassTerm, EnumTerm, PropertyTerm } from '../semantic/vocabulary.ts';
+import type { ClassTerm, Derivation, EnumTerm, PropertyTerm } from '../semantic/vocabulary.ts';
 import type { Scalar } from './schema.ts';
 import type { Compare, Compared, Exists, Aggregated, Node } from './tree.ts';
 
 const QUANTITY = { '>=': '不低于', '>': '高于', '<': '低于', '<=': '不高于', '=': '为', '!=': '不为' } as const;
 const COUNT = { ...QUANTITY, '>=': '不少于', '>': '多于', '<': '少于', '<=': '不多于' } as const;
 const DATE = { ...QUANTITY, '>=': '不早于', '>': '晚于', '<': '早于', '<=': '不晚于' } as const;
-const FUNCTIONS = { sum: '合计', avg: '平均', min: '最小', max: '最大' } as const;
+export const FUNCTIONS = { sum: '合计', avg: '平均', min: '最小', max: '最大' } as const;
 
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 export const formatNumber = (n: number): string => numbers.format(n);
+/** 数字和汉字之间空一格，和活动文档的写法一致。 */
+export const spaced = (text: string): string => text.replace(/(\d)(?=\p{Script=Han})|(\p{Script=Han})(?=\d)/gu, '$1$2 ');
 
 /** “距到期天数”说的是到期这件事。 */
 export const eventOf = (property: PropertyTerm): string => property.label.replace(/^距(.+)天数$/, '$1');
@@ -50,11 +52,18 @@ function compare(node: Compare, codes: EnumTerm[]): string {
   return property.label + comparison(node, property.unit, property.range === 'xsd:date' ? DATE : QUANTITY, (v) => labelOf(property, v, codes));
 }
 
-const labelOf = (property: PropertyTerm, value: Scalar, codes: EnumTerm[]): string =>
+export const labelOf = (property: PropertyTerm, value: Scalar, codes: EnumTerm[]): string =>
   typeof value === 'number' ? formatNumber(value) : (codes.find((e) => e.property === property.name && e.code === value)?.label ?? String(value));
 
+/** 离基准日多远，例如“48 天前”“12 天后”“上月”。n 是折算后的数，不能是周岁。 */
+export function awayFrom(by: Exclude<Derivation, 'yearsSince'>, n: number): string {
+  if (by === 'monthsSince') return n === 0 ? '本月' : n === 1 ? '上月' : n > 0 ? `${n} 个月前` : `${-n} 个月后`;
+  const ahead = by === 'daysUntil' ? n : -n;
+  return ahead === 0 ? '今天' : ahead > 0 ? `${ahead} 天后` : `${-ahead} 天前`;
+}
+
 /** 相对基准日的时间窗，例如“近 30 天内”。常用的几种有专门的说法，其余返回 null，按普通属性说。 */
-function timeWindow({ property, op, value }: Compare): string | null {
+export function timeWindow({ property, op, value }: Compare): string | null {
   const by = property.derived?.by;
   if (by === 'daysSince' && op === '<') return `近 ${value} 天内`;
   if (by === 'daysSince' && op === '<=') return `近 ${(value as number) + 1} 天内`;

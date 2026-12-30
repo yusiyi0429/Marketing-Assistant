@@ -13,7 +13,7 @@ import {
   AGGREGATES,
   type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type Scalar,
 } from './schema.ts';
-import { negate, type Compared, type Node, type Records } from './tree.ts';
+import { negate, type Compared, type Node, type Records, type Tallied } from './tree.ts';
 
 export type CompiledCampaign = {
   campaign: Campaign;
@@ -25,6 +25,8 @@ export type CompiledCampaign = {
 export type Compiled = {
   segments: { segment: ClassTerm; definition: Node }[];
   campaigns: CompiledCampaign[];
+  /** 函数填上参数才能编译。取值在不在范围里，由调用的人先核对。 */
+  functions: { rule: FunctionRule; at: (values: Record<string, number>) => Tallied }[];
 };
 
 type Scope = {
@@ -321,6 +323,14 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   // ---------- 汇总 ----------
 
   const compiled: Compiled = {
+    functions: rules.functions.map((file) => ({
+      rule: file.rule,
+      at: (values) => {
+        const { fn, tally } = fill(file.rule.compute, values);
+        const { records, property } = tallied(fn, tally, ['compute', fn], { file, object: classes.get(file.rule.on)!, nested: false, campaign: null })!;
+        return { fn, property, ...records };
+      },
+    })),
     segments: rules.segments.flatMap((file) => {
       const segment = classes.get(file.rule.segment);
       if (!segment) return [];

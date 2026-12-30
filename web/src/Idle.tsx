@@ -7,6 +7,7 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '#ui/it
 import { OUTCOME_ICONS } from './Answers.tsx';
 import { lostIn, type Call, type Desk } from './call.ts';
 import { clock } from './format.ts';
+import { troubleIn } from './http.ts';
 import { Dial } from './Phone.tsx';
 
 /** 手工构造的几位，见 src/synth/golden.ts。日期相对基准日，换一天也成立。 */
@@ -75,10 +76,5 @@ const Results = ({ call }: { call: Call }) => (
 );
 
 /** 接不了电话的原因，和怎么办。没有问题是空的。 */
-function troubleOf(state: Health | null): string | null {
-  if (state === null) return '连不上服务，看看 pnpm dev 还在不在运行';
-  const down = Object.entries(state.services).filter(([, up]) => !up).map(([name]) => name);
-  if (down.length > 0) return `没有运行：${down.join('、')}，先执行 pnpm stack:up`;
-  if (state.release === null) return '还没有生效的发布，先执行 pnpm stack:up';
-  return state.can_submit ? null : '这个发布里没有动作，记不下结果，先执行 pnpm release:create';
-}
+const troubleOf = (state: Health | null): string | null =>
+  troubleIn(state) ?? (state!.can_submit ? null : '这个发布里没有动作，记不下结果，先执行 pnpm release:create');

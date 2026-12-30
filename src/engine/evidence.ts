@@ -1,7 +1,7 @@
 // 逐条件判定：拿证据查询取回的一行，和清单里折算好的门槛比。只算数，不查询。
 import { elapsed, holds, type Test } from '../rules/fold.ts';
 import type { Judgement, Leaf } from '../rules/generate.ts';
-import { formatNumber } from '../rules/readback.ts';
+import { awayFrom, formatNumber } from '../rules/readback.ts';
 import type { Scalar } from '../rules/schema.ts';
 import type { Row } from '../sparql.ts';
 
@@ -41,6 +41,7 @@ export function show(j: Judgement, row: Row, asOf: string): string | null {
 function showLeaf({ column, label, unit, by, nearest }: Leaf, row: Row, asOf: string): string {
   const raw = row[column]!;
   if (raw === 'true' || raw === 'false') return `${raw === 'true' ? '' : '未'}${label}`;
+  if (by === null && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return awayFrom('daysUntil', elapsed('daysUntil', raw, asOf)); // 条件直接拿日期比的
   const value = `${formatNumber(by === null ? Number(raw) : elapsed(by, raw, asOf))}${unit === null ? '' : ` ${unit}`}`;
   const date = nearest && row[nearest.column];
   if (!date || nearest.by === 'monthsSince') return value;

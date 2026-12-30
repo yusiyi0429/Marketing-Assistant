@@ -1,20 +1,18 @@
 // 助手的工具：四个查询，加上可以提议的动作，见实施计划第 10.1、10.3 节。参数都用 Zod 定义一次。
 // 客户号不在任何参数里：它由会话注入，模型和坐席都改不了。
 import type { ChatCompletionFunctionTool } from 'openai/resources';
-import type { Client, Pool } from 'pg';
+import type { Pool } from 'pg';
 import * as z from 'zod';
 import type { Action } from '../actions/compile.ts';
 import { propose, schemaOf, submissions, submit } from '../actions/submit.ts';
 import type { Proposal, Recommendations, Results, Submission } from '../api.ts';
-import { evidence, ranking, recommendation, TOP_N, withRun } from '../engine/evaluate.ts';
+import { evidence, onRelease, ranking, recommendation, TOP_N, type OnRelease } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
-import type { ActiveRun } from '../engine/release.ts';
 import { Rejected } from '../rejected.ts';
-import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import type { Session } from '../session.ts';
 
 /** 一次调用里用到的东西都出自同一个发布。 */
-type Context = { client: Client; session: Session; run: ActiveRun; semantics: Semantics };
+type Context = OnRelease & { session: Session };
 type Tool<A, R> = { description: string; args: z.ZodType<A>; run: (args: A, context: Context) => Promise<R> };
 const tool = <A, R>(t: Tool<A, R>) => t;
 
@@ -101,21 +99,7 @@ export function definitionsFor(campaigns: string[], actions: Action[]): ChatComp
 
 /** 工具和动作，接在一个库和一套进程上。 */
 export function toolbox(pool: Pool, stack = devStack) {
-  // 活动事实和词汇在一个发布里不会变，换了发布才重新读
-  let known: { releaseId: number; semantics: Semantics } | null = null;
-
-  async function within<T>(work: (context: Omit<Context, 'session'>) => Promise<T> | T): Promise<T> {
-    const client = await pool.connect();
-    try {
-      return await withRun(client, stack, async (run) => {
-        if (known?.releaseId !== run.releaseId) known = { releaseId: run.releaseId, semantics: await loadSemantics(stack.fuseki.endpoint) };
-        return work({ client, run, semantics: known.semantics });
-      });
-    } finally {
-      client.release();
-    }
-  }
-
+  const within = onRelease(pool, stack);
   return {
     /** 给模型的工具定义，和提示词、出口检查要用的词汇、活动。proposals 是其中哪些是动作。 */
     catalog: () => within(({ run, semantics }) => ({

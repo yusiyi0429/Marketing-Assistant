@@ -15,5 +15,5 @@ export const readSemantics = (): Semantics =>
 /** 几个目录下的全部文件，路径（相对仓库根目录）到全文。 */
 export function readTree(...directories: string[]): Record<string, string> {
   const paths = directories.flatMap((directory) => readdirSync(join(ROOT, directory), { recursive: true, encoding: 'utf8' }).map((name) => `${directory}/${name}`));
-  return Object.fromEntries(paths.filter((path) => /\.(yaml|md)$/.test(path)).map((path) => [path, readFileSync(join(ROOT, path), 'utf8')]));
+  return Object.fromEntries(paths.filter((path) => /\.(yaml|md|ttl)$/.test(path)).map((path) => [path, readFileSync(join(ROOT, path), 'utf8')]));
 }

@@ -3,7 +3,7 @@ import { DATA_NS } from '../config.ts';
 import type { PropertyTerm } from '../semantic/vocabulary.ts';
 import { fold, isReversed, type Test } from './fold.ts';
 import type { Scalar } from './schema.ts';
-import { hasZero, type Aggregated, type Compare, type Compared, type Exists, type Node, type Records } from './tree.ts';
+import { hasZero, type Aggregated, type Compare, type Compared, type Exists, type Node, type Records, type Tallied } from './tree.ts';
 
 /** 证据查询的模板里，客户号的占位符。 */
 export const CUSTOMER_ID = '{customer_id}';
@@ -46,15 +46,17 @@ export function renderer(asOf: string) {
   }
   const existence = (node: Exists, subject: string) => `${node.negated ? 'NOT ' : ''}EXISTS { ${records(node, subject).pattern} }`;
 
-  /** 聚合：取数的部分，和对结果的判断。没有记录时计数和合计记 0，平均、最小、最大没有值。 */
-  function aggregation(node: Aggregated, subject: string): { select: string; test: string } {
+  /** 聚合：有记录的对象各一行，算出来的值在 result 里。 */
+  function tally(node: Tallied, subject: string): { select: string; result: string } {
     const { variable: own, pattern } = records(node, subject);
     const result = `?${node.fn}${++count}`;
     const [operand, body] = node.property ? [variable(own, node.property), also(pattern, own, node.property)] : [own, pattern];
-    return {
-      select: `SELECT ${subject} (${functionOf(node)}(${operand}) AS ${result}) WHERE { ${body} } GROUP BY ${subject}`,
-      test: hasZero(node) ? judge(node, `COALESCE(${result}, 0)`, null) : judge(node, result, node.property),
-    };
+    return { select: `SELECT ${subject} (${functionOf(node)}(${operand}) AS ${result}) WHERE { ${body} } GROUP BY ${subject}`, result };
+  }
+  /** 取数的部分，和对结果的判断。没有记录时计数和合计记 0，平均、最小、最大没有值。 */
+  function aggregation(node: Aggregated, subject: string): { select: string; test: string } {
+    const { select, result } = tally(node, subject);
+    return { select, test: hasZero(node) ? judge(node, `COALESCE(${result}, 0)`, null) : judge(node, result, node.property) };
   }
 
   /** 必须满足的一条，写成 WHERE 里的一段。 */
@@ -114,11 +116,11 @@ export function renderer(asOf: string) {
     };
   }
 
-  return { clause, fact, found };
+  return { clause, tally, fact, found };
 }
 
 /** 天数是日期越晚越小，所以天数的最小值对应日期的最大值。 */
-export function functionOf({ fn, property }: Aggregated): string {
+export function functionOf({ fn, property }: Tallied): string {
   if (property && isReversed(property) && fn === 'min') return 'MAX';
   if (property && isReversed(property) && fn === 'max') return 'MIN';
   return fn.toUpperCase();

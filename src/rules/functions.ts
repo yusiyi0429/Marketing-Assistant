@@ -98,6 +98,13 @@ export function* aggregatesIn(part: unknown, path: Path = []): Generator<{ path:
   }
 }
 
+/** 引用函数的每一处，连同位置。只看结构对的。 */
+export function* callsIn(part: unknown, path: Path = []): Generator<{ path: Path; call: Call }> {
+  const parsed = call.safeParse(part);
+  if (parsed.success) yield { path, call: parsed.data };
+  else for (const [key, inner] of children(part)) yield* callsIn(inner, [...path, key]);
+}
+
 /** 去掉里里外外的引文。 */
 export const withoutQuotes = <T>(part: T): T => JSON.parse(JSON.stringify(part, (key, value: unknown) => (key === 'quote' ? undefined : value))) as T;
 

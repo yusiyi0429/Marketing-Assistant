@@ -1,0 +1,174 @@
+// 本体平台：每样东西写在哪里、用在哪里，分布怎么分组、门槛画在哪里。不查业务数据。
+import { describe, expect, test } from 'vitest';
+import { stringify } from 'yaml';
+import type { Ontology } from '../../src/api.ts';
+import { definitionsOf } from '../../src/platform/definitions.ts';
+import { cutsOf, evenBins, labelOf, type Bin } from '../../src/platform/spread.ts';
+import { compileRules } from '../../src/rules/compile.ts';
+import { generate } from '../../src/rules/generate.ts';
+import { parseRules } from '../../src/rules/load.ts';
+import { awayFrom, spaced } from '../../src/rules/readback.ts';
+import { readSemantics, readTree } from '../fixtures.ts';
+
+const semantics = readSemantics();
+const files = readTree('ontology', 'rules', 'functions', 'actions');
+const { enumValues } = semantics.vocabulary;
+const { view, sites } = definitionsOf(files, semantics, generate(compileRules(parseRules(files), semantics), enumValues, '2026-12-28').campaigns);
+const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 'policies' | 'campaigns' | 'actions'>(kind: K, name: string) =>
+  (view[kind] as { name: string }[]).find((t) => t.name === name) as Ontology[K][number];
+
+describe('定义', () => {
+  test('一样不少，都找得到写在哪个文件的哪一行', () => {
+    expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([5, 4, 20, 3]);
+    for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
+      expect(definition, name).not.toBeNull();
+      const { file, line, text } = definition!;
+      const written = files[file]!.split('\n').slice(line - 1).join('\n');
+      expect(written.startsWith(text), `${name} 在 ${file}:${line}`).toBe(true);
+      // 本体里的从名字写到句点，别的是整个文件
+      expect(text).toMatch(file.endsWith('.ttl') ? new RegExp(`^:${name} [^]*\\.$`) : new RegExp(`^(segment|function|policy|campaign|action): ${name}$`, 'm'));
+    }
+  });
+
+  test('注释里有句点的，也读到这一句结束', () => {
+    expect(named('classes', 'Holding').definition).toEqual({
+      file: 'ontology/bank.ttl', line: expect.any(Number),
+      text: ':Holding      a owl:Class ; rdfs:label "持有记录"@zh ; :unit "笔"@zh ;\n    rdfs:comment "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。"@zh .',
+    });
+  });
+
+  test('数据从哪里来', () => {
+    const sourceOf = (kind: 'classes' | 'properties' | 'relations', ...names: string[]) => names.map((n) => named(kind, n).source);
+    expect(sourceOf('classes', 'Holding', 'TimeDeposit', 'PayrollCustomer', 'CardCampaign', 'Policy')).toEqual(['表 holding', 'product.product_class', '由规则推出', 'ontology/campaigns.ttl', 'ontology/campaigns.ttl']);
+    expect(sourceOf('properties', 'amount', 'daysToMaturity', 'benefit')).toEqual(['holding.amount', '由到期日换算', 'ontology/campaigns.ttl']);
+    expect(sourceOf('relations', 'heldBy', 'holds', 'suitableFor')).toEqual(['holding.customer_id', 'holding.customer_id', '由规则推出']);
+  });
+
+  test('上下级、单位、约束、取值', () => {
+    expect(['LumpSumDeposit', 'TimeDeposit', 'Product', 'AffluentCustomer'].map((n) => named('classes', n).parent)).toEqual(['TimeDeposit', 'Product', null, 'Customer']);
+    expect(['Customer', 'Contact', 'Product', 'Fund', 'FundCampaign'].map((n) => named('classes', n).unit)).toEqual(['人', '次', '个', '笔持有', '个活动']);
+    expect(['riskLevel', 'amount', 'note'].map((n) => named('properties', n).limits)).toEqual([['可以是空的', '1 到 5'], ['必填', '不小于 0'], []]);
+    expect(named('properties', 'channel').values.map((v) => v.label)).toEqual(['电话', '短信', '手机银行推送']);
+    expect(named('classes', 'PayrollCustomer').conditions).toEqual(['近 60 天内有代发工资入账']);
+  });
+
+  test('策略写成放行的条件。门槛取自活动的，说是哪个活动事实', () => {
+    expect(named('policies', 'WealthContactPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级', '近 30 天内电话触达少于 2 次']);
+    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁', '近 30 天内电话触达少于 2 次']);
+  });
+
+  test('动作要填什么、写哪几列、写进去的谁在读', () => {
+    const optOut = named('actions', 'opt_out');
+    expect([optOut.assistant, optOut.params, optOut.requires]).toEqual([true, [{ label: '客户原话', optional: false, choices: [] }], ['这位客户已经登记过谢绝营销']]);
+    expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
+    expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['MarketingOptOutPolicy'], campaigns: [], actions: [] });
+    expect(named('actions', 'log_contact').readers).toEqual({
+      functions: ['phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
+    });
+    // 反馈现在没有规则读
+    expect(Object.values(named('actions', 'log_feedback').readers).flat()).toEqual([]);
+  });
+});
+
+describe('用在哪里', () => {
+  /** 照文件里写的字找，和编译出来的比：直接写着的，隔着函数和客群的。 */
+  const written = (directory: string, words: string[]) =>
+    Object.entries(files).filter(([file, text]) => file.startsWith(directory) && words.some((word) => new RegExp(`\\b${word}\\b`).test(text)));
+  test.each<[string, string[], string[]]>([
+    ['Holding', ['holds', 'demand_deposit_total'], ['NearMaturityTimeDepositCustomer']],
+    ['Contact', ['hasContact', 'phone_contacts'], []],
+    ['Transaction', ['hasTransaction', 'card_spend_count', 'card_spend_total'], ['PayrollCustomer']],
+    ['MonthlyAsset', ['hasMonthlyAsset', 'average_assets'], ['AffluentCustomer']],
+    ['CreditCard', ['CreditCard'], []],
+    ['LumpSumDeposit', ['LumpSumDeposit', 'TimeDeposit'], ['NearMaturityTimeDepositCustomer']], // 说到定期存款，整存整取也算
+  ])('%s，函数和客群展开以后再算', (name, words, segments) => {
+    const { usage } = named('classes', name);
+    const nameIn = ([, text]: [string, string]) => /^(?:segment|policy|campaign): (\w+)$/m.exec(text)![1]!;
+    expect(usage.segments.toSorted()).toEqual(segments);
+    expect(usage.campaigns.toSorted()).toEqual(written('rules/campaigns/', [...words, ...segments]).map(nameIn).sort());
+    expect(usage.policies.toSorted()).toEqual(written('rules/policies/', [...words, ...segments]).map(nameIn).sort());
+  });
+
+  test('口径里每一处引用函数的都在，回读和那一条条件一样', () => {
+    const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/\{function: (\w+)/g)].map((m) => m[1]!));
+    expect(sites.map((s) => s.function).sort()).toEqual(inFiles.sort());
+    expect(sites.length).toBe(10);
+    const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
+    for (const { kind, name, text } of sites) expect(conditions[kind](name), name).toContain(text);
+    expect(named('functions', 'phone_contacts')).toMatchObject({
+      initial: { days: 30 }, // 用得最多的
+      calls: [
+        { name: 'WealthContactPolicy', params: { days: 30 }, text: '近 30 天内电话触达少于 2 次' }, { name: 'DepositContactPolicy', text: '近 30 天内电话触达少于 3 次' },
+        { name: 'CardContactPolicy' }, { kind: 'campaign', name: 'WealthCheckup', params: { days: 90 } },
+      ],
+    });
+  });
+
+  test('正反两个方向的关系，用在同样的地方；换算之前的属性，也算用到了', () => {
+    expect(named('relations', 'hasContact').usage).toEqual(named('relations', 'contactOf').usage);
+    expect(named('relations', 'hasContact').usage.actions).toEqual(['log_contact']);
+    expect(named('properties', 'birthDate').usage.campaigns).toEqual(named('properties', 'age').usage.campaigns);
+  });
+});
+
+describe('分布怎么分组', () => {
+  const bins = (...edges: [from: number, count: number][]): Bin[] => edges.map(([from, count], i) => ({ from, to: edges[i + 1]?.[0] ?? null, count }));
+
+  test('等宽分组不超过十组，门槛正好落在边上', () => {
+    const ages = Array.from({ length: 70 }, (_, i): [number, number] => [18 + i, 1]);
+    expect(evenBins(ages).map((b) => [b.from, b.to, b.count])).toEqual([[10, 20, 2], [20, 30, 10], [30, 40, 10], [40, 50, 10], [50, 60, 10], [60, 70, 10], [70, 80, 10], [80, 90, 8]]);
+    expect(evenBins(ages, [55]).map((b) => b.from)).toEqual([10, 20, 30, 40, 50, 55, 60, 70, 80]);
+    expect(evenBins([[-100, 1], [720, 2]]).map((b) => [b.from, b.count])).toEqual([[-100, 1], [0, 0], [100, 0], [200, 0], [300, 0], [400, 0], [500, 0], [600, 0], [700, 2]]);
+    expect(evenBins([[3, 7]])).toEqual([{ from: 3, to: 4, count: 7 }]);
+    expect(evenBins([])).toEqual([]);
+  });
+
+  test.each<[Pick<Bin, 'from' | 'to'>, string | null, boolean, string]>([
+    [{ from: 2, to: 3 }, '次', true, '2 次'],
+    [{ from: 5, to: 10 }, '次', true, '5 至 9 次'],
+    [{ from: 100, to: null }, '笔', true, '100 笔以上'],
+    [{ from: -100, to: 0 }, '天', true, '已过 1 至 100 天'],
+    [{ from: 0, to: 0.0001 }, '元', false, '0 元'],
+    [{ from: 0.0001, to: 1_000 }, '元', false, '不到 1,000 元'],
+    [{ from: 5_000, to: 5_000.0001 }, '元', false, '5,000 元'], // 门槛是“高于 5,000”，正好 5,000 的单独一组
+    [{ from: 5_000.0001, to: 10_000 }, '元', false, '5,000 至 1 万元'],
+    [{ from: 100_000, to: 100_040 }, '元', false, '10 万至 100,040 元'], // 说成“10 万至 10 万”就看不懂了
+    [{ from: 123_400, to: 500_000 }, '元', false, '12.34 万至 50 万元'],
+    [{ from: 5_000, to: 10_000 }, '元', false, '5,000 至 1 万元'],
+    [{ from: 10_000_000, to: null }, '元', false, '1,000 万元以上'],
+  ])('%o 写成 %s %s → %s', (bin, unit, isWhole, label) => {
+    expect(labelOf({ ...bin, count: 0 }, unit, isWhole)).toBe(label);
+  });
+
+  test('基准日往回拨过，还没有发生的记录说成几天后，不说已过', () => {
+    expect([labelOf({ from: -20, to: 0, count: 0 }, '天', true, 'daysSince'), labelOf({ from: -1, to: 0, count: 0 }, '个月', true, 'monthsSince')]).toEqual(['1 至 20 天后', '1 个月后']);
+    expect([spaced(`到期日在${awayFrom('daysUntil', 0)}`), spaced(`到期日在${awayFrom('daysUntil', 10)}`)]).toEqual(['到期日在今天', '到期日在 10 天后']);
+    expect([awayFrom('daysSince', -22), awayFrom('daysSince', 0), awayFrom('daysSince', 5), awayFrom('monthsSince', -1), awayFrom('monthsSince', 1), awayFrom('daysUntil', -3)])
+      .toEqual(['22 天后', '今天', '5 天前', '1 个月后', '上月', '3 天前']);
+  });
+
+  test('门槛的线画在数的人那一边。同一条线写在一起，全在一边的不画', () => {
+    const spread = bins([0, 60], [1, 30], [2, 8], [3, 2]);
+    const blocked = (who: string, from: number) => ({ who, say: (names: string) => `${names}不推`, counted: (v: number) => v >= from });
+    expect(cutsOf(spread, [blocked('存款类', 3), blocked('理财类', 2), blocked('信用卡类', 2), blocked('谁也不挡', 9)])).toEqual([
+      { before: 2, side: 'below', count: 10, text: '理财类、信用卡类不推' }, { before: 3, side: 'below', count: 2, text: '存款类不推' },
+    ]);
+    const checkup = (counted: (v: number) => boolean) => cutsOf(spread, [{ who: '财富体检', say: (names) => names, counted }]);
+    expect(checkup((v) => v === 0)).toEqual([{ before: 1, side: 'above', count: 60, text: '财富体检' }]);
+    // 夹在中间的，两头各一条，数的都是中间的人；中间挖掉一块的，一边一条，各数各的
+    expect(checkup((v) => v === 1 || v === 2)).toEqual([{ before: 1, side: 'below', count: 38, text: '财富体检' }, { before: 3, side: 'above', count: 38, text: '财富体检' }]);
+    expect(checkup((v) => v !== 1)).toEqual([{ before: 1, side: 'above', count: 60, text: '财富体检' }, { before: 2, side: 'below', count: 10, text: '财富体检' }]);
+  });
+});
+
+test('以前的发布没有函数和动作，汇总直接写在口径里，也看得了', () => {
+  const { campaigns, segments, policies } = parseRules(files);
+  const older = {
+    ...Object.fromEntries(Object.entries(files).filter(([file]) => file.startsWith('ontology/'))),
+    ...Object.fromEntries([...campaigns, ...segments, ...policies].map((f) => [f.file, stringify(f.rule)])),
+  };
+  const { view: seen } = definitionsOf(older, semantics, generate(compileRules(parseRules(older), semantics), enumValues, '2026-12-28').campaigns);
+  expect([seen.functions, seen.actions, seen.campaigns.length]).toEqual([[], [], 20]);
+  for (const c of seen.classes) expect(c.usage, c.name).toEqual({ ...named('classes', c.name).usage, functions: [], actions: [] });
+});

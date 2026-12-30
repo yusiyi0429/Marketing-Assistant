@@ -14,7 +14,7 @@
 | `pnpm draft:create campaign_docs/<活动>.md` | 从活动文档起草口径，草稿在 build/drafts/，评审报告在 build/review/。要密钥，每份 1 到 3 次调用 |
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检。中间提交过动作的，校验和本来就会不同，会写明提交过几个 |
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
-| `pnpm dev` | 起坐席接口（8787）和页面 http://127.0.0.1:5173 ，要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
+| `pnpm dev` | 起接口（8787）和两个页面：坐席工作台 http://127.0.0.1:5173 ，本体平台 http://127.0.0.1:5173/ontology 。要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
 | `docker compose --env-file .env.local up --build --wait` | 打镜像，起四个容器（应用、Fuseki、Ontop、数据库），页面在 http://127.0.0.1:8787 。先在 .env.local 里写 DEEPSEEK_API_KEY 和 DB_PASSWORD。停：`docker compose --env-file .env.local down`，数据还在；后面加 `--volumes` 会连数据一起删。和 `pnpm dev` 用同一个端口，不能同时起 |
 | `docker compose --env-file .env.local exec app node scripts/release.ts list` | 在容器里执行脚本，别的脚本同理 |
 | `pnpm build:web` | 打包页面到 build/web/，有它时 8787 端口也提供页面。容器用，开发不用 |
@@ -49,6 +49,7 @@
 - 坐席助手的对话循环、出口检查、固定话术也在 src/agents/，四个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
 - 坐席页面的状态和请求都在 web/src/call.ts。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
+- 本体平台现在有两页，本体、函数和动作，只看不改。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
 
 ## 规矩
@@ -84,6 +85,8 @@
 - 提示词给模型分工时要说清剩下的归谁，不然它看见了也不写、也不报（实施计划第 17 节第 17 条）
 - 提示词里不要拿客户的具体情况举例，模型会当成事实说出来（实施计划第 17 节第 20 条）
 - 页面切换不要用浏览器的 View Transition，播放时按钮点不到（实施计划第 17 节第 24 条）
+- `useEffect` 里不要直接返回 `scrollIntoView()`：新版 Chromium 里它返回一个 Promise，React 当成清理函数去调，整页崩掉（实施计划第 17 节第 32 条）
+- 集成测试一起跑，数据库的 100 个连接用得到 86 个。新加的测试同时查太多，别的测试会偶尔报 `too many clients already`（实施计划第 17 节第 33 条）
 - 在页面上提交动作会改开发库里的客户。读开发库的测试两边都要现查，不要和写死的数比（实施计划第 17 节第 28 条）
 - 在仓库的副本里核对东西，node_modules 要复制一份（`cp -Rc`），不能用符号链接指回来。在副本里跑 pnpm 会自动重装，把仓库自己的 node_modules 改成指向副本，副本一删就坏
 - app.match 刚写完时没有统计信息，自连接会选到很慢的执行计划（2 万行跑了 22 秒）。先按客户归拢再配对
