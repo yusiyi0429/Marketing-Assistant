@@ -36,6 +36,8 @@ const GOOD = changed(() => {});
 describe('提示词', () => {
   const prompt = systemPrompt(semantics, rules);
 
+  test('整份提示词和存着的一样：本体里加的东西没有混进来。确实要改的，用 vitest -u 更新，再重跑起草回归', () => expect(prompt).toMatchFileSnapshot('../fixtures/draft-prompt.md'));
+
   test.each(EXAMPLES)('示例 %s 的输出就是已经发布的口径和活动事实', (name) => {
     const { problems, checked } = checkDraft(JSON.stringify(exampleOf(name)), docOf(name), base);
     expect(problems).toEqual([]);
