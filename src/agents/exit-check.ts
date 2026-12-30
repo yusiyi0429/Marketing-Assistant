@@ -1,4 +1,4 @@
-// 出口检查：给坐席看的回复，先和本次会话的工具结果核对，见实施计划第 12.3 节。
+// 出口检查：给客户经理看的回复，先和本次会话的工具结果核对，见实施计划第 12.3 节。
 import { INQUIRY_ANSWERS, OUTCOMES, type FitProduct, type Proposal, type RecommendedItem, type Recommendations, type Submission, type UnfitProduct } from '../api.ts';
 import { isRelaxable } from '../inquiry/fit.ts';
 import type { Semantics } from '../semantic/semantics.ts';
@@ -113,7 +113,7 @@ const SAME_RUN = 6;
 const squash = (text: string, digits: string) => text.replace(/[\s\p{P}]/gu, '').replace(/\d+/g, digits);
 /** 说到这些，就是在说能得到什么。 */
 const GIVES = /[送赠免折返]|减金|加息|优惠|权益|优先预约|基础上加/;
-/** 对坐席说的“您”。提示词要求称呼坐席用“你”，模型有时还是会写“已经帮您记下”。 */
+/** 对客户经理说的“您”。提示词要求称呼客户经理用“你”，模型有时还是会写“已经帮您记下”。 */
 const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
 /** 客户来问时，问的、说的都是客户：“您问的股票基金丁”是对他说的。 */
 const TO_AGENT_ON_INQUIRY = /[帮给替为]您[记查看确]|您要[查看确]/g;
@@ -121,14 +121,14 @@ const addressed = (part: string, inquiry = false) => part.replace(inquiry ? TO_A
 
 /** 说的是等着确认的那张卡片。 */
 const CARD = /卡片|反馈|提议|拟[好了]|记[为下录]|写[下入]/;
-/** 请坐席确认时说的“您”，和只有这么一句的。 */
+/** 请客户经理确认时说的“您”，和只有这么一句的。 */
 const CONFIRMING = /您的?屏幕|[帮给替为]您[^，。；！？]{0,24}(?:屏幕|卡片|提议|拟好)|(?:请|麻烦|要|等)您[^，。；！？]{0,10}确认/g;
 const JUST_ASKING = /^[^，。；！？您]{0,6}您[^，。；！？]{0,10}确认(?:一下)?[。；！？\s]*$/;
 /** “可以这样说：”往后，是念给客户的。 */
 const LEAD_IN = /[说念回讲答][^，。]{0,4}：/;
 
 /**
- * 去掉请坐席确认卡片的句子：“已经为您拟好，记为客户采纳”“还需要您在屏幕上点一下确认”。只在这一轮有提议时用。
+ * 去掉请客户经理确认卡片的句子：“已经为您拟好，记为客户采纳”“还需要您在屏幕上点一下确认”。只在这一轮有提议时用。
  * 还对客户说了别的，或者在引号里、在“可以这样说：”往后，就不是：“您在手机屏幕上点确认，就能参加”是念给客户的。
  */
 const withoutCards = (text: string): string => text.split('\n').map((line) => {
@@ -141,7 +141,7 @@ const withoutCards = (text: string): string => text.split('\n').map((line) => {
 
 /**
  * 回复里念给客户的部分：引号里对“您”说的话；没有引号的，一行里从开始对“您”说话、或者“可以这样说：”往后都算。
- * proposing 是这一轮提议了动作，还等着坐席确认。inquiry 是客户来问。
+ * proposing 是这一轮提议了动作，还等着客户经理确认。inquiry 是客户来问。
  */
 export function toCustomer(text: string, proposing = false, inquiry = false): string[] {
   return (proposing ? withoutCards(text) : text).split('\n').flatMap((line) => {
@@ -193,7 +193,7 @@ function leaks(said: string[], results: string[], names: Names, inquiry: boolean
 
 /**
  * 在介绍哪些活动：照着说了权益的；提到它的那句话在说能得到什么的；对客户说话（“您”）时提到的。
- * 坐席问条件、问时间、让记反馈时，回复里也会有活动名，那不是介绍。
+ * 客户经理问条件、问时间、让记反馈时，回复里也会有活动名，那不是介绍。
  */
 export function introduced(text: string, { campaigns }: Names, proposing = false): Offer[] {
   // 名字里也有“优惠”“返现”“专属理财”，先拿掉
@@ -333,7 +333,7 @@ function claimsIn(clause: string, { campaigns, goods }: Names): Claim[] {
     ({ about, outcome: (clause.slice(at, found[i + 1]?.at).match(OUTCOME) ?? (found.length === 1 ? clause.match(OUTCOME) : null))?.at(-1) }));
 }
 
-/** 这通来电里提交过的动作，和客户现在是不是谢绝营销。waiting 是前面几轮提议了、还没有确认的，卡片还在屏幕上。 */
+/** 这次谈话里提交过的动作，和客户现在是不是谢绝营销。waiting 是前面几轮提议了、还没有确认的，卡片还在屏幕上。 */
 export type Standing = { submitted: Submission[]; optedOut: boolean; waiting: Proposal[] };
 
 /** 请人点卡片上的确认。“要跟网点确认”“四点八去确认”不是。 */
@@ -357,7 +357,7 @@ function withoutCard(text: string, cards: Proposal[], { campaigns }: Names): str
 
 /**
  * 没有写下，却说写下了；没有提议，却请人点确认；客户谢绝营销了，却还在对客户介绍活动。proposals 是这一轮刚提议的，一定还没有写下。
- * 按小句看：说到谢绝营销的，看客户的数据；说到活动的，看它最后一次提交的是不是这个答复；都没有说到的，看这通来电有没有提交过什么。
+ * 按小句看：说到谢绝营销的，看客户的数据；说到活动的，看它最后一次提交的是不是这个答复；都没有说到的，看这次谈话有没有提交过什么。
  */
 export function contradicts(text: string, { submitted, optedOut, waiting }: Standing, proposals: Proposal[], names: Names): string[] {
   // 约了下次联系的，答复就是“约时间”，填的几样里没有这三个字
@@ -455,7 +455,7 @@ export function callerCheck(text: string, { manager }: Caller): string[] {
 
 /**
  * 开场话术照着念给客户听，查得更严：数字和名字只能来自排第一的活动，和快到期的那一笔，年龄、余额这些就念不出去；
- * 活动的披露语一定要有，换了说法认不出是在介绍它也一样；没有快到期的不能说有；不能夹带给坐席看的说明。
+ * 活动的披露语一定要有，换了说法认不出是在介绍它也一样；没有快到期的不能说有；不能夹带给客户经理看的说明。
  * details 是写话术时另外查的，排第一的活动的内容。
  */
 export function openingCheck(text: string, { items }: Recommendations, details: string[], names: Names, caller: Caller): string[] {

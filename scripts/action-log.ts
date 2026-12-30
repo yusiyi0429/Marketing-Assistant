@@ -25,7 +25,7 @@ try {
   else console.table(rows.map((r) => {
     const { label, fields } = described(r, run);
     return {
-      编号: r.id, 时间: r.at.toLocaleString('zh-CN'), 坐席: r.operator, 客户: r.customer, 动作: label,
+      编号: r.id, 时间: r.at.toLocaleString('zh-CN'), 客户经理: r.operator, 客户: r.customer, 动作: label,
       填了: fields.map((f) => `${f.label} ${f.value}`).join('，'), 改了: r.edits.map(changed).join('；'), 助手提议: r.proposed ? '是' : '',
     };
   }));

@@ -91,7 +91,7 @@ INSERT INTO app.operator VALUES ('1001', '林晓'), ('1002', '周宁'), ('1003',
 CREATE TABLE IF NOT EXISTS app.session (
   session_id  UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   customer_id BIGINT      NOT NULL,
-  operator_id TEXT,                                   -- 客户经理的工号，见 manager。2026-12-30 以前的来电没有记，是空的
+  operator_id TEXT,                                   -- 客户经理的工号，见 manager。2026-12-30 以前的会话没有记，是空的
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   kind        TEXT,                                   -- 哪一种谈话：inquiry 客户来问，outreach 主动联系。M8 第 4 步以前输入客户号的是空的，当作 inquiry
   campaign    TEXT,                                   -- 从哪个活动的名单来的，不是从名单来的是空的
@@ -104,12 +104,12 @@ CREATE TABLE IF NOT EXISTS app.message (
   seq         INTEGER     NOT NULL,                   -- 从 1 起。两个请求同时答一个会话时，后存的会撞上主键
   body        JSONB       NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  -- 下面几列只有给坐席看的回复才有
+  -- 下面几列只有给客户经理看的回复才有
   fixed       TEXT,                                   -- 用了固定话术的原因，模型写的是空的
   model       TEXT,                                   -- 没有调模型的是空的
   drafts      JSONB,                                  -- 模型写过的每一稿，和出口检查报出的问题
   duration_ms INTEGER,                                -- 从收到请求到有了回复
-  proposals   JSONB,                                  -- 助手提议的动作，等坐席确认
+  proposals   JSONB,                                  -- 助手提议的动作，等客户经理确认
   PRIMARY KEY (session_id, seq)
 );
 
@@ -137,13 +137,13 @@ CREATE TABLE IF NOT EXISTS app.action_log (
   edits      JSONB       NOT NULL,                    -- 见 src/actions/submit.ts 的 Edit
   release_id INTEGER     NOT NULL REFERENCES app.rule_release,
   as_of      DATE        NOT NULL,
-  reply_seq  INTEGER,                                 -- 助手在哪条回复里提议的。坐席自己点的是空的
+  reply_seq  INTEGER,                                 -- 助手在哪条回复里提议的。客户经理自己点的是空的
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   FOREIGN KEY (session_id, reply_seq) REFERENCES app.message
 );
 
 -- 旧库补成和新建的一样，业务表见 src/synth/schema.sql。
--- 2026-12-30 以前的：来电没有记坐席，反馈存在 app.feedback，触达没有自动编号。
+-- 2026-12-30 以前的：会话没有记客户经理，反馈存在 app.feedback，触达没有自动编号。
 -- M8 第 2 步以前的：会话的工号用外键指着 app.operator，没有 manager，触达和反馈各少一列。客户和产品新加的列、
 -- 视图 last_answer、约定和咨询两张表不在这里补，重新生成数据时才有。
 -- M8 第 3 步以前的：推荐没有存 context。M8 第 4 步以前的：会话没有存 needs。

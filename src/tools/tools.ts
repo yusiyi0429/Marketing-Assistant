@@ -1,5 +1,5 @@
 // 助手的工具：六个查询，加上可以提议的动作，见实施计划第 10.1、10.3 节。参数都用 Zod 定义一次。
-// 客户号不在任何参数里：它由会话注入，模型和坐席都改不了。
+// 客户号不在任何参数里：它由会话注入，模型和客户经理都改不了。
 import type { ChatCompletionFunctionTool } from 'openai/resources';
 import type { Pool } from 'pg';
 import * as z from 'zod';
@@ -181,7 +181,7 @@ export function toolbox(pool: Pool, stack = devStack) {
     /** 助手提议一个动作：核对参数和条件，什么都不写。 */
     propose: (session: Session, name: string, args: unknown): Promise<Proposal> => within((context) => propose({ ...context, session }, name, args)),
 
-    /** 坐席提交一个动作，返回记录的编号。replySeq 是助手在哪条回复里提议的。 */
+    /** 客户经理提交一个动作，返回记录的编号。replySeq 是助手在哪条回复里提议的。 */
     submit: (session: Session, name: string, args: unknown, replySeq: number | null = null): Promise<number> =>
       within((context) => submit({ ...context, session }, name, args, replySeq)),
 

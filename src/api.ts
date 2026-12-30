@@ -1,4 +1,4 @@
-// 工具和 HTTP 接口的返回值，见实施计划第 10 节。服务和坐席页面都从这里引。
+// 工具和 HTTP 接口的返回值，见实施计划第 10 节。服务和客户经理工作台都从这里引。
 
 /** 一个条件，和这位客户的实际情况。 */
 export type Condition = {
@@ -30,7 +30,7 @@ export type RecommendedItem = {
   rank: number;
   conditions: Condition[];
   benefit: string;
-  /** 必须披露语，坐席要原文告知。 */
+  /** 必须披露语，客户经理要原文告知。 */
   disclosure: string | null;
 };
 export type Recommendations = {
@@ -163,19 +163,19 @@ export type Results = {
 export const QUERY_TOOLS: Record<keyof Results, true> = { recommend: true, explain: true, why_not: true, campaign_detail: true, find_products: true, compare_products: true };
 export type ToolUse = { [N in keyof Results]: { name: N; args: unknown; result: Results[N] } }[keyof Results];
 
-/** 助手提议的动作。坐席确认了，把 action 和 params 原样提交。 */
+/** 助手提议的动作。客户经理确认了，把 action 和 params 原样提交。 */
 export type Proposal = {
   action: string;
   /** 动作的中文名。 */
   label: string;
   params: Record<string, string | boolean>;
-  /** 填了什么，给坐席看。 */
+  /** 填了什么，给客户经理看。 */
   fields: { label: string; value: string }[];
 };
 /** 提交了的动作。同一件事提交了几次的，以 action_id 最大的为准。 */
 export type Submission = Proposal & { action_id: number };
 
-/** 坐席，签入时选。 */
+/** 客户经理，签入时选。 */
 export type Operator = { id: string; name: string };
 
 // ---------- 主动联系的首页和名单，见实施计划第 16 节 M8。都只认工号，还没有会话 ----------
@@ -257,7 +257,7 @@ export const FIXED_REASONS = {
 } as const;
 export type FixedReason = keyof typeof FIXED_REASONS;
 
-/** 给坐席看的一条回复。 */
+/** 给客户经理看的一条回复。 */
 export type Reply = {
   /** 会话里的第几条消息。确认提议时带上它。 */
   seq: number;
@@ -266,7 +266,7 @@ export type Reply = {
   fixed: FixedReason | null;
   /** 这一轮查了什么。 */
   tools: ToolUse[];
-  /** 这一轮提议的动作，坐席确认了才写。 */
+  /** 这一轮提议的动作，客户经理确认了才写。 */
   proposals: Proposal[];
   /** 从收到请求到有了回复。 */
   ms: number;

@@ -1,4 +1,4 @@
-// 采纳率：坐席的反馈按活动和规则汇总，见实施计划第 14 节。只作为调整优先级的参考，不影响适不适合。
+// 采纳率：客户经理的反馈按活动和规则汇总，见实施计划第 14 节。只作为调整优先级的参考，不影响适不适合。
 import type { Client } from 'pg';
 import type { Outcome } from '../api.ts';
 
@@ -8,14 +8,14 @@ export type Adoption = { campaign: string; rule: string; version: number } & Rec
 };
 export type AdoptionReport = {
   rows: Adoption[];
-  /** 一共记了几条，来自几通来电，最早和最晚是什么时候。 */
+  /** 一共记了几条，来自几次谈话，最早和最晚是什么时候。 */
   recorded: number;
   calls: number;
   from: Date | null;
   to: Date | null;
 };
 
-/** 同一通来电里，一个活动只算 feedback_id 最大的那一条：坐席改主意就再记一条。黄金客户的答复是造出来的，没有会话，不算。 */
+/** 同一次谈话里，一个活动只算 feedback_id 最大的那一条：客户经理改主意就再记一条。黄金客户的答复是造出来的，没有会话，不算。 */
 export async function adoption(client: Client): Promise<AdoptionReport> {
   const { rows } = await client.query<Omit<Adoption, 'rate'>>(
     `WITH final AS (

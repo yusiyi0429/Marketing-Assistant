@@ -116,7 +116,7 @@ async function check({ client, session, run, semantics }: Context, action: Actio
   return { params, before: customer.before, products };
 }
 
-/** 看看能不能提交，给坐席看填了什么。 */
+/** 看看能不能提交，给客户经理看填了什么。 */
 export async function propose(context: Context, name: string, args: unknown): Promise<Proposal> {
   const action = find(context.run, name);
   const { params } = await check(context, action, args, false);
@@ -198,7 +198,7 @@ export async function rehearse(client: Client, actions: Action[], run: Writing['
   return refused;
 }
 
-/** 提交一个动作，返回记录的编号。replySeq 是助手在哪条回复里提议的，坐席自己点的是空的。 */
+/** 提交一个动作，返回记录的编号。replySeq 是助手在哪条回复里提议的，客户经理自己点的是空的。 */
 export async function submit(context: Context, name: string, args: unknown, replySeq: number | null): Promise<number> {
   const { client, session, run } = context;
   const action = find(run, name);
@@ -226,7 +226,7 @@ export function described({ action: name, params }: Pick<Submission, 'action' | 
   return { label: action?.label ?? name, fields: action ? fieldsOf(action, params, run) : Object.entries(params).map(([label, value]) => ({ label, value: String(value) })) };
 }
 
-/** 这通来电里提交过的，先提交的在前。 */
+/** 这次谈话里提交过的，先提交的在前。 */
 export async function submissions({ client, session, run }: Context): Promise<Submission[]> {
   const { rows } = await client.query<Pick<Submission, 'action_id' | 'action' | 'params'>>(
     'SELECT action_id, action, params FROM app.action_log WHERE session_id = $1 ORDER BY action_id', [session.id]);
