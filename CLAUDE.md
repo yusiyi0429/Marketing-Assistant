@@ -31,6 +31,7 @@
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
 | `pnpm data:generate` | 重新生成合成数据，替换原有业务表，清掉批量结果，并重启 Fuseki 和 Ontop。动作改过的数据和反馈也一起没有了，动作的记录还在。可带 `--customers 1000000 --seed 42 --as-of 2026-12-28`，默认 10 万客户 |
 | `pnpm data:check` | 数据质量检查，结果写进 app.dq_result，有不合格时退出码为 1 |
+| `pnpm ontology:extract` | 从表结构和现有口径抽本体的候选，和手写的本体比，写到 build/extract/（report.md 给人看，candidates.json 给程序用）。比的是正在运行的发布。只读，不调用模型，约 2 秒 |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test:unit` | 单元测试，不需要起进程 |
 | `pnpm test` | 全部测试，要先 `pnpm stack:up` |
@@ -50,6 +51,7 @@
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
 - 坐席页面的状态和请求都在 web/src/call.ts。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - 本体平台现在有两页，本体、函数和动作，只看不改。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
+- 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
 
 ## 规矩

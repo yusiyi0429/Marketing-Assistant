@@ -29,7 +29,7 @@ export type Definitions = {
 const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
 
 /** 一条条件用到的类、属性、关系。客群连同它的定义一起算。 */
-function* termsIn(node: Node): Generator<string> {
+export function* termsIn(node: Node): Generator<string> {
   const ofProperty = (p: PropertyTerm) => [p.name, p.derived?.from, p.domain].filter((name) => name != null);
   function* ofRecords({ link, record, where }: Records): Generator<string> {
     yield* [link.name, link.inverseOf ?? link.name, record.name];

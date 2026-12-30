@@ -27,6 +27,7 @@
     "dev:web": "vite web",
     "build:web": "vite build web",
     "online:measure": "node scripts/measure-online.ts",
+    "ontology:extract": "node scripts/extract.ts",
     "eval:rules": "node evals/rules.ts",
     "eval:chat": "node --env-file-if-exists=.env.local evals/chat.ts",
     "eval:regrade": "node evals/regrade.ts",

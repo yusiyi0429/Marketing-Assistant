@@ -93,7 +93,7 @@ export function cutsOf(bins: Bin[], thresholds: Threshold[]): Spread['cuts'] {
   return [...cuts.values()].map(({ names, say, ...cut }) => ({ ...cut, text: say(names.join('、')) })).sort((a, b) => a.before - b.before || (a.side === 'above' ? -1 : 1));
 }
 
-const HOW: Record<Derivation, string> = { yearsSince: '到基准日满几年', daysSince: '到基准日过了几天', daysUntil: '离基准日还有几天', monthsSince: '离基准日几个月' };
+export const HOW: Record<Derivation, string> = { yearsSince: '到基准日满几年', daysSince: '到基准日过了几天', daysUntil: '离基准日还有几天', monthsSince: '离基准日几个月' };
 
 /** 按日期分组的条数。没有日期的那一行没有 value。 */
 function overDates(rows: { value?: string; n: string }[], by: Derivation, unit: string | null, asOf: string, cuts: number[] = []) {
