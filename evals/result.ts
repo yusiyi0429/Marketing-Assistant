@@ -56,10 +56,12 @@ export function spread(values: number[]): Spread {
   return { count: sorted.length, median: at(0.5), p95: at(0.95), max: at(1) };
 }
 
-const suiteDirectory = (suite: Suite) => join(BUILD_DIR, 'evals', suite);
+/** 抽取不在三套回归里：没有逐题的对错，不能拿来前后比，只是结果放在一起。 */
+type Folder = Suite | 'extract';
+const suiteDirectory = (suite: Folder) => join(BUILD_DIR, 'evals', suite);
 
 /** 每跑一次建一个目录，用开始的时间命名，不盖掉以前的。label 是模型名，或者说明只跑了几份。 */
-export function runDirectory(suite: Suite, at: Date, label = ''): string {
+export function runDirectory(suite: Folder, at: Date, label = ''): string {
   const time = at.toLocaleString('sv-SE').replace(/[-:]/g, '').replace(' ', '-');
   const directory = join(suiteDirectory(suite), [time, label].filter(Boolean).join('-'));
   mkdirSync(directory, { recursive: true });

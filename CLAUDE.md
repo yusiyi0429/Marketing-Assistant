@@ -26,6 +26,7 @@
 | `pnpm eval:rules` | 规则回归：核对规则的测试单独跑一遍，写成报告。不调用模型，约 40 秒 |
 | `pnpm eval:draft [--model deepseek-v4-pro]` | 起草回归：26 份文档起草 42 遍，和参考答案比。真的调用模型，42 到 126 次，跑之前先跟用户说次数和费用 |
 | `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：21 通写好的来电，各三遍。真的调用模型，约 300 次，跑之前先跟用户说次数和费用 |
+| `pnpm eval:extract [--no-thinking] [--max-usd 0.03]` | 从活动文档抽本体的候选，和手写的本体比。真的调用模型，21 到 61 次，跑之前先跟用户说次数和费用；一轮 20 份，开着思考约 0.2 美元，关掉约 0.015 美元，但是抽到的少一半。调用记录在 build/evals/extract/<目录>/outputs.json，不写数据库。改了判分用 `--from <目录>` 重新判，不调用模型 |
 | `pnpm eval:regrade` | 改了判分标准或参考答案，拿存着的模型输出重新判。不调用模型 |
 | `pnpm eval:compare draft` | 最近两次起草回归放在一起，看哪里变差；`rules`、`chat` 同理，也可以写明两次的目录名。不调用模型 |
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
