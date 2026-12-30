@@ -1,6 +1,6 @@
 // 三样需要和产品怎么写、怎么读。日子由服务从基准日往后数，这里只管把填的变成 26d、6m、1y，和念出来。
 import { FLUCTUATIONS, type Customer, type FitProduct, type FoundProducts, type Needs, type UnfitProduct } from '../../src/api.ts';
-import { daysBetween } from '../../src/dates.ts';
+import { daysBetween, SPAN } from '../../src/dates.ts';
 import { dayOf, fullDayOf, yuan } from './format.ts';
 
 const numbers = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
@@ -17,9 +17,8 @@ export function amountFrom(text: string): number | null {
 
 export const SPAN_UNITS = { d: '天', m: '个月', y: '年' } as const;
 export type SpanUnit = keyof typeof SPAN_UNITS;
-/** 各写得下几位数，和服务认的一样：45d、600m、99y。 */
-export const SPAN_DIGITS: Record<SpanUnit, number> = { d: 4, m: 3, y: 2 };
-export const spanOf = (n: number, unit: SpanUnit): string | null => (n > 0 && String(n).length <= SPAN_DIGITS[unit] ? `${n}${unit}` : null);
+/** 写成 45d、8m、3y。0 和太大写不下的是空的。 */
+export const spanOf = (n: number, unit: SpanUnit): string | null => (n > 0 && SPAN.test(`${n}${unit}`) ? `${n}${unit}` : null);
 /** 多久要用，最常说的几种。 */
 export const SPANS = { '1m': '一个月', '3m': '三个月', '6m': '半年', '1y': '一年', '2y': '两年', '5y': '五年' } as const;
 

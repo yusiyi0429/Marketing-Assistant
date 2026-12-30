@@ -136,7 +136,7 @@ function Campaign({ call, desk, campaign: { campaign, label, benefit, disclosure
 
 /** 没有列进来的，原因全写上。 */
 const Unfit = ({ call, unfit }: { call: Call; unfit: UnfitProduct[] }) => (
-  <Collapsible data-slot="unfit" className="mt-auto shrink-0 scroll-mt-12 border-t border-border/70 px-2 py-2 max-md:scroll-mt-20">
+  <Collapsible data-slot="unfit" className="mt-auto shrink-0 scroll-mt-11 border-t border-border/70 px-2 py-2 max-md:scroll-mt-20">
     <CollapsibleTrigger className="group/unfit flex min-h-12 w-full items-center justify-between gap-4 rounded-3xl px-3 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:ring-inset md:px-5">
       <span>没有列进来的 <b className="font-medium text-foreground">{unfit.length} 款</b></span><ChevronDown aria-hidden="true" className="size-4 transition-transform duration-300 ease-spring group-aria-expanded/unfit:rotate-180" />
     </CollapsibleTrigger>

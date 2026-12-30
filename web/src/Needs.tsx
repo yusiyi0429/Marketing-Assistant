@@ -10,7 +10,7 @@ import { Toggle } from '#ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from '#ui/toggle-group';
 import type { Call, Desk, Search } from './call.ts';
 import { dayOf, fullDayOf, weekdayOf, yuan } from './format.ts';
-import { amountFrom, amountText, availableIn, barredBy, maturingIn, partsOf, sourceOf, SPANS, SPAN_DIGITS, SPAN_UNITS, spanOf, spanText, spanUntil, tidy, type SpanUnit } from './needs.ts';
+import { amountFrom, amountText, availableIn, barredBy, maturingIn, partsOf, sourceOf, SPANS, SPAN_UNITS, spanOf, spanText, spanUntil, tidy, type SpanUnit } from './needs.ts';
 
 /** 打字时停下来才去找，不是每敲一下都找一遍。 */
 const SETTLE_MS = 350;
@@ -164,7 +164,7 @@ function OtherSpan({ span, until, asOf, onFill }: { span: string | null; until: 
   return (
     <>
       <form className="grid grid-cols-[minmax(0,1fr)_auto] gap-2.5" onSubmit={(e) => { e.preventDefault(); leave(); }}>
-        <InputGroup className="h-11 rounded-full"><InputGroupInput aria-label="多久" inputMode="numeric" autoComplete="off" value={n} onChange={(e) => type(e.target.value.replace(/\D/g, '').slice(0, SPAN_DIGITS[unit]))} onBlur={leave} className="h-full pl-4 text-base md:text-base" /></InputGroup>
+        <InputGroup className="h-11 rounded-full"><InputGroupInput aria-label="多久" inputMode="numeric" autoComplete="off" value={n} onChange={(e) => type(e.target.value.replace(/\D/g, '').slice(0, 4))} onBlur={leave} aria-invalid={!!typing && spanOf(Number(typing), unit) === null} className="h-full pl-4 text-base md:text-base" /></InputGroup>
         <ToggleGroup variant="answer" size="lg" value={[unit]} onValueChange={([picked]) => { if (picked) { setUnit(picked as SpanUnit); count(n, picked as SpanUnit); } }} aria-label="单位" className="gap-1">
           {Object.entries(SPAN_UNITS).map(([key, name]) => <ToggleGroupItem key={key} value={key} className="rounded-full px-3.5">{name}</ToggleGroupItem>)}
         </ToggleGroup>
