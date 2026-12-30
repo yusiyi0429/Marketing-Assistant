@@ -13,6 +13,8 @@ export const monthOf = (month: string): string => `${Number(month.slice(5))} 月
 
 /** 2026-12-28 写成 12 月 28 日。 */
 export const dayOf = (date: string): string => `${Number(date.slice(5, 7))} 月 ${Number(date.slice(8))} 日`;
+/** 日子可能隔几年的，把年份写上：2027 年 4 月 23 日。 */
+export const fullDayOf = (date: string): string => `${Number(date.slice(0, 4))} 年 ${dayOf(date)}`;
 /** 1970 年 1 月 1 日是周四。只算天数，和本机的时区无关。 */
 export const weekdayOf = (date: string): string => `周${'四五六日一二三'[daysBetween('1970-01-01', date) % 7]}`;
 /** 约在哪天、几点：12 月 31 日 周四 15:00。写上周几，日子算错了一眼看得出来。 */
