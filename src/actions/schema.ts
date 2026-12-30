@@ -8,19 +8,25 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 /** 属性到值。值可以写死，也可以写 $ 开头的引用。 */
 const values = z.record(name, scalar).refine((v) => Object.keys(v).length > 0, '至少写一个属性');
 
-const param = z.strictObject({ type: name, label: text.optional(), optional: z.boolean().optional() });
+/** except 是去掉哪几个取值，只有取值固定的能写。 */
+const param = z.strictObject({ type: name, label: text.optional(), optional: z.boolean().optional(), except: z.array(text).min(1).optional() });
 const requirement = z.union([
   z.strictObject({ path: name, op: z.literal('='), value: scalar, message: text }),
   z.strictObject({ once_per: z.literal('call'), message: text }),
 ]);
-const effect = z.union([z.strictObject({ update: values }), z.strictObject({ create: name, set: values })]);
+/** 可以不填的参数，填了才写这一条。 */
+const when = z.string().regex(/^\$\w+$/, '要写成 $<参数名>').optional();
+const effect = z.union([z.strictObject({ update: values, when }), z.strictObject({ create: name, set: values, when })]);
 
 export const actionRule = z.strictObject({
   action: z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头'),
   label: text,
   description: text,
-  by: z.literal('坐席'),
+  /** 以前的发布写的是坐席，照样认，不然退不回去。 */
+  by: z.enum(['客户经理', '坐席']),
   assistant: z.boolean().optional(),
+  /** 只在哪一种谈话里用。不写就是都能用。 */
+  kind: z.literal('outreach').optional(),
   on: z.literal('Customer'),
   params: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/, '参数名用小写字母、数字和下划线，字母开头'), param).optional(),
   requires: z.array(requirement).min(1).optional(),

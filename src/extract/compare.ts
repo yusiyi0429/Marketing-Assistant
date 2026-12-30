@@ -29,7 +29,7 @@ export type Uncovered = { name: string; label: string; kind: 'class' | 'property
 type Reference = Omit<Missed, 'reason'> & { reason: () => string };
 
 const TYPE_WORDS: Record<string, string> = {
-  'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:boolean': '是或否', 'xsd:string': '文本', 'xsd:dateTime': '带时刻的日期',
+  'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:boolean': '是或否', 'xsd:string': '文本', 'xsd:dateTime': '带时刻的日期',
 };
 const typeWord = (type: string | null) => TYPE_WORDS[type ?? 'xsd:string'] ?? type!;
 

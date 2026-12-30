@@ -58,10 +58,11 @@ describe('现有的六个', () => {
   });
 
   test('以前的发布没有 functions/，汇总直接写在口径里：读得进来，生成的一个字不差', () => {
-    const { campaigns, segments, policies } = parseRules(files);
+    const unordered = parseRules(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, text.replace(/^order: .*\n/m, '')]))); // 也没有名单的排法
+    const { campaigns, segments, policies } = unordered;
     const older = Object.fromEntries([...campaigns, ...segments, ...policies].map((f) => [f.file, stringify(f.rule)]));
     expect(older[WEALTH_POLICY]).toContain('link: hasContact');
-    expect(generated(parseRules(older))).toEqual(generated(parseRules(files)));
+    expect(generated(parseRules(older))).toEqual(generated(unordered));
   });
 });
 

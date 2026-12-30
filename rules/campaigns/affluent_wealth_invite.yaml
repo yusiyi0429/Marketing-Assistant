@@ -6,4 +6,5 @@ subject: Customer
 when:
   all:
     - {is_a: AffluentCustomer, quote: "最近 3 个完整自然月的月日均资产，平均达到 50 万元及以上"}
+order: {function: average_assets, with: {months: 3}}
 source: {doc: campaign_docs/affluent_wealth_invite.md, section: "二、目标客群"}

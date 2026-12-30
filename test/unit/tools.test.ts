@@ -1,8 +1,8 @@
-// 给模型的工具：四个查询，两个能提议的动作。都没有客户号，多写的也不收。
+// 给模型的工具：四个查询，三个能提议的动作。都没有客户号，多写的也不收。
 import { expect, test } from 'vitest';
 import { compileActions } from '../../src/actions/compile.ts';
 import { schemaOf } from '../../src/actions/submit.ts';
-import { OUTCOMES } from '../../src/api.ts';
+import { DECLINE_REASONS, OUTCOMES } from '../../src/api.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
@@ -11,8 +11,8 @@ const campaigns = semantics.campaigns.map((c) => c.name);
 const actions = compileActions(readTree('actions'), semantics);
 const definitions = definitionsFor(campaigns, actions);
 
-test('都没有客户号这个参数，也不收没有定义的参数。登记触达由页面提交，助手看不到', () => {
-  expect(definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail', 'log_feedback', 'opt_out']);
+test('都没有客户号这个参数，也不收没有定义的参数。登记联系由页面提交，助手看不到', () => {
+  expect(definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail', 'log_feedback', 'opt_out', 'schedule_contact']);
   for (const { function: f } of definitions) {
     expect(f.parameters, f.name).toMatchObject({ type: 'object', additionalProperties: false });
     expect(Object.keys(f.parameters!.properties as object).join(), f.name).not.toMatch(/customer|client|user|id/i);
@@ -26,13 +26,14 @@ test('活动名是枚举，取自正在运行的发布', () => {
 
 test('动作的参数从定义来：取值、中文名、哪些必填；说明里写着只是提议', () => {
   const { description, parameters } = definitions.find((d) => d.function.name === 'log_feedback')!.function;
-  expect(description).toBe('记下这位客户对某个活动的答复。只在坐席明确说了结果时用。改了主意就再记一次，以最后一次为准。这是提议，坐席确认后才写下');
+  expect(description).toBe('记下这位客户对某个活动的答复。只在客户经理明确说了结果时用。改了主意就再记一次，以最后一次为准。客户说好以后再联系的不用这个，约下次联系。这是提议，客户经理确认后才写下');
   expect(parameters).toMatchObject({
     required: ['campaign', 'outcome'],
     properties: {
       campaign: { enum: campaigns },
-      outcome: { enum: ['accepted', 'callback', 'declined', 'not_mentioned'], description: 'accepted 采纳，客户有意向；callback 回拨，客户要求以后再联系；declined 婉拒；not_mentioned 未提及，这次没有提到' },
-      note: { type: 'string', maxLength: 500, description: '备注，坐席补充的说明' },
+      outcome: { enum: ['accepted', 'declined', 'not_mentioned'], description: 'accepted 采纳，客户有意向；declined 婉拒；not_mentioned 未提及，这次没有提到' },
+      decline_reason: { enum: ['elsewhere', 'low_return', 'not_needed', 'other', 'risk_worry', 'term_mismatch'] },
+      note: { type: 'string', maxLength: 500, description: '备注，客户经理补充的说明' },
     },
   });
 });
@@ -43,6 +44,23 @@ test('必填的文字不能是空白，可以不填的可以', () => {
   expect(schema('log_feedback').safeParse({ campaign: campaigns[0], outcome: 'accepted', note: '' }).success).toBe(true);
 });
 
-test('页面上四个答复的名字和本体相同', () => {
-  expect(OUTCOMES).toEqual(Object.fromEntries(semantics.vocabulary.enumValues.filter((e) => e.property === 'outcome').map((e) => [e.code, e.label])));
+test('日期、时间、是否：写法不对的拦下，页面和助手说得出怎么写', () => {
+  const booking = schemaOf(actions.find((a) => a.action === 'schedule_contact')!, campaigns);
+  const filled = (more: object) => { const r = booking.safeParse({ date: '+12', reason: '看说明书', ...more }); return r.success ? r.data : r.error.issues[0]!.message; };
+  expect(filled({ time: '09:30', campaign: campaigns[0] })).toEqual({ date: '+12', reason: '看说明书', time: '09:30', campaign: campaigns[0] });
+  expect([filled({ date: '2027-01-10' }), filled({ date: '+0' })]).toEqual([expect.objectContaining({ date: '2027-01-10' }), expect.objectContaining({ date: '+0' })]);
+  expect(['下周一', '2027-1-10', '-3', '+1000', ''].map((date) => filled({ date }))).toEqual(Array(5).fill('日期要写成 YYYY-MM-DD，或者 +天数'));
+  expect(['9点', '25:00', '09:30:00'].map((time) => filled({ time }))).toEqual(Array(3).fill('时间要写成 HH:MM，24 小时制'));
+  const contact = schemaOf(actions.find((a) => a.action === 'log_contact')!, campaigns);
+  expect([{ connected: true }, { connected: false }, {}, { connected: '是' }].map((p) => contact.safeParse(p).success)).toEqual([true, true, false, false]);
+  expect(definitions.find((d) => d.function.name === 'schedule_contact')!.function.parameters).toMatchObject({
+    required: ['date', 'reason'],
+    properties: { date: { description: '约定日期，写成 YYYY-MM-DD。说的是几天后的写 +天数，日期由程序从今天往后数' }, time: { description: '约定时间，写成 HH:MM，24 小时制' }, reason: { maxLength: 500 } },
+  });
+});
+
+test('页面上四个答复、六种婉拒原因的名字和本体相同', () => {
+  const values = (property: string) => Object.fromEntries(semantics.vocabulary.enumValues.filter((e) => e.property === property).map((e) => [e.code, e.label]));
+  expect(OUTCOMES).toEqual(values('outcome'));
+  expect(DECLINE_REASONS).toEqual(values('declineReason'));
 });

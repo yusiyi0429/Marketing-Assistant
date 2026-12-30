@@ -1,4 +1,4 @@
-// 动作：三个定义各自改了什么、推荐跟着怎么变；不该提交的一行都不写；助手只提议，坐席确认后才写。用自己的一套进程和临时库。
+// 动作：四个定义各自改了什么、推荐跟着怎么变；不该提交的一行都不写；助手只提议，坐席确认后才写。用自己的一套进程和临时库。
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
@@ -9,10 +9,11 @@ import { assistant } from '../../src/agents/assistant.ts';
 import { BUILD_DIR, DATA_NS, NS } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { runBatch } from '../../src/engine/batch.ts';
-import { explain, recommend } from '../../src/engine/evaluate.ts';
+import { explain } from '../../src/engine/evaluate.ts';
 import { runningPid, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease } from '../../src/engine/release.ts';
 import { scripted } from '../../src/llm/scripted.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { Rejected } from '../../src/rejected.ts';
 import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { openSession, type Session } from '../../src/session.ts';
@@ -43,7 +44,9 @@ afterAll(async () => {
   rmSync(stack.releases, { recursive: true, force: true });
 });
 
-const call = (customerId: string, operator = '1001') => openSession(pool, customerId, operator);
+const call = (customerId: string) => openSession(pool, customerId, '1001');
+/** 从活动的名单打过去的。登记联系只在这里用。 */
+const outreach = (customerId: string, campaign: string) => openSession(pool, customerId, '1001', { kind: 'outreach', campaign }, stack);
 const recommended = async (customerId: string) => (await recommend(db, customerId, 3, stack)).items.map((i) => i.campaign);
 const logged = async (session: Session) => (await db.query(
   `SELECT operator_id, l.action, params, edits, release_id, as_of, reply_seq FROM app.action_log l JOIN app.session USING (session_id) WHERE session_id = $1 ORDER BY action_id`, [session.id])).rows;
@@ -54,25 +57,27 @@ const footprint = async () => (await db.query(`SELECT (SELECT count(*) FROM cont
 describe('提交', () => {
   test('登记谢绝营销：推荐马上清空，引擎不用重启；谁在哪通来电里把什么改成了什么，都查得到', async () => {
     const [customer, engine] = ['900000111', runningPid(stack.ontop)];
-    expect(await recommended(customer)).toEqual(['PensionWeek', 'SeniorDepositCare']);
-    const session = await call(customer, '1002');
+    expect(await recommended(customer)).toEqual(['PensionWeek']); // 长辈存款关怀不和理财类同一通讲
+    const session = await call(customer);
     await tools.submit(session, 'opt_out', { quote: '以后别再给我推销了' });
 
     expect(await recommended(customer)).toEqual([]);
     expect((await explain(db, customer, 'PensionWeek', stack)).conditions.filter((c) => c.status !== 'met').map((c) => c.source)).toEqual(['rules/policies/campaign.yaml 所有活动的联系限制']);
     expect(runningPid(stack.ontop)).toBe(engine);
     expect(await logged(session)).toEqual([{
-      operator_id: '1002', action: 'opt_out', params: { quote: '以后别再给我推销了' }, release_id: releaseId, as_of: AS_OF, reply_seq: null,
+      operator_id: '1001', action: 'opt_out', params: { quote: '以后别再给我推销了' }, release_id: releaseId, as_of: AS_OF, reply_seq: null,
       edits: [{ class: 'Customer', table: 'customer', id: customer, created: false, set: { marketingOptOut: { column: 'marketing_opt_out', from: false, to: true } } }],
     }]);
   });
 
-  test('登记电话触达：频控马上数得到这一次。一通来电只能登记一次，下一通可以', async () => {
+  test('登记联系：接通的频控马上数得到，没接通的不算。一次谈话只能登记一次，下一次可以', async () => {
     const customer = '900000003'; // 近 30 天已经有 1 次电话，满 2 次就不再推理财类
     const calls = async () => (await explain(db, customer, 'PensionWeek', stack)).conditions.find((c) => c.text.includes('电话'))!;
     expect(await calls()).toMatchObject({ status: 'met', shown: expect.stringMatching(/^1 次/) });
-    const session = await call(customer);
-    await tools.submit(session, 'log_contact', {});
+    await tools.submit(await outreach(customer, 'PensionWeek'), 'log_contact', { connected: false });
+    expect(await calls()).toMatchObject({ status: 'met', shown: expect.stringMatching(/^1 次/) });
+    const session = await outreach(customer, 'PensionWeek');
+    await tools.submit(session, 'log_contact', { connected: true });
     expect(await calls()).toMatchObject({ status: 'not_met', shown: expect.stringMatching(/^2 次/) });
     expect(await recommended(customer)).toEqual(['TimeDepositRenewal']);
 
@@ -87,23 +92,23 @@ describe('提交', () => {
       },
     }]);
 
-    await expect(tools.submit(session, 'log_contact', {})).rejects.toEqual(new Rejected(409, '这通来电已经登记过触达'));
-    await tools.submit(await call(customer), 'log_contact', {});
+    await expect(tools.submit(session, 'log_contact', { connected: true })).rejects.toEqual(new Rejected(409, '这次谈话已经登记过联系'));
+    await tools.submit(await outreach(customer, 'TimeDepositRenewal'), 'log_contact', { connected: true });
     expect(await calls()).toMatchObject({ shown: expect.stringMatching(/^3 次/) });
   });
 
-  test('记反馈：存下是哪条口径的哪一版，推理引擎查得到这一条', async () => {
+  test('记反馈：存下是哪条口径的哪一版、婉拒是为什么，推理引擎查得到这一条', async () => {
     const session = await call('900000121');
-    await tools.submit(session, 'log_feedback', { campaign: 'PayrollTimeDeposit', outcome: 'callback', note: ' 下周再打 ' });
+    await tools.submit(session, 'log_feedback', { campaign: 'PayrollTimeDeposit', outcome: 'declined', decline_reason: 'low_return', note: ' 嫌利率低 ' });
     const { rows } = await db.query('SELECT * FROM feedback WHERE session_id = $1', [session.id]);
     expect(rows).toEqual([{
       feedback_id: expect.any(Number), customer_id: '900000121', session_id: session.id, campaign: 'PayrollTimeDeposit', rule_id: 'R-21', rule_version: 1,
-      outcome: 'callback', note: '下周再打', feedback_date: AS_OF, created_at: expect.any(Date), decline_reason: null,
+      outcome: 'declined', note: '嫌利率低', feedback_date: AS_OF, created_at: expect.any(Date), decline_reason: 'low_return',
     }]);
-    const seen = await select(stack.ontop.endpoint, `SELECT * WHERE { ?f a :Feedback ; :feedbackOf <${DATA_NS}customer/900000121> ; :aboutCampaign ?campaign ; :outcome ?outcome ; :note ?note ;
+    const seen = await select(stack.ontop.endpoint, `SELECT * WHERE { ?f a :Feedback ; :feedbackOf <${DATA_NS}customer/900000121> ; :aboutCampaign ?campaign ; :outcome ?outcome ; :declineReason ?reason ; :note ?note ;
       :feedbackDate ?date ; :inCall ?call ; :ruleId ?rule ; :ruleVersion ?version }`);
     expect(seen).toEqual([{
-      f: `${DATA_NS}feedback/${rows[0].feedback_id}`, campaign: `${NS}PayrollTimeDeposit`, outcome: 'callback', note: '下周再打', date: AS_OF, call: session.id, rule: 'R-21', version: '1',
+      f: `${DATA_NS}feedback/${rows[0].feedback_id}`, campaign: `${NS}PayrollTimeDeposit`, outcome: 'declined', reason: 'low_return', note: '嫌利率低', date: AS_OF, call: session.id, rule: 'R-21', version: '1',
     }]);
   });
 
@@ -115,8 +120,30 @@ describe('提交', () => {
     expect(await recommended(customer)).toEqual(['TimeDepositRenewal']);
     await answer('not_mentioned');
     expect(await recommended(customer)).toEqual(['TimeDepositRenewal']);
-    await answer('callback');
+    await tools.submit(await call(customer), 'schedule_contact', { date: '+12', reason: '到期前再说', campaign: 'PensionWeek' });
     expect(await recommended(customer)).toEqual(['PensionWeek']);
+  });
+
+  test('约下次联系：记下算好的日子、几点、从哪种谈话约的；选了活动的多记一条反馈，推理引擎都查得到', async () => {
+    const [customer, session] = ['900000192', await call('900000192')];
+    const written = async () => (await db.query(
+      `SELECT (SELECT jsonb_agg(jsonb_build_array(appointment_date, appointment_time, campaign, reason, kind) ORDER BY appointment_id) FROM appointment WHERE session_id = $1) AS booked,
+              (SELECT jsonb_agg(jsonb_build_array(campaign, outcome, rule_id, feedback_date)) FROM feedback WHERE session_id = $1) AS answered`, [session.id])).rows[0];
+    await tools.submit(session, 'schedule_contact', { date: '+0', reason: '要看说明书' });
+    expect(await written()).toEqual({ booked: [[AS_OF, null, null, '要看说明书', 'inquiry']], answered: null });
+    await tools.submit(session, 'schedule_contact', { date: '+14', time: '09:30', campaign: 'TimeDepositRenewal', reason: '跟家里商量' });
+    expect(await written()).toEqual({
+      booked: [[AS_OF, null, null, '要看说明书', 'inquiry'], ['2027-01-11', '09:30:00', 'TimeDepositRenewal', '跟家里商量', 'inquiry']],
+      answered: [['TimeDepositRenewal', 'callback', 'R-20', AS_OF]],
+    });
+    expect((await logged(session)).map((l) => [l.params, l.edits.map((e: { class: string }) => e.class)])).toEqual([
+      [{ date: AS_OF, reason: '要看说明书' }, ['Appointment']],
+      [{ date: '2027-01-11', time: '09:30', campaign: 'TimeDepositRenewal', reason: '跟家里商量' }, ['Appointment', 'Feedback']],
+    ]);
+    expect(await select(stack.ontop.endpoint, `SELECT ?date ?time ?campaign ?reason ?kind ?call WHERE { ?a a :Appointment ; :appointmentOf <${DATA_NS}customer/${customer}> ;
+      :appointmentDate ?date ; :appointmentTime ?time ; :appointmentAbout ?campaign ; :appointmentReason ?reason ; :appointmentKind ?kind ; :bookedIn ?call }`)).toEqual([
+      { date: '2027-01-11', time: '09:30:00', campaign: `${NS}TimeDepositRenewal`, reason: '跟家里商量', kind: 'inquiry', call: session.id },
+    ]);
   });
 
   test('批量圈客照改过的数据算，和上次不同时说得出中间提交过几个动作', async () => {
@@ -133,7 +160,7 @@ describe('提交', () => {
 
   test('批量还在跑的时候提交的动作也算在中间，那次圈的可能是改之前的', async () => {
     const { runId } = await runBatch(db, stack);
-    const id = await tools.submit(await call('900000161'), 'log_contact', {});
+    const id = await tools.submit(await outreach('900000161', 'FundAutoInvest'), 'log_contact', { connected: true });
     await db.query(
       `UPDATE app.action_log SET created_at = started_at + (finished_at - started_at) / 2 FROM app.batch_run WHERE action_id = $1 AND run_id = $2`, [id, runId]);
     expect((await runBatch(db, stack)).previous).toMatchObject({ actionsSince: 1 });
@@ -142,9 +169,10 @@ describe('提交', () => {
 
 describe('存发布之前，每个动作照着写一遍再撤销', () => {
   test.each([
-    ['记录没有自动编号', 'log_contact', 'create: Contact\n    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: true}',
+    ['记录没有自动编号', 'log_contact', 'create: Contact\n    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: $connected}',
       'create: Transaction\n    set: {transactionOf: $customer, txnAmount: 1, txnDate: $today, kind: transfer}', /txn_id/],
     ['会话号填了口径编号', 'log_feedback', 'inCall: $call', 'inCall: $campaign.rule', /uuid/],
+    ['只有填了活动才写的那一条', 'schedule_contact', 'inCall: $call', 'inCall: $campaign.rule', /uuid/],
     ['数字那一列放不下', 'log_feedback', 'ruleVersion: $campaign.version', 'ruleVersion: 99999999999', /integer/],
   ])('%s', async (_what, action, from, to, message) => {
     const files = readTree('actions');
@@ -172,6 +200,11 @@ describe('不该提交的，一行都不写', () => {
     ['多填了，想换一位客户', 'opt_out', { quote: '别打了', customer_id: '900000131' }, 400, /customer_id/],
     ['没有这个活动', 'log_feedback', { campaign: 'X', outcome: 'accepted' }, 400, /PensionWeek/],
     ['没有这个答复', 'log_feedback', { campaign: 'PensionWeek', outcome: 'bought' }, 400, /accepted/],
+    ['约时间不从记反馈记', 'log_feedback', { campaign: 'PensionWeek', outcome: 'callback' }, 400, /outcome/],
+    ['约的日子已经过了', 'schedule_contact', { date: '2026-12-27', reason: '再说' }, 400, /^约定日期不能早于今天，今天是 2026-12-28$/],
+    ['没有这一天', 'schedule_contact', { date: '2027-02-30', reason: '再说' }, 400, /^约定日期不对，没有 2027-02-30 这一天$/],
+    ['没有写事由', 'schedule_contact', { date: '+3', reason: ' ' }, 400, /要写事由/],
+    ['客户来问时不登记联系', 'log_contact', { connected: true }, 409, /^“登记联系”只在主动联系时用$/],
     ['客户本来就谢绝营销', 'opt_out', { quote: '别打了' }, 409, /^这位客户已经登记过谢绝营销$/],
   ])('%s', async (_what, name, params, status, message) => {
     const session = await call('900000002'); // 谢绝营销
@@ -182,7 +215,7 @@ describe('不该提交的，一行都不写', () => {
 
   test('以前的来电没有记坐席，不能提交', async () => {
     const { rows } = await db.query<{ id: string }>('INSERT INTO app.session (customer_id) VALUES (900000131) RETURNING session_id AS id');
-    await expect(tools.submit({ id: rows[0]!.id, customerId: '900000131', operatorId: null }, 'log_contact', {})).rejects.toMatchObject({ status: 403 });
+    await expect(tools.submit({ id: rows[0]!.id, customerId: '900000131', operatorId: null, kind: 'outreach', campaign: null }, 'log_contact', { connected: true })).rejects.toMatchObject({ status: 403 });
   });
 
   test('写到一半出错，前面写的也不算', async () => {
@@ -195,9 +228,10 @@ describe('不该提交的，一行都不写', () => {
   });
 
   test('同时提交两次，只成一次', async () => {
-    const [a, b] = [await call('900000141'), await call('900000141')];
+    const [a, b] = [await outreach('900000141', 'WealthMaturityRenewal'), await outreach('900000141', 'WealthMaturityRenewal')];
+    const contact = (session: Session) => tools.submit(session, 'log_contact', { connected: true });
     const outcome = async (tries: Promise<number>[]) => (await Promise.allSettled(tries)).map((r) => (r.status === 'fulfilled' ? '成' : (r.reason as Rejected).message)).sort();
-    expect(await outcome([tools.submit(a, 'log_contact', {}), tools.submit(a, 'log_contact', {}), tools.submit(b, 'log_contact', {})])).toEqual(['成', '成', '这通来电已经登记过触达']);
+    expect(await outcome([contact(a), contact(a), contact(b)])).toEqual(['成', '成', '这次谈话已经登记过联系']);
     expect(await outcome([a, b].map((s) => tools.submit(s, 'opt_out', { quote: '别打了' })))).toEqual(['成', '这位客户已经登记过谢绝营销']);
   });
 });
@@ -228,7 +262,21 @@ describe('助手提议，坐席确认', () => {
     expect(await logged(session)).toMatchObject([{ action: 'log_feedback', params: DECLINED, reply_seq: seq }]);
 
     expect((await bot.ask(session, '刚才的记了吗？')).fixed).toBeNull();
-    expect(requests.at(-1)!.messages.at(-1)).toEqual({ role: 'user', content: '（坐席已经提交：记反馈，大额存单专享，婉拒）\n刚才的记了吗？' });
+    expect(requests.at(-1)!.messages.at(-1)).toEqual({ role: 'user', content: '（客户经理已经提交：记反馈，大额存单专享，婉拒）\n刚才的记了吗？' });
+  });
+
+  test('约下次联系也能提议：说几天后的，提议里就写着算好的日子，照着提交。算好的日子也告诉模型，事由不告诉', async () => {
+    const session = await call('900000181');
+    const { llm, requests } = scripted([{ calls: [['schedule_contact', { date: '+12', reason: '要看说明书', campaign: 'LargeCertificate' }]] }, '请确认约下次联系。']);
+    const { seq, proposals } = await assistant(pool, tools, llm).ask(session, '他说十二天后再打');
+    const params = { date: '2027-01-09', reason: '要看说明书', campaign: 'LargeCertificate' };
+    expect(proposals).toEqual([{
+      action: 'schedule_contact', label: '约下次联系', params,
+      fields: [{ label: '约定日期', value: '2027-01-09' }, { label: '活动', value: '大额存单专享' }, { label: '事由', value: '要看说明书' }],
+    }]);
+    expect(requests[1]!.messages.at(-1)).toMatchObject({ content: '{"proposed":"约下次联系","status":"等客户经理确认，还没有写下","约定日期":"2027-01-09","活动":"大额存单专享"}' });
+    await tools.submit(session, 'schedule_contact', params, seq);
+    expect(await logged(session)).toMatchObject([{ action: 'schedule_contact', params, reply_seq: seq }]);
   });
 
   test('没有适合的活动、条件不满足时，提议也不行，告诉模型为什么', async () => {
@@ -238,7 +286,7 @@ describe('助手提议，坐席确认', () => {
     expect(requests[1]!.messages.at(-1)).toMatchObject({ role: 'tool', content: '{"error":"这位客户已经登记过谢绝营销"}' });
   });
 
-  test('登记触达不给助手用', async () => {
+  test('登记联系不给助手用', async () => {
     const session = await call('900000191');
     const { llm, requests } = scripted([{ calls: [['log_contact', {}]] }, '没有查到。']);
     expect((await assistant(pool, tools, llm).ask(session, '登记一下触达')).proposals).toEqual([]);
@@ -257,5 +305,5 @@ test('没有动作的旧发布照样能推荐，只是什么都提交不了，�
   const session = await call('900000191');
   expect((await tools.call(session, 'recommend', {})).items.map((i) => i.campaign)).toEqual(['TimeDepositRenewal']);
   expect((await tools.catalog()).definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail']);
-  await expect(tools.submit(session, 'log_contact', {})).rejects.toEqual(new Rejected(404, '正在运行的发布里没有动作，先存一个新的发布'));
+  await expect(tools.submit(session, 'log_contact', { connected: true })).rejects.toEqual(new Rejected(404, '正在运行的发布里没有动作，先存一个新的发布'));
 });

@@ -2,7 +2,7 @@
 import { parse as splitPath } from 'node:path';
 import { isNode, LineCounter, parseDocument } from 'yaml';
 import type { ZodType } from 'zod';
-import { aggregatesIn, collapse, expand, flawsOf, isAlike, type Functions } from './functions.ts';
+import { aggregatesIn, collapse, expand, flawsOf, isAlike, mistakesIn, type Functions } from './functions.ts';
 import {
   AGGREGATES, campaignRule, findings, functionRule, policyRule, segmentRule,
   type CampaignRule, type Condition, type Finding, type FunctionRule, type Path, type PolicyRule, type SegmentRule,
@@ -121,6 +121,10 @@ export function parseRules(files: Record<string, string>, { forRelease = false }
   const rules: RuleSet = {
     functions, campaigns: parse('campaigns', campaignRule), segments: parse('segments', segmentRule), policies: parse('policies', policyRule),
   };
+  // 名单的排法不是条件，不展开，引用得对不对在这里看
+  for (const f of rules.campaigns) {
+    for (const { path, message } of f.rule.order ? mistakesIn(f.rule.order, definitions, ['order']) : []) problems.push({ file: f.file, ...f.locate(path), message });
+  }
   for (const f of forRelease ? rules.policies : []) {
     if (f.rule.layer === undefined) problems.push({ file: f.file, ...f.locate(['layer']), message: '策略要写明属于哪一层：suitability 是适合，两种情况都看；contact 是能联系，主动联系时才看' });
   }

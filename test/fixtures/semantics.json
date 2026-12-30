@@ -28,13 +28,30 @@
       "name": "Answer",
       "label": "最近答复",
       "synonyms": [],
-      "comment": "一位客户对一个活动最后一次的采纳、婉拒或回拨，每个活动最多一条。没有提到的不算答复，不改变前一条。",
+      "comment": "一位客户对一个活动最后一次的采纳、婉拒或约时间，每个活动最多一条。没有提到的不算答复，不改变前一条。",
       "unit": "条",
       "ancestors": [
        "Answer"
       ],
       "descendants": [
        "Answer"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Appointment",
+     {
+      "name": "Appointment",
+      "label": "约定",
+      "synonyms": [],
+      "comment": "和客户说好的下次联系。每位客户只看最后一条，约好以后又谈过的就算办完。",
+      "unit": "条",
+      "ancestors": [
+       "Appointment"
+      ],
+      "descendants": [
+       "Appointment"
       ],
       "definedIn": null
      }
@@ -185,7 +202,7 @@
       "name": "Feedback",
       "label": "活动反馈",
       "synonyms": [],
-      "comment": "通话里客户对一个活动的答复，由坐席记下。一通来电里同一个活动有几条的，以最后一条为准。",
+      "comment": "通话里客户对一个活动的答复，由客户经理记下。一次谈话里同一个活动有几条的，以最后一条为准。",
       "unit": "条",
       "ancestors": [
        "Feedback"
@@ -667,6 +684,102 @@
      }
     ],
     [
+     "appointmentAbout",
+     {
+      "name": "appointmentAbout",
+      "label": "约好谈的活动",
+      "synonyms": [],
+      "comment": "没有说好谈哪个活动的，为空。",
+      "unit": null,
+      "kind": "object",
+      "domain": "Appointment",
+      "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appointmentDate",
+     {
+      "name": "appointmentDate",
+      "label": "约定日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Appointment",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appointmentKind",
+     {
+      "name": "appointmentKind",
+      "label": "从哪种情况约的",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Appointment",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appointmentOf",
+     {
+      "name": "appointmentOf",
+      "label": "约定的客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Appointment",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appointmentReason",
+     {
+      "name": "appointmentReason",
+      "label": "事由",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Appointment",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "appointmentTime",
+     {
+      "name": "appointmentTime",
+      "label": "约定时间",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Appointment",
+      "range": "xsd:time",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "assessmentDate",
      {
       "name": "assessmentDate",
@@ -747,6 +860,22 @@
       "kind": "data",
       "domain": "Customer",
       "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "bookedIn",
+     {
+      "name": "bookedIn",
+      "label": "约下它的谈话编号",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Appointment",
+      "range": "xsd:string",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -935,7 +1064,7 @@
       "name": "declineReason",
       "label": "婉拒原因",
       "synonyms": [],
-      "comment": null,
+      "comment": "答复是婉拒时才有，可以不填。",
       "unit": null,
       "kind": "data",
       "domain": "Feedback",
@@ -1295,7 +1424,7 @@
       "name": "note",
       "label": "备注",
       "synonyms": [],
-      "comment": "坐席补充的说明。",
+      "comment": "客户经理补充的说明。",
       "unit": null,
       "kind": "data",
       "domain": "Feedback",
@@ -1665,7 +1794,7 @@
    },
    {
     "name": "CallbackOutcome",
-    "label": "回拨",
+    "label": "约时间",
     "synonyms": [],
     "comment": "客户要求以后再联系。",
     "unit": null,
@@ -1674,7 +1803,7 @@
    },
    {
     "name": "CallbackOutcome",
-    "label": "回拨",
+    "label": "约时间",
     "synonyms": [],
     "comment": "客户要求以后再联系。",
     "unit": null,
@@ -1711,6 +1840,15 @@
     "code": "declined"
    },
    {
+    "name": "ElsewhereReason",
+    "label": "已经在别的银行办了",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "elsewhere"
+   },
+   {
     "name": "FundPurchaseTxn",
     "label": "基金申购",
     "synonyms": [
@@ -1722,6 +1860,24 @@
     "code": "fund_purchase"
    },
    {
+    "name": "InquiryKind",
+    "label": "客户来问",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "appointmentKind",
+    "code": "inquiry"
+   },
+   {
+    "name": "LowReturnReason",
+    "label": "收益或利率不满意",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "low_return"
+   },
+   {
     "name": "NotMentionedOutcome",
     "label": "未提及",
     "synonyms": [],
@@ -1729,6 +1885,33 @@
     "unit": null,
     "property": "outcome",
     "code": "not_mentioned"
+   },
+   {
+    "name": "NotNeededReason",
+    "label": "暂时不需要",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "not_needed"
+   },
+   {
+    "name": "OtherReason",
+    "label": "其他",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "other"
+   },
+   {
+    "name": "OutreachKind",
+    "label": "主动联系",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "appointmentKind",
+    "code": "outreach"
    },
    {
     "name": "PayrollTxn",
@@ -1755,6 +1938,15 @@
     "code": "phone"
    },
    {
+    "name": "RiskWorryReason",
+    "label": "担心风险",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "risk_worry"
+   },
+   {
     "name": "SmsChannel",
     "label": "短信",
     "synonyms": [],
@@ -1762,6 +1954,15 @@
     "unit": null,
     "property": "channel",
     "code": "sms"
+   },
+   {
+    "name": "TermMismatchReason",
+    "label": "期限不合适",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "declineReason",
+    "code": "term_mismatch"
    },
    {
     "name": "TransferTxn",
@@ -1791,6 +1992,57 @@
    "class": "Answer",
    "property": "answerDate",
    "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "appointmentAbout",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "appointmentDate",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "appointmentKind",
+   "required": true,
+   "oneOf": [
+    "inquiry",
+    "outreach"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "appointmentReason",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "appointmentTime",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Appointment",
+   "property": "bookedIn",
+   "required": true,
    "oneOf": null,
    "min": null,
    "max": null
@@ -1867,7 +2119,14 @@
    "class": "Feedback",
    "property": "declineReason",
    "required": false,
-   "oneOf": null,
+   "oneOf": [
+    "elsewhere",
+    "low_return",
+    "not_needed",
+    "other",
+    "risk_worry",
+    "term_mismatch"
+   ],
    "min": null,
    "max": null
   },
@@ -2027,6 +2286,48 @@
   }
  ],
  "bindings": [
+  {
+   "class": "Appointment",
+   "table": "appointment",
+   "key": "appointment_id",
+   "columns": {
+    "map": [
+     [
+      "appointmentDate",
+      "appointment_date"
+     ],
+     [
+      "appointmentKind",
+      "kind"
+     ],
+     [
+      "appointmentReason",
+      "reason"
+     ],
+     [
+      "appointmentTime",
+      "appointment_time"
+     ],
+     [
+      "bookedIn",
+      "session_id"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "appointmentAbout",
+      "https://example.org/bank-marketing#{campaign}"
+     ],
+     [
+      "appointmentOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
   {
    "class": "MonthlyAsset",
    "table": "asset_monthly",

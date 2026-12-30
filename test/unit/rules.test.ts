@@ -16,6 +16,9 @@ const PAYROLL = 'rules/segments/payroll.yaml';
 const WEALTH_POLICY = 'rules/policies/wealth_suitability.yaml';
 const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
 const CAMPAIGN_POLICY = 'rules/policies/campaign.yaml';
+const INVITE = 'rules/campaigns/affluent_wealth_invite.yaml';
+const LARGE = 'rules/campaigns/large_certificate.yaml';
+const CARD_POLICY = 'rules/policies/card_suitability.yaml';
 
 /** 有问题时返回“行 位置 原因”，没有问题时是空的。只列第一个出问题的文件以外的文件名。 */
 function problemsOf(files: Record<string, string>, file: string): string[] {
@@ -101,6 +104,26 @@ describe('value_from', () => {
     ['活动口径里不能和活动比', INSTALLMENT, '    - {function: card_spend_total', '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value_from: campaign}]}}, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}\n    - {function: card_spend_total',
       '14 when.all[1].exists.where.all[0].value_from value_from 只能用在策略里'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+describe('名单的排法、约好了可以放过的策略', () => {
+  test.each<Case>([
+    ['排法引用的函数没有', LARGE, 'order: {function: demand_deposit_total}', 'order: {function: demand_deposits}',
+      '9 order.function functions/ 里没有 demand_deposits，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts'],
+    ['排法少写了参数', INVITE, 'with: {months: 3}}', 'with: {}}', '9 order.with 缺参数 months（月数）'],
+    ['排法的参数名字不对', INVITE, 'with: {months: 3}}', 'with: {days: 3}}', '9 order.with.days average_assets 没有参数 days', '9 order.with 缺参数 months（月数）'],
+    ['排法的参数超出范围', INVITE, 'with: {months: 3}}', 'with: {months: 300}}', '9 order.with.months 300 超出了范围，最小是 1，最大是 6'],
+    ['排法里写了门槛', LARGE, 'order: {function: demand_deposit_total}', 'order: {function: demand_deposit_total, op: ">", value: 1}', '9 order 出现未知的键(key): "op", "value"'],
+    ['适合那一层的策略不能放过', CARD_POLICY, 'layer: suitability', 'layer: suitability\nwaived_by: appointment',
+      '4 waived_by 只有能联系那一层（layer: contact）的策略可以放过，适合不适合不能因为约了时间就不看'],
+    ['放过的情况只有一种', DEPOSIT_POLICY, 'waived_by: appointment', 'waived_by: manager', '9 waived_by 无效输入：期望 "appointment"'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+
+  test('排法引用的函数算出来的是日期', () => {
+    const last = rules['functions/card_spend_total.yaml']!.replace('card_spend_total', 'last_spend').replace('sum:', 'max:').replace('txnAmount', 'txnDate');
+    const files = { ...rules, 'functions/last_spend.yaml': last, [LARGE]: rules[LARGE]!.replace('order: {function: demand_deposit_total}', 'order: {function: last_spend, with: {days: 30}}') };
+    expect(problemsOf(files, LARGE)).toEqual(['9 order last_spend 算出来的不是数，不能用来排先后']);
+  });
 });
 
 describe('和本体、活动文档互相对照', () => {

@@ -37,9 +37,11 @@
 :Transaction  a owl:Class ; rdfs:label "交易流水"@zh ; skos:altLabel "交易"@zh , "流水"@zh ; :unit "笔"@zh .
 :MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh ; :unit "个月"@zh .
 :Feedback     a owl:Class ; rdfs:label "活动反馈"@zh ; :unit "条"@zh ;
-    rdfs:comment "通话里客户对一个活动的答复，由坐席记下。一通来电里同一个活动有几条的，以最后一条为准。"@zh .
+    rdfs:comment "通话里客户对一个活动的答复，由客户经理记下。一次谈话里同一个活动有几条的，以最后一条为准。"@zh .
 :Answer       a owl:Class ; rdfs:label "最近答复"@zh ; :unit "条"@zh ;
-    rdfs:comment "一位客户对一个活动最后一次的采纳、婉拒或回拨，每个活动最多一条。没有提到的不算答复，不改变前一条。"@zh .
+    rdfs:comment "一位客户对一个活动最后一次的采纳、婉拒或约时间，每个活动最多一条。没有提到的不算答复，不改变前一条。"@zh .
+:Appointment  a owl:Class ; rdfs:label "约定"@zh ; :unit "条"@zh ;
+    rdfs:comment "和客户说好的下次联系。每位客户只看最后一条，约好以后又谈过的就算办完。"@zh .
 
 # ---------- 类：产品 ----------
 
@@ -145,13 +147,13 @@
 :feedbackOf    a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Customer ;   rdfs:label "反馈的客户"@zh .
 :aboutCampaign a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Campaign ;   rdfs:label "反馈的活动"@zh .
 :outcome       a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "客户的答复"@zh .
-:note          a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "备注"@zh ; rdfs:comment "坐席补充的说明。"@zh .
+:note          a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "备注"@zh ; rdfs:comment "客户经理补充的说明。"@zh .
 :feedbackDate  a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:date ;    rdfs:label "反馈日期"@zh .
 :inCall        a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "来电编号"@zh .
 :ruleId        a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "口径编号"@zh ;
     rdfs:comment "推荐这个活动时用的是哪条口径。采纳率按口径的版本分开算。"@zh .
 :ruleVersion   a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:integer ; rdfs:label "口径版本"@zh .
-:declineReason a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "婉拒原因"@zh .
+:declineReason a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "婉拒原因"@zh ; rdfs:comment "答复是婉拒时才有，可以不填。"@zh .
 
 # ---------- 属性：最近答复。从活动反馈里算出来的，见 src/synth/schema.sql 的视图 last_answer ----------
 
@@ -160,6 +162,16 @@
 :answer      a owl:DatatypeProperty ; rdfs:domain :Answer ; rdfs:range xsd:string ; rdfs:label "最后的答复"@zh ; :recordName "{}"@zh .
 :answerDate  a owl:DatatypeProperty ; rdfs:domain :Answer ; rdfs:range xsd:date ;   rdfs:label "答复日期"@zh ;
     rdfs:comment "2026-12-30 之前记的反馈没有存日期，为空。"@zh .
+
+# ---------- 属性：约定。口径不看它，所以没有写从客户出发的方向 ----------
+
+:appointmentOf     a owl:ObjectProperty ;   rdfs:domain :Appointment ; rdfs:range :Customer ;  rdfs:label "约定的客户"@zh .
+:appointmentDate   a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:date ;   rdfs:label "约定日期"@zh .
+:appointmentTime   a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:time ;   rdfs:label "约定时间"@zh .
+:appointmentAbout  a owl:ObjectProperty ;   rdfs:domain :Appointment ; rdfs:range :Campaign ;  rdfs:label "约好谈的活动"@zh ; rdfs:comment "没有说好谈哪个活动的，为空。"@zh .
+:appointmentReason a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:string ; rdfs:label "事由"@zh .
+:appointmentKind   a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:string ; rdfs:label "从哪种情况约的"@zh .
+:bookedIn          a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:string ; rdfs:label "约下它的谈话编号"@zh .
 
 # ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
 
@@ -223,5 +235,13 @@
 :TransferTxn     :valueOf :kind ;    :code "transfer" ;      rdfs:label "转账"@zh .
 :AcceptedOutcome     :valueOf :outcome , :answer ; :code "accepted" ;      rdfs:label "采纳"@zh ;   rdfs:comment "客户有意向。"@zh .
 :DeclinedOutcome     :valueOf :outcome , :answer ; :code "declined" ;      rdfs:label "婉拒"@zh .
-:CallbackOutcome     :valueOf :outcome , :answer ; :code "callback" ;      rdfs:label "回拨"@zh ;   rdfs:comment "客户要求以后再联系。"@zh .
+:CallbackOutcome     :valueOf :outcome , :answer ; :code "callback" ;      rdfs:label "约时间"@zh ; rdfs:comment "客户要求以后再联系。"@zh .
 :NotMentionedOutcome :valueOf :outcome ; :code "not_mentioned" ; rdfs:label "未提及"@zh ; rdfs:comment "这次没有提到。"@zh .
+:NotNeededReason     :valueOf :declineReason ; :code "not_needed" ;    rdfs:label "暂时不需要"@zh .
+:LowReturnReason     :valueOf :declineReason ; :code "low_return" ;    rdfs:label "收益或利率不满意"@zh .
+:TermMismatchReason  :valueOf :declineReason ; :code "term_mismatch" ; rdfs:label "期限不合适"@zh .
+:ElsewhereReason     :valueOf :declineReason ; :code "elsewhere" ;     rdfs:label "已经在别的银行办了"@zh .
+:RiskWorryReason     :valueOf :declineReason ; :code "risk_worry" ;    rdfs:label "担心风险"@zh .
+:OtherReason         :valueOf :declineReason ; :code "other" ;         rdfs:label "其他"@zh .
+:OutreachKind        :valueOf :appointmentKind ; :code "outreach" ;    rdfs:label "主动联系"@zh .
+:InquiryKind         :valueOf :appointmentKind ; :code "inquiry" ;     rdfs:label "客户来问"@zh .

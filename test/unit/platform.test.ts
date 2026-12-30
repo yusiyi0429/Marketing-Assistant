@@ -21,7 +21,7 @@ const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 3]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 4]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -66,18 +66,22 @@ describe('定义', () => {
       WealthSuitabilityPolicy: 'suitability', CardSuitabilityPolicy: 'suitability',
       CampaignContactPolicy: 'contact', WealthContactPolicy: 'contact', DepositContactPolicy: 'contact', CardContactPolicy: 'contact',
     });
-    const before = defined(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, file.startsWith('rules/policies/') ? text.replace(/^layer: .*\n/m, '') : text])));
+    const before = defined(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, file.startsWith('rules/policies/') ? text.replace(/^(layer|waived_by): .*\n/gm, '') : text])));
     expect(before.view.policies.map((p) => p.layer)).toEqual(Array(6).fill(null));
   });
 
   test('动作要填什么、写哪几列、写进去的谁在读', () => {
     const optOut = named('actions', 'opt_out');
     expect([optOut.assistant, optOut.params, optOut.requires]).toEqual([true, [{ label: '客户原话', optional: false, choices: [] }], ['这位客户已经登记过谢绝营销']]);
-    expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
+    expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', when: null, set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
     expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['CampaignContactPolicy'], campaigns: [], actions: [] });
     expect(named('actions', 'log_contact').readers).toEqual({
       functions: ['connected_calls', 'phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
     });
+    expect(named('actions', 'log_contact').requires).toEqual(['不是主动联系', '这次谈话已经登记过联系']);
+    // 选了活动才写的那一条，说得出是哪一项
+    expect(named('actions', 'schedule_contact').writes.map((w) => [w.class, w.when])).toEqual([['Appointment', null], ['Feedback', '活动']]);
+    expect(named('actions', 'schedule_contact').writes[0]!.set.find((s) => s.property === 'appointmentKind')!.value).toBe('这次谈话是哪一种');
     // 反馈现在没有规则读
     expect(Object.values(named('actions', 'log_feedback').readers).flat()).toEqual([]);
   });
@@ -102,8 +106,8 @@ describe('用在哪里', () => {
     expect(usage.policies.toSorted()).toEqual(written('rules/policies/', [...words, ...segments]).map(nameIn).sort());
   });
 
-  test('口径里每一处引用函数的都在，回读和那一条条件一样', () => {
-    const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/\{function: (\w+)/g)].map((m) => m[1]!));
+  test('口径的条件里每一处引用函数的都在，回读和那一条条件一样。名单的排法不是条件，不算', () => {
+    const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/^(?!order:).*\{function: (\w+)/gm)].map((m) => m[1]!));
     expect(sites.map((s) => s.function).sort()).toEqual(inFiles.sort());
     expect(sites.length).toBe(10);
     const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
@@ -176,7 +180,7 @@ describe('分布怎么分组', () => {
 });
 
 test('以前的发布没有函数和动作，汇总直接写在口径里，也看得了', () => {
-  const { campaigns, segments, policies } = parseRules(files);
+  const { campaigns, segments, policies } = parseRules(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, text.replace(/^order: .*\n/m, '')]))); // 也没有名单的排法
   const older = {
     ...Object.fromEntries(Object.entries(files).filter(([file]) => file.startsWith('ontology/'))),
     ...Object.fromEntries([...campaigns, ...segments, ...policies].map((f) => [f.file, stringify(f.rule)])),

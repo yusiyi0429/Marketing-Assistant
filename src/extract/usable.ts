@@ -123,7 +123,7 @@ function probe(name: string, ontology: Semantics, all: Semantics): { condition: 
       return inner && through(path, inner);
     });
   }
-  if (property.range === 'xsd:dateTime') return { reason: '口径里没有带时刻的类型' };
+  if (property.kind === 'data' && !(property.range! in TYPES)) return { reason: '口径里没有带时刻的类型' };
   // 指向客户的，口径从客户那一头写
   if (property.kind === 'object' && property.range === CUSTOMER && bound.has(name)) {
     const inverse = [...properties.values()].find((p) => p.inverseOf === name);

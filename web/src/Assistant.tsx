@@ -1,5 +1,5 @@
 // 右边：助手。问答记录自己滚动，输入框贴着底边。
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUp, Check, FileText, ListChecks, Sparkles } from 'lucide-react';
 import { FIXED_REASONS, type Condition, type Proposal, type RecommendedItem, type ToolUse } from '../../src/api.ts';
 import { Badge } from '#ui/badge';
@@ -11,23 +11,16 @@ import { Kbd } from '#ui/kbd';
 import { Message, MessageAvatar, MessageContent } from '#ui/message';
 import { MessageScroller, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from '#ui/message-scroller';
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from '#ui/trace';
-import { isPending, type Asked, type Call, type Confirmed, type Desk } from './call.ts';
+import { isPending, type Asked, type Call, type Desk, type Progress } from './call.ts';
 import { Evidence } from './Evidence.tsx';
+import { withWeekday } from './format.ts';
+import { heldBy, verdictOf } from './held.ts';
+import { useSlash } from './Phone.tsx';
 import { Prose } from './Speech.tsx';
 
 export function Assistant({ call: { asked, cards, offered }, item, desk: { ask, confirm } }: { call: Call; item: RecommendedItem | undefined; desk: Desk }) {
   const [question, setQuestion] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  // 边打电话边问，手不离键盘。中文输入法下这个键出来的是顿号，所以看的是键位
-  useEffect(() => {
-    const jump = (e: KeyboardEvent) => {
-      if (e.code !== 'Slash' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || (e.target instanceof Element && e.target.matches('input, textarea'))) return;
-      e.preventDefault();
-      input.current?.focus();
-    };
-    addEventListener('keydown', jump);
-    return () => removeEventListener('keydown', jump);
-  }, []);
+  const input = useSlash();
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -88,7 +81,7 @@ function Exchange({ at, asked: { question, reply, error, confirmed }, known, onC
 }
 
 /** 助手提议的一个动作，点了确认才写下。 */
-function Confirm({ proposal: { label, fields }, state, onConfirm }: { proposal: Proposal; state: Confirmed | undefined; onConfirm: () => void }) {
+function Confirm({ proposal: { label, fields }, state, onConfirm }: { proposal: Proposal; state: Progress | undefined; onConfirm: () => void }) {
   const saved = state === 'saved';
   const settled = saved || state === 'saving';
   return (
@@ -96,7 +89,7 @@ function Confirm({ proposal: { label, fields }, state, onConfirm }: { proposal: 
       <CardContent className="flex flex-col gap-3 px-4">
         <b className="font-medium">{label}</b>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          {fields.map((f) => <div key={f.label} className="col-span-2 grid grid-cols-subgrid"><dt className="text-muted-foreground">{f.label}</dt><dd className="break-words">{f.value}</dd></div>)}
+          {fields.map((f) => <div key={f.label} className="col-span-2 grid grid-cols-subgrid"><dt className="text-muted-foreground">{f.label}</dt><dd className="break-words">{withWeekday(f.value)}</dd></div>)}
         </dl>
         {typeof state === 'object' && <p role="alert" className="text-destructive">{state.error}</p>}
         <Button variant={saved ? 'secondary' : 'default'} className="w-full" aria-disabled={settled} onClick={() => { if (!settled) onConfirm(); }}>{saved && <Check data-icon="inline-start" />}{saved ? '已确认' : '确认'}</Button>
@@ -111,10 +104,12 @@ const Source = ({ icon: Icon, children }: { icon: typeof Check; children: ReactN
 function Basis({ use }: { use: ToolUse }) {
   switch (use.name) {
     case 'recommend': return <Source icon={ListChecks}>{`推荐：${use.result.items.map((i) => i.label).join('、') || '没有适合的活动'}`}</Source>;
-    case 'explain': return <Conditions title={`${use.result.label} ${use.result.conditions.length} 个条件`} conditions={use.result.conditions} />;
-    case 'why_not': return use.result.failed.length > 0
-      ? <Conditions title={`${use.result.label} ${use.result.failed.length} 个条件不满足`} conditions={use.result.failed} />
-      : <Source icon={ListChecks}>{`${use.result.label}：适合，${use.result.suppressed === null ? '已经推荐了' : use.result.suppressed.by === null ? '名额满了' : `和${use.result.suppressed.by}一次只推一个`}`}</Source>;
+    case 'explain': return <Conditions title={`${use.result.label}：${verdictOf(use.result)}，${use.result.conditions.length} 个条件`} conditions={use.result.conditions} />;
+    case 'why_not': {
+      const { label, failed, suppressed } = use.result;
+      return failed.length > 0 ? <Conditions title={`${label}：${verdictOf(use.result)}，${failed.length} 个条件不满足`} conditions={failed} />
+        : <Source icon={ListChecks}>{`${label}：${verdictOf(use.result)}，${suppressed === null ? '已经推荐了' : heldBy(suppressed)}`}</Source>;
+    }
     case 'campaign_detail': return <Source icon={FileText}>{use.result.label} <span className="whitespace-nowrap">{use.result.valid_from} 至 {use.result.valid_to}</span></Source>;
   }
 }

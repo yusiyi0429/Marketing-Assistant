@@ -184,7 +184,7 @@ function DerivedItem({ ontology, item, trial }: { ontology: Ontology; item: Onto
 function ActionItem({ ontology, item }: { ontology: Ontology; item: OntologyAction }) {
   return (
     <Sheet title={item.label} about={item.comment} aside={<Uses ontology={ontology} usage={item.readers} verb="写进去以后，用在" stay />}>
-      <p className="mt-5 flex flex-wrap gap-1.5"><Badge variant="secondary" className="h-7 px-3">坐席提交</Badge><Badge variant={item.assistant ? 'secondary' : 'outline'} className="h-7 px-3">{item.assistant ? '助手可以提议' : '助手不提议'}</Badge></p>
+      <p className="mt-5 flex flex-wrap gap-1.5"><Badge variant="secondary" className="h-7 px-3">客户经理提交</Badge><Badge variant={item.assistant ? 'secondary' : 'outline'} className="h-7 px-3">{item.assistant ? '助手可以提议' : '助手不提议'}</Badge></p>
       {item.params.length > 0 && (
         <Part title="要填的">
           <ul className="mt-2 flex flex-col gap-3 text-sm">

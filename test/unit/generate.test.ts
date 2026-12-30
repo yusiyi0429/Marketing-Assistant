@@ -118,3 +118,28 @@ test('不在生效期的活动没有规则，独立查询和证据查询仍然�
   expect(at('2026-12-01').campaigns.find((c) => c.campaign === 'FrequentSpenderCashback')!.inEffect).toBe(true);
   expect(at('2026-11-30').campaigns.find((c) => c.campaign === 'FrequentSpenderCashback')!.inEffect).toBe(false);
 });
+
+describe('主动联系用的几样', () => {
+  const { files, campaigns } = at('2026-12-28');
+  const find = (name: string) => campaigns.find((c) => c.campaign === name)!;
+
+  test('写了排法的活动多一份查询，一次算一位客户经理名下的', () => {
+    expect(Object.keys(files).filter((f) => f.endsWith('.order.rq')).sort()).toEqual(['AffluentWealthInvite.order.rq', 'IdleCashToWealth.order.rq', 'LargeCertificate.order.rq']);
+    expect(files['AffluentWealthInvite.order.rq']).toMatchInlineSnapshot(`
+      "PREFIX : <https://example.org/bank-marketing#>
+      PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+      SELECT ?c (?avg2 AS ?value) WHERE { { SELECT ?c (AVG(?monthlyAsset1_avgAum) AS ?avg2) WHERE { ?c :managedBy <https://example.org/bank-marketing/manager/{manager_id}> . ?monthlyAsset1 :assetOf ?c . ?monthlyAsset1 :month ?monthlyAsset1_month . FILTER(?monthlyAsset1_month <= "2026-11-01"^^xsd:date && ?monthlyAsset1_month >= "2026-09-01"^^xsd:date) ?monthlyAsset1 :avgAum ?monthlyAsset1_avgAum . } GROUP BY ?c } }
+      "
+    `);
+    expect([find('AffluentWealthInvite').order, find('PensionWeek').order]).toEqual([{ label: '近 3 个整月平均资产', unit: '元' }, null]);
+  });
+  test('清单里有名额、不能同一通讲的活动，两边都写上', () => {
+    expect(campaigns.filter((c) => c.quota !== null).map((c) => [c.campaign, c.quota])).toEqual([['AffluentWealthInvite', 600], ['LargeCertificate', 1_200], ['PlatinumUpgrade', 300]]);
+    expect(find('SeniorDepositCare').apartFrom).toEqual(['AffluentWealthInvite', 'FundAutoInvest', 'FundTopUp', 'IdleCashToWealth', 'PensionAccountGift', 'PensionWeek', 'WealthCheckup', 'WealthMaturityRenewal']);
+    expect(find('PensionWeek').apartFrom).toEqual(['SeniorDepositCare', 'WealthCheckup']);
+    expect(find('DormantWakeup').apartFrom).toEqual([]);
+  });
+  test('只有三条数电话次数的策略，约好了可以放过', () => {
+    expect([...new Set(campaigns.flatMap((c) => c.conditions).filter((k) => k.waivedBy).map((k) => k.id))].sort()).toEqual(['CardContactPolicy.1', 'DepositContactPolicy.1', 'WealthContactPolicy.1']);
+  });
+});

@@ -12,7 +12,7 @@ const toggleVariants = cva(
         default: "bg-transparent",
         outline: "border border-input bg-transparent hover:bg-muted",
         answer:
-          "bg-muted hover:-translate-y-0.5 hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_7%)] hover:shadow-md hover:shadow-shade/10 aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:shadow-lg aria-pressed:shadow-shade/20",
+          "bg-muted hover:-translate-y-0.5 hover:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_7%)] hover:shadow-md hover:shadow-shade/10 aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:shadow-lg aria-pressed:shadow-shade/20",
       },
       size: {
         default:

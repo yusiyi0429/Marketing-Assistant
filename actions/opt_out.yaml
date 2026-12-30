@@ -1,7 +1,7 @@
 action: opt_out
 label: 登记谢绝营销
 description: 客户说以后都不要再推销时用。登记以后，任何活动都不再推荐给这位客户。只是对某个活动没有兴趣的，记反馈，不用这个
-by: 坐席
+by: 客户经理
 assistant: true
 on: Customer
 params:

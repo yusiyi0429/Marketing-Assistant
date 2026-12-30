@@ -3,15 +3,16 @@
 import { escapeIdentifier, type Client } from 'pg';
 import * as z from 'zod';
 import type { Proposal, Submission } from '../api.ts';
+import { addDays, assertDate } from '../dates.ts';
 import type { ActiveRun } from '../engine/release.ts';
 import { Rejected } from '../rejected.ts';
 import type { Scalar } from '../rules/schema.ts';
 import type { Session } from '../session.ts';
-import type { Action, Effect, Param, Requirement, Value } from './compile.ts';
+import { TIME, type Action, type Effect, type Param, type Requirement, type Value } from './compile.ts';
 
 type Context = { client: Client; session: Session; run: ActiveRun };
 /** 照定义写的时候要用到的。 */
-type Writing = { client: Client; session: Pick<Session, 'id' | 'customerId'>; run: Pick<ActiveRun, 'campaigns' | 'asOf'> };
+type Writing = { client: Client; session: Pick<Session, 'id' | 'customerId' | 'kind'>; run: Pick<ActiveRun, 'campaigns' | 'asOf'> };
 type Row = Record<string, Scalar | null>;
 
 /**
@@ -20,8 +21,8 @@ type Row = Record<string, Scalar | null>;
  */
 export type Edit = { class: string; table: string; id: string; created: boolean; set: Record<string, { column: string; from: Scalar | null; to: Scalar | null }> };
 
-/** 参数的结构。给模型的工具定义和提交时的核对用同一份。 */
-export function schemaOf({ params }: Action, campaigns: string[]): z.ZodType<Record<string, string | undefined>> {
+/** 参数的结构。给模型的工具定义和提交时的核对用同一份。日期写成 +N 的，到 check 里才算。 */
+export function schemaOf({ params }: Action, campaigns: string[]): z.ZodType<Record<string, string | boolean | undefined>> {
   const say = (...parts: (string | null)[]) => parts.filter((p) => p !== null).map((p) => p.replace(/。$/, '')).join('，');
   const text = z.string().trim().max(500);
   const typeOf = (p: Param) => {
@@ -29,17 +30,33 @@ export function schemaOf({ params }: Action, campaigns: string[]): z.ZodType<Rec
       case 'campaign': return z.enum(campaigns).describe('活动的英文名');
       case 'choice': return z.enum(p.choices.map((c) => c.code)).describe(p.choices.map((c) => say(`${c.code} ${c.label}`, c.comment)).join('；'));
       case 'text': return (p.optional ? text : text.min(1, `要写${p.label}`)).describe(say(p.label, p.comment));
+      case 'date': return z.string().regex(/^(\d{4}-\d{2}-\d{2}|\+\d{1,3})$/, '日期要写成 YYYY-MM-DD，或者 +天数').describe(say(p.label, p.comment, '写成 YYYY-MM-DD。说的是几天后的写 +天数，日期由程序从今天往后数'));
+      case 'time': return z.string().regex(TIME, '时间要写成 HH:MM，24 小时制').describe(say(p.label, p.comment, '写成 HH:MM，24 小时制'));
+      case 'boolean': return z.boolean().describe(say(p.label, p.comment));
     }
   };
   return z.strictObject(Object.fromEntries(params.map((p) => [p.name, p.optional ? typeOf(p).optional() : typeOf(p)])));
+}
+
+/** 填的是哪一天。写成 +N 的是基准日往后 N 天，记下来的都是算好的日期。 */
+function dayOf({ label }: Param, given: string, asOf: string): string {
+  if (given.startsWith('+')) return addDays(asOf, Number(given));
+  try {
+    assertDate(given);
+  } catch {
+    throw new Rejected(400, `${label}不对，没有 ${given} 这一天`);
+  }
+  if (given < asOf) throw new Rejected(400, `${label}不能早于今天，今天是 ${asOf}`);
+  return given;
 }
 
 /** 填了什么，写成给人看的样子：活动和取值都换成中文名，没有填的不列。 */
 const fieldsOf = (action: Action, params: Proposal['params'], { campaigns }: ActiveRun): Proposal['fields'] =>
   action.params.filter((p) => params[p.name] !== undefined).map((p) => {
     const given = params[p.name]!;
+    if (typeof given === 'boolean') return { label: p.label, value: given ? '是' : '否' };
     const known = p.type === 'campaign' ? campaigns.find((c) => c.campaign === given)?.label
-      : p.type === 'choice' ? p.choices.find((c) => c.code === given)?.label : undefined;
+      : p.type === 'choice' ? [...p.choices, ...p.retired ?? []].find((c) => c.code === given)?.label : undefined;
     return { label: p.label, value: known ?? given };
   });
 
@@ -66,9 +83,11 @@ async function look(client: Client, { requires, on, effects }: Action, customerI
 
 /** 核对参数和提交条件。 */
 async function check({ client, session, run }: Context, action: Action, args: unknown, lock: boolean) {
+  if (action.kind && session.kind !== action.kind) throw new Rejected(409, `“${action.label}”只在主动联系时用`);
   const parsed = schemaOf(action, run.campaigns.map((c) => c.campaign)).safeParse(args);
   if (!parsed.success) throw new Rejected(400, z.prettifyError(parsed.error));
-  const params = Object.fromEntries(Object.entries(parsed.data).filter(([, given]) => given)) as Proposal['params']; // 空的当作没有填
+  const params = Object.fromEntries(Object.entries(parsed.data).filter(([, given]) => given !== undefined && given !== '')) as Proposal['params']; // 空的当作没有填
+  for (const p of action.params) if (p.type === 'date' && params[p.name] !== undefined) params[p.name] = dayOf(p, params[p.name] as string, run.asOf);
 
   const customer = await look(client, action, session.customerId, lock);
   if (!customer) throw new Rejected(404, '业务数据里已经没有这位客户了');
@@ -91,10 +110,14 @@ export async function propose(context: Context, name: string, args: unknown): Pr
 /** 要写进一列的是什么。 */
 function resolve(value: Value, params: Proposal['params'], { session, run }: Writing): Scalar | null {
   if ('literal' in value) return value.literal;
-  if ('from' in value) return { customer: session.customerId, call: session.id, today: run.asOf }[value.from];
+  // 输入客户号进来的，会话里还没有写是哪一种，约定要写明是客户来问
+  if ('from' in value) return { customer: session.customerId, call: session.id, today: run.asOf, kind: session.kind ?? 'inquiry' }[value.from];
   const given = params[value.param] ?? null;
   return value.part === undefined || given === null ? given : run.campaigns.find((c) => c.campaign === given)![value.part];
 }
+
+/** 这次要写哪几条：when 的参数没有填的不写。 */
+const effectsFor = ({ effects }: Action, params: Proposal['params']) => effects.filter((e) => e.when === undefined || params[e.when] !== undefined);
 
 async function carryOut(context: Writing, { kind, table, key, class: cls, set }: Effect, params: Proposal['params'], before: Map<string, Scalar | null>): Promise<Edit> {
   const { client, session } = context;
@@ -114,21 +137,30 @@ async function carryOut(context: Writing, { kind, table, key, class: cls, set }:
 
 /**
  * 每个动作拿一位客户照着写一遍，再全部撤销，返回数据库不接受的。存发布之前用。
- * 列的类型、能不能空、有没有自动编号，本体里都没有写，只有数据库知道。可以不填的参数，填和不填各试一次。
+ * 列的类型、能不能空、有没有自动编号，本体里都没有写，只有数据库知道。可以不填的参数，填和不填各试一次，写着 when 的也就试到了。
  */
 export async function rehearse(client: Client, actions: Action[], run: Writing['run']): Promise<{ action: string; message: string }[]> {
-  const sample = (p: Param): string => (p.type === 'campaign' ? run.campaigns[0]!.campaign : p.type === 'choice' ? p.choices[0]!.code : p.label);
+  const sample = (p: Param): string | boolean => {
+    switch (p.type) {
+      case 'campaign': return run.campaigns[0]!.campaign;
+      case 'choice': return p.choices[0]!.code;
+      case 'date': return run.asOf;
+      case 'time': return '09:00';
+      case 'boolean': return true;
+      case 'text': return p.label;
+    }
+  };
   const refused: { action: string; message: string }[] = [];
   await client.query('BEGIN');
   try {
-    const { rows: [session] } = await client.query<Writing['session']>('SELECT gen_random_uuid() AS id, customer_id AS "customerId" FROM customer LIMIT 1');
+    const { rows: [session] } = await client.query<Writing['session']>('SELECT gen_random_uuid() AS id, customer_id AS "customerId", NULL AS kind FROM customer LIMIT 1');
     await client.query('SAVEPOINT untouched');
     for (const action of actions) {
       try {
         for (const params of [action.params, action.params.filter((p) => !p.optional)]) {
           const { before } = (await look(client, action, session!.customerId, true))!;
           const given = Object.fromEntries(params.map((p) => [p.name, sample(p)]));
-          for (const effect of action.effects) await carryOut({ client, session: session!, run }, effect, given, before);
+          for (const effect of effectsFor(action, given)) await carryOut({ client, session: session!, run }, effect, given, before);
         }
       } catch (e) {
         refused.push({ action: action.action, message: (e as Error).message });
@@ -145,7 +177,7 @@ export async function rehearse(client: Client, actions: Action[], run: Writing['
 export async function submit(context: Context, name: string, args: unknown, replySeq: number | null): Promise<number> {
   const { client, session, run } = context;
   const action = find(run, name);
-  if (session.operatorId === null) throw new Rejected(403, '这通来电没有坐席，不能提交。签入以后重新接一通');
+  if (session.operatorId === null) throw new Rejected(403, '这次谈话没有记是哪位客户经理，不能提交。签入以后重新开始');
   const { params, before } = await check(context, action, args, true);
   if (replySeq !== null) {
     const { rowCount } = await client.query(
@@ -154,7 +186,7 @@ export async function submit(context: Context, name: string, args: unknown, repl
     if (rowCount === 0) throw new Rejected(409, '助手没有在这条回复里这样提议过');
   }
   const edits: Edit[] = [];
-  for (const effect of action.effects) edits.push(await carryOut(context, effect, params, before));
+  for (const effect of effectsFor(action, params)) edits.push(await carryOut(context, effect, params, before));
   const { rows } = await client.query<{ action_id: number }>(
     `INSERT INTO app.action_log (session_id, action, params, edits, release_id, as_of, reply_seq) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING action_id`,
     [session.id, name, JSON.stringify(params), JSON.stringify(edits), run.releaseId, run.asOf, replySeq],
@@ -165,7 +197,7 @@ export async function submit(context: Context, name: string, args: unknown, repl
 /** 一次提交做了什么、填了什么，写成人看的。换过发布、定义已经不在了的，照记录里的原样写。 */
 export function described({ action: name, params }: Pick<Submission, 'action' | 'params'>, run: ActiveRun): Pick<Submission, 'label' | 'fields'> {
   const action = run.actions.find((a) => a.action === name);
-  return { label: action?.label ?? name, fields: action ? fieldsOf(action, params, run) : Object.entries(params).map(([label, value]) => ({ label, value })) };
+  return { label: action?.label ?? name, fields: action ? fieldsOf(action, params, run) : Object.entries(params).map(([label, value]) => ({ label, value: String(value) })) };
 }
 
 /** 这通来电里提交过的，先提交的在前。 */

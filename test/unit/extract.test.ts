@@ -46,7 +46,7 @@ describe('从现有的口径抽', () => {
 
   test('汇总按算法抽成函数，数换成参数，每处用法只记一次', () => {
     const functions = functionsIn(files);
-    const used = Object.entries(files).filter(([file]) => file.startsWith('rules/')).reduce((sum, [, text]) => sum + [...text.matchAll(/\{function: /g)].length, 0);
+    const used = Object.entries(files).filter(([file]) => file.startsWith('rules/')).reduce((sum, [, text]) => sum + [...text.matchAll(/^(?!order:).*\{function: /gm)].length, 0); // 名单的排法不是口径的条件
     expect([functions.length, functions.reduce((sum, c) => sum + c.places.length, 0)]).toEqual([6, used]);
     const spends = functions.find((c) => 'count' in c.compute && c.compute.count.link === 'hasTransaction')!;
     expect(spends.compute).toEqual({ count: { link: 'hasTransaction', where: { all: [{ path: 'daysSinceTxn', op: '<', value: '$days_since_txn' }, { path: 'kind', op: '=', value: 'card_spend' }] } } });

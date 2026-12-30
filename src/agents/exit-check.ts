@@ -19,6 +19,12 @@ export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 
   };
 }
 
+/** 几点，写成 24 小时制：15:30、下午 3 点半都是 15 点 30 分。约下次联系的结果里写的是 15:30，念出来是另一种说法。 */
+const onTheClock = (text: string): string => text
+  .replace(/(\d{1,2})[:：](\d{2})(?!\d)/g, '$1 点 $2 分')
+  .replace(/(\d)\s*点半/g, '$1 点 30 分')
+  .replace(/(中午|下午|傍晚|晚上)\s*(\d{1,2})(?=\s*点)/g, (_, when: string, hour: string) => `${when} ${Number(hour) < 12 ? Number(hour) + 12 : hour}`);
+
 /** 日期，年和日可以不写；或者一个数，后面是区间符号或单位。单位取一个字，“个”再多取一个，好分清个月和个百分点。 */
 const NUMBER = new RegExp([
   '(?:(?<year>\\d{4})\\s*年\\s*)?(?<month>\\d{1,2})\\s*月(?:\\s*(?<day>\\d{1,2})\\s*[日号])?',
@@ -31,8 +37,7 @@ const SCALES: Record<string, number> = { 千: 1e3, 万: 1e4, 亿: 1e8 };
  * 日期不拆开，有几种说法，说得最全的在最前：结果里是 2027-01-31，回复可以说 1 月 31 日、2027 年 1 月，反过来不行。
  */
 export function numbersIn(text: string): { raw: string; keys: string[] }[] {
-  const plain = text
-    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+  const plain = onTheClock(text.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)))
     .replaceAll('％', '%').replaceAll('周岁', '岁')
     .replace(/百分之\s*(\d[\d.]*)/g, '$1%')
     .replace(/个(?:完整|整|自然)月/g, '个月')
@@ -231,7 +236,8 @@ export type Standing = { submitted: Submission[]; optedOut: boolean };
  * 按小句看：说到谢绝营销的，看客户的数据；说到活动的，看它最后一次提交的是不是这个答复；都没有说到的，看这通来电有没有提交过什么。
  */
 export function contradicts(text: string, { submitted, optedOut }: Standing, proposals: Proposal[], names: Names): string[] {
-  const has = ({ fields }: Proposal, value: string) => fields.some((f) => f.value === value);
+  // 约了下次联系的，答复就是“约时间”，填的几样里没有这三个字
+  const has = ({ action, fields }: Proposal, value: string) => fields.some((f) => f.value === value) || (action === 'schedule_contact' && value === OUTCOMES.callback);
   const isTrue = ({ about, outcome }: Claim) => {
     if (about === OPT_OUT) return optedOut;
     const last = submitted.findLast((s) => has(s, about));
@@ -253,7 +259,7 @@ export function contradicts(text: string, { submitted, optedOut }: Standing, pro
   };
   const early = text.split(/[。；！？\n]/).filter(isEarly);
   return [
-    ...early.map((sentence) => `“${sentence.trim()}”说早了，还没有写下，坐席确认后才算`),
+    ...early.map((sentence) => `“${sentence.trim()}”说早了，还没有写下，客户经理确认后才算`),
     ...(optedOut && toCustomer(text, proposals.length > 0).some((part) => introduced(part, names).length > 0) ? ['客户已经谢绝营销，不能再对客户介绍活动'] : []),
   ];
 }
@@ -288,12 +294,32 @@ export function dueFact(items: RecommendedItem[]): string | null {
   return null;
 }
 
+/** 主动联系的电话是谁打的，是不是照约好的日子打的：约的就是今天，还是日子已经过了。从活动的名单来的，booked 是空的。 */
+export type Caller = { manager: string; booked: 'today' | 'earlier' | null };
+/** 约好的，开场这样说。日子过了的不能说是今天。 */
+export const bookedAs = (booked: 'today' | 'earlier') => (booked === 'today' ? '上次和您约好今天再联系' : '上次和您约好了再联系');
+
+/** “手机上办很方便”“方便的话”不是在问。 */
+const ASKS_IF_FREE = /方不方便|是否方便|有没有(?:空|时间)|(?:方便|有空|有时间)[^，。；！？\n]{0,10}(?:[吗么？]|不(?!\p{Script=Han}))/u;
+const THANKS_FOR_CALLING = /(?:感谢|谢谢|多谢|欢迎)[^，。；！？\n]{0,8}(?:来电|致电|打来|打(?:进|过)来)/;
+
+/** 主动联系的开场：说了是哪位客户经理，名字对；问了方不方便；没有当成客户打进来的。 */
+export function callerCheck(text: string, { manager }: Caller): string[] {
+  // 名字后面接着别的字，说的就是另一个人，“林晓雯”不是“林晓”。“林晓想跟您”这样接得上的除外
+  const named = new RegExp(`${RegExp.escape(manager)}(?!(?![给跟和向为想在打来今现上有的])\\p{Script=Han})`, 'u');
+  return [
+    ...(text.split(/[。！？\n]/).some((s) => s.includes('客户经理') && named.test(s)) ? [] : [`开场要说自己是“您的客户经理${manager}”`]),
+    ...(ASKS_IF_FREE.test(text) ? [] : ['开场要问客户现在方不方便']),
+    ...(THANKS_FOR_CALLING.test(text) ? ['电话是我们打过去的，不能感谢客户来电'] : []),
+  ];
+}
+
 /**
  * 开场话术照着念给客户听，查得更严：数字和名字只能来自排第一的活动，和快到期的那一笔，年龄、余额这些就念不出去；
  * 活动的披露语一定要有，换了说法认不出是在介绍它也一样；没有快到期的不能说有；不能夹带给坐席看的说明。
- * details 是写话术时另外查的，排第一的活动的内容。
+ * details 是写话术时另外查的，排第一的活动的内容。caller 是主动联系时才有的。
  */
-export function openingCheck(text: string, { items }: Recommendations, details: string[], names: Names): string[] {
+export function openingCheck(text: string, { items }: Recommendations, details: string[], names: Names, caller: Caller | null = null): string[] {
   const { label, benefit, disclosure } = items[0]!;
   const due = dueFact(items);
   const own = [label, benefit].reduce((rest, quoted) => rest.replaceAll(quoted, ''), text);
@@ -303,6 +329,7 @@ export function openingCheck(text: string, { items }: Recommendations, details: 
     ...leaks([text], details, names),
     ...(disclosure !== null && !discloses(text, disclosure) ? [missing({ label, disclosure })] : []),
     ...(due === null && own.includes('到期') ? ['没有查到客户有快到期的存款或理财'] : []),
-    ...(/话术|备注|注：|recommend/.test(text) ? ['夹带了给坐席看的说明，只写念给客户的话'] : []),
+    ...(/话术|备注|注：|recommend/.test(text) ? ['夹带了给客户经理看的说明，只写念给客户的话'] : []),
+    ...(caller === null ? [] : callerCheck(text, caller)),
   ])];
 }

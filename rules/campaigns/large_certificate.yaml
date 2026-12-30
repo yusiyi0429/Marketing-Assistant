@@ -6,4 +6,5 @@ subject: Customer
 when:
   all:
     - {function: demand_deposit_total, op: ">=", value: 200000, quote: "名下活期存款合计在 20 万元及以上"}
+order: {function: demand_deposit_total}
 source: {doc: campaign_docs/large_certificate.md, section: "二、目标客群"}

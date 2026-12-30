@@ -93,3 +93,17 @@
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
     rr:predicateObjectMap [ rr:predicate :answerAbout ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .
+
+# 这张表只由动作写，见 actions/schedule_contact.yaml
+<#AppointmentMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "appointment" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/appointment/{appointment_id}" ; rr:class :Appointment ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentDate ;   rr:objectMap [ rr:column "appointment_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentTime ;   rr:objectMap [ rr:column "appointment_time" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentReason ; rr:objectMap [ rr:column "reason" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentKind ;   rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :bookedIn ;          rr:objectMap [ rr:column "session_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentAbout ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .

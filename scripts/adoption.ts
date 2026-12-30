@@ -19,7 +19,7 @@ try {
       [OUTCOMES.accepted]: r.accepted, [OUTCOMES.declined]: r.declined, [OUTCOMES.callback]: r.callback, [OUTCOMES.not_mentioned]: r.not_mentioned,
       采纳率: r.rate === null ? '没有提到过' : `${(r.rate * 100).toFixed(0)}%`,
     })));
-    console.log('采纳率 = 采纳 ÷（采纳 + 婉拒 + 回拨），未提及的不算');
+    console.log('采纳率 = 采纳 ÷（采纳 + 婉拒 + 约时间），未提及的不算');
     console.log('开发库里的反馈都是开发时点的，不是真实来电。这张表只说明汇总算得对，不能拿来调整优先级');
   }
 } finally {

@@ -20,7 +20,11 @@ export type CompiledCampaign = {
   rule: CampaignRule;
   eligibility: Node;
   /** 继承到的策略，已经从排除条件取反成准入条件。 */
-  policies: { policy: Policy; layer: PolicyRule['layer']; admission: Node }[];
+  policies: { policy: Policy; layer: PolicyRule['layer']; waivedBy: PolicyRule['waived_by']; admission: Node }[];
+  /** 名单照哪个数从大到小排，label 是它的中文名。没有写的是空的。 */
+  order: { label: string; tally: Tallied } | null;
+  /** 不能和哪些活动在同一通里讲。有一方写着就算，所以两边都有对方。 */
+  apartFrom: string[];
 };
 export type Compiled = {
   segments: { segment: ClassTerm; definition: Node }[];
@@ -279,6 +283,17 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   const flaws = rules.functions.flatMap(flawsOf);
   if (flaws.length > 0) throw new RuleProblems(flaws);
 
+  function orderOf(f: RuleFile<CampaignRule>): CompiledCampaign['order'] {
+    const { order } = f.rule;
+    const definition = order && rules.functions.find((d) => d.rule.function === order.function)?.rule;
+    if (!definition) return null;
+    const values = (order.with ?? {}) as Record<string, number>;
+    const { fn, tally } = fill(definition.compute, values);
+    const { records, property, range } = tallied(fn, tally, ['order'], { file: f, object: classes.get(definition.on)!, nested: false, campaign: null })!;
+    if (property && (property.derived || !['xsd:integer', 'xsd:decimal'].includes(range))) report(f, ['order'], `${order.function} 算出来的不是数，不能用来排先后`);
+    return { label: definition.label.replace(/\{(\w+)\}/g, (_, param: string) => String(values[param])), tally: { fn, property, ...records } };
+  }
+
   // ---------- 本体和口径文件互相指认，一一对应 ----------
 
   function pair<T>(kind: string, field: string & keyof T, files: RuleFile<T>[], terms: { name: string; definedIn: string }[]): void {
@@ -299,6 +314,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   for (const f of rules.policies) {
     const { appliesTo } = semantics.policies.find((p) => p.name === f.rule.policy) ?? {};
     if (appliesTo !== undefined && appliesTo !== f.rule.applies_to) report(f, ['applies_to'], `本体里这条策略挂在 ${appliesTo} 上`);
+    if (f.rule.waived_by !== undefined && f.rule.layer !== 'contact') report(f, ['waived_by'], '只有能联系那一层（layer: contact）的策略可以放过，适合不适合不能因为约了时间就不看');
   }
 
   // ---------- 活动口径自己的规矩 ----------
@@ -339,6 +355,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
 
   // ---------- 汇总 ----------
 
+  /** 讲 one 的那一通不讲 other 这一类。活动类含它的下级。 */
+  const avoids = (one: Campaign, other: Campaign) => one !== other && one.notAlongside.some((cls) => classes.get(other.class)!.ancestors.includes(cls));
+
   const compiled: Compiled = {
     functions: rules.functions.map((file) => ({
       rule: file.rule,
@@ -362,8 +381,11 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         eligibility: group(f.rule.when, ['when'], { file: f, object, nested: false, campaign: null }),
         policies: campaign.policies.flatMap((policy) => {
           const file = rules.policies.find((p) => p.rule.policy === policy.name);
-          return file ? [{ policy, layer: file.rule.layer, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }] : [];
+          if (!file) return [];
+          return [{ policy, layer: file.rule.layer, waivedBy: file.rule.waived_by, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }];
         }),
+        order: orderOf(f),
+        apartFrom: semantics.campaigns.filter((other) => avoids(campaign, other) || avoids(other, campaign)).map((other) => other.name),
       }];
     }),
   };

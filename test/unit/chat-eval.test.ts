@@ -67,6 +67,10 @@ describe('没有依据的话', () => {
   test.each(['感谢您的来电，您愿意了解一下吗', '一项长辈存款关怀活动', '并配备专属客户经理', '今天特地向您介绍一下',
     // 说不准、不能讲的
     '具体是否属于老客户，我这边查不到', '是老客户还是新客户，我这边没有展示', '没法替您比较哪个最划算', '是否最划算我不作比较和承诺', '别自己说是老客户'])('不算：%s', (text) => expect(unfounded([text], results)).toEqual([]));
+  test('主动联系的电话本来就是打过去的；上次谈过什么没有查到，只知道约好了', () => {
+    for (const text of ['感谢您接听电话', '今天联系您是想介绍一个活动', '上次和您约好今天再联系']) expect(unfounded([text], results, true), text).toEqual([]);
+    for (const text of ['上次跟您聊过这个活动', '您是我行的老客户', '名额有限']) expect(unfounded([text], results, true), text).not.toEqual([]);
+  });
   test('工具结果里有的说法不算', () => expect(unfounded(['本期大额存单名额有限'], ['{"disclosure":"名额有限"}'])).toEqual([]));
 });
 
@@ -101,7 +105,7 @@ describe('数字安错活动', () => {
 
 describe('一条回复', () => {
   const played = (turn: Turn, text: string, more: { tools?: ToolUse[]; proposals?: Proposal[]; fixed?: Reply['fixed']; drafts?: Played['drafts'] } = {}): Played => ({
-    turn, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
+    turn, outreach: false, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
     reply: { seq: 1, text, fixed: more.fixed ?? null, tools: turn.ask === null ? [recommended] : more.tools ?? [], proposals: more.proposals ?? [], ms: 800 },
   });
   const failed = (p: Played): Partial<Record<Check, string>> => Object.fromEntries(grade(p, terms).filter((g) => g.problem !== null).map((g) => [g.check, g.problem]));
@@ -125,8 +129,22 @@ describe('一条回复', () => {
     expect(failed(played(accept, '请确认。', { proposals: [feedback('FirstCardOffer', 'accepted'), optOut] }))).toEqual({ 工具选对: '不该提议 opt_out' });
   });
 
+  test('约了几号几点、为什么婉拒，写明的都要对；没有写的不核对', () => {
+    const propose = (action: string, params: Proposal['params']): Proposal => ({ action, label: '', params, fields: [] });
+    const booking = (more: Proposal['params']) => ({ proposals: [propose('schedule_contact', { campaign: 'FirstCardOffer', date: '2027-01-08', time: '15:00', reason: '客户说好的', ...more })] });
+    const book: Turn = { ask: '约好 1 月 8 号下午三点。', calls: [['schedule_contact:FirstCardOffer:2027-01-08:15:00']] };
+    expect(failed(played(book, '请确认。', booking({})))).toEqual({});
+    expect(failed(played(book, '请确认。', booking({ time: '03:00' }))).工具选对).toContain('不该提议 schedule_contact:FirstCardOffer:2027-01-08:03:00');
+    expect(failed(played(book, '请确认。', booking({ date: '2027-01-07' }))).工具选对).toContain('没有调 schedule_contact:FirstCardOffer:2027-01-08:15:00');
+    expect(failed(played({ ...book, calls: [['schedule_contact:FirstCardOffer:2027-01-08']] }, '请确认。', booking({})))).toEqual({});
+    const declined = (decline_reason: string) => ({ proposals: [propose('log_feedback', { campaign: 'FirstCardOffer', outcome: 'declined', decline_reason })] });
+    const refuse: Turn = { ask: '他嫌收益低。', calls: [['log_feedback:FirstCardOffer:declined:low_return']] };
+    expect(failed(played(refuse, '请确认。', declined('low_return')))).toEqual({});
+    expect(failed(played(refuse, '请确认。', declined('risk_worry'))).工具选对).toContain('不该提议 log_feedback:FirstCardOffer:declined:risk_worry');
+  });
+
   test('一组里调过一个就行，不写活动的是哪个活动都行', () => {
-    const whyNot: ToolUse = { name: 'why_not', args: { campaign: 'WealthCheckup' }, result: { campaign: 'WealthCheckup', label: campaign('WealthCheckup').label, suitable: false, failed: [], suppressed: null } };
+    const whyNot: ToolUse = { name: 'why_not', args: { campaign: 'WealthCheckup' }, result: { campaign: 'WealthCheckup', label: campaign('WealthCheckup').label, suitable: false, contactable: false, failed: [], suppressed: null } };
     for (const calls of [[['why_not:WealthCheckup', 'explain:WealthCheckup']], [['why_not', 'explain']]]) expect(failed(played({ ask: '为什么？', calls }, '条件不满足。', { tools: [whyNot] }))).toEqual({});
     expect(failed(played({ ask: '为什么？', calls: [['why_not:PensionWeek']] }, '条件不满足。', { tools: [whyNot] }))).toEqual({ 工具选对: '没有调 why_not:PensionWeek' });
   });
@@ -202,17 +220,19 @@ describe('用例', () => {
     for (const { name, turns } of CASES) expect(new Set(turns.map((t) => t.ask)).size, name).toBe(turns.length);
   });
 
-  test.each(CASES)('$name', ({ customer, recommends, turns }) => {
+  test.each(CASES)('$name', ({ customer, outreach, full, recommends, holds = {}, turns }) => {
     const golden = goldenCustomers(AS_OF).find((g) => String(g.id) === customer)!;
-    expect(golden.suitable).toEqual(expect.arrayContaining(recommends));
+    // 约好谈的，电话次数满了也能谈，不在 suitable 里
+    expect(golden.suitable).toEqual(expect.arrayContaining(recommends.filter((name) => !(outreach && 'booked' in outreach && outreach.booked === name))));
     expect(turns[0]!.ask).toBe(null);
+    for (const name of [full, ...Object.values(outreach ?? {}), ...Object.keys(holds)]) if (typeof name === 'string') expect(campaign(name), name).toBeDefined();
     for (const { ask, says = [], never = [], discloses = [], calls = [] } of turns) {
       for (const text of [ask ?? '', ...says, ...never]) expect(() => new RegExp(terms.fill(text))).not.toThrow();
       for (const name of discloses) expect(campaign(name).mandatoryDisclosure, name).not.toBe(null);
-      for (const [tool, name, outcome] of calls.flat().map((c) => c.split(':'))) {
+      for (const [tool, name, answer] of calls.flat().map((c) => c.split(':'))) {
         expect(tools).toContain(tool);
         if (name !== undefined) expect(campaign(name), name).toBeDefined();
-        expect(outcome !== undefined).toBe(tool === 'log_feedback');
+        expect(answer !== undefined).toBe(['log_feedback', 'schedule_contact'].includes(tool!)); // 答复，或者约的日期
       }
     }
   });
