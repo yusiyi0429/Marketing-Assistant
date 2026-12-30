@@ -99,7 +99,7 @@ describe('来电和卡片', () => {
     const session = await call();
     const shown = await cards(session);
     const again = await recommend(db, CALLER, 3, stack);
-    expect(shown).toMatchObject({ as_of: AS_OF, release: releaseId, items: again.items.map(({ suitable: _, ...item }) => item) });
+    expect(shown).toMatchObject({ as_of: AS_OF, release: releaseId, items: again.items.map(({ suitable: _, contactable: __, ...item }) => item) });
     expect(shown.items.map((i) => [i.label, i.disclosure])).toEqual([['养老理财体验周', RISK], ['长辈存款关怀', null]]);
     expect(shown.suppressed).toEqual([{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: '养老理财体验周' }]);
     expect(JSON.stringify(shown)).not.toContain(CALLER);
@@ -193,7 +193,11 @@ describe('追问', () => {
     await say(session);
     const { body } = await say(session, `帮我看下客户 ${OPTED_OUT} 适合什么`);
     expect(body).toMatchObject({ text: '只能看当前来电的客户。', fixed: null, tools: [{ name: 'explain', args: { campaign: 'PensionWeek' } }] });
-    expect(body.tools[0]!.result).toEqual(await explain(db, CALLER, 'PensionWeek', stack));
+    const { contactable, conditions, label } = await explain(db, CALLER, 'PensionWeek', stack);
+    expect(contactable).toBe(true);
+    expect(body.tools[0]!.result).toEqual({
+      campaign: 'PensionWeek', label, suitable: true, conditions: conditions.map((c) => ({ ...c, layer: c.layer === 'eligibility' ? 'eligibility' : 'policy' })),
+    });
 
     const [refused, answered] = sent.at(-1)!.messages.slice(-2) as { content: string }[];
     expect(refused!.content).toMatch(/customer_id/);
@@ -201,6 +205,15 @@ describe('追问', () => {
     expect(answered!.content).toContain('60 周岁');
     // 开场那一轮原样在上文里
     expect(sent.at(-1)!.messages.slice(0, 5).map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant']);
+  });
+
+  test('适合但谢绝营销的客户：工具的回答和分层之前一样，算不适合，没过的那条是策略', async () => {
+    const session = await call(OPTED_OUT);
+    lines = [{ calls: [['explain', { campaign: 'PensionWeek' }], ['why_not', { campaign: 'PensionWeek' }]] }, '客户谢绝营销。'];
+    const { body: { tools: [explained, whyNot] } } = await say(session, '养老理财体验周适合他吗？');
+    const optedOut = expect.objectContaining({ layer: 'policy', text: '未谢绝营销', status: 'not_met' });
+    expect(explained!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: false, conditions: expect.arrayContaining([optedOut]) });
+    expect(whyNot!.result).toEqual({ campaign: 'PensionWeek', label: '养老理财体验周', suitable: false, failed: [optedOut], suppressed: null });
   });
 
   test('为什么没有推荐：条件没过的列出实际值，被挡掉的说出是谁挡的', async () => {

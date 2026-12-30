@@ -1,0 +1,8 @@
+policy: WealthSuitabilityPolicy
+applies_to: WealthCampaign
+layer: suitability
+version: 1
+subject: Customer
+unless:
+  any:
+    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}   # 适当性

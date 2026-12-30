@@ -77,7 +77,7 @@ describe('属性', () => {
     const loose = [...vocabulary.properties.values()]
       .filter((p) => boundClasses.has(p.domain ?? '') && !bound.has(p.name))
       .filter((p) => !bound.has(p.inverseOf ?? '') && !bound.has(p.derived?.from ?? ''));
-    expect(loose.map((p) => p.name)).toEqual(['suitableFor']); // 由规则推出
+    expect(loose.map((p) => p.name)).toEqual(['contactableFor', 'suitableFor']); // 由规则推出
   });
 
   test('派生属性和它的基础属性属于同一个类', () => {
@@ -113,17 +113,18 @@ describe('活动事实', () => {
       definedIn: 'rules/campaigns/pension_week.yaml',
       policies: [
         { name: 'MarketingOptOutPolicy', label: '谢绝营销的客户不触达', appliesTo: 'Campaign', definedIn: 'rules/policies/campaign.yaml' },
-        { name: 'WealthContactPolicy', label: '理财类适当性和频控', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_campaign.yaml' },
+        { name: 'WealthContactPolicy', label: '理财类频控', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_campaign.yaml' },
+        { name: 'WealthSuitabilityPolicy', label: '理财类适当性', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_suitability.yaml' },
       ],
     });
   });
 
   test.each([
-    ['WealthCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
-    ['PensionCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
-    ['FundCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
+    ['WealthCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
+    ['PensionCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
+    ['FundCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
     ['DepositCampaign', ['DepositContactPolicy', 'MarketingOptOutPolicy']],
-    ['CardCampaign', ['CardContactPolicy', 'MarketingOptOutPolicy']],
+    ['CardCampaign', ['CardContactPolicy', 'CardSuitabilityPolicy', 'MarketingOptOutPolicy']],
     ['ServiceCampaign', ['MarketingOptOutPolicy']],
   ])('%s 的活动继承到的策略', (cls, policies) => {
     const own = campaigns.filter((c) => c.class === cls);

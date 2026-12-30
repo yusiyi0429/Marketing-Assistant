@@ -107,7 +107,7 @@ describe('检查', () => {
     const { checked } = checkDraft(changed((d) => { d.campaign.name = 'PensionDay'; }), NEW_DOC, base);
     expect(checked!.rule).toMatchObject({ rule: 'R-32', campaign: 'PensionDay', version: 1, source: { doc: NEW_DOC.path } });
     expect(checked!.facts).toMatchObject({ priority: null, exclusiveGroup: null, definedIn: 'rules/campaigns/pension_day.yaml' });
-    expect(Object.keys(checked!.files).sort()).toEqual(['PensionDay.evidence.rq', 'PensionDay.match.rq', 'campaign.ttl', 'pension_day.yaml']);
+    expect(Object.keys(checked!.files).sort()).toEqual(['PensionDay.evidence.rq', 'PensionDay.match.rq', 'PensionDay.suitable.rq', 'campaign.ttl', 'pension_day.yaml']);
     for (const taken of ['PensionWeek', 'WealthContactPolicy', 'Customer']) {
       expect(checkDraft(changed((d) => { d.campaign.name = taken; }), NEW_DOC, base).problems).toEqual([`campaign.name  本体里已经有 ${taken} 这个名字，换一个`]);
     }

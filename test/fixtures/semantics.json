@@ -687,6 +687,22 @@
      }
     ],
     [
+     "contactableFor",
+     {
+      "name": "contactableFor",
+      "label": "能联系的活动",
+      "synonyms": [],
+      "comment": "适合，也能为它主动联系这位客户。由规则推出，这里只做声明。",
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "daysSinceContact",
      {
       "name": "daysSinceContact",
@@ -1163,7 +1179,7 @@
       "name": "suitableFor",
       "label": "适合的活动",
       "synonyms": [],
-      "comment": "由规则推出，这里只做声明。",
+      "comment": "只看适不适合，不看能不能打扰。由规则推出，这里只做声明。",
       "unit": null,
       "kind": "object",
       "domain": "Customer",
@@ -1750,9 +1766,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -1771,9 +1793,15 @@
    "policies": [
     {
      "name": "CardContactPolicy",
-     "label": "信用卡类年龄限制和频控",
+     "label": "信用卡类频控",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "CardSuitabilityPolicy",
+     "label": "信用卡类年龄限制",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_suitability.yaml"
     },
     {
      "name": "MarketingOptOutPolicy",
@@ -1798,9 +1826,15 @@
    "policies": [
     {
      "name": "CardContactPolicy",
-     "label": "信用卡类年龄限制和频控",
+     "label": "信用卡类频控",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "CardSuitabilityPolicy",
+     "label": "信用卡类年龄限制",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_suitability.yaml"
     },
     {
      "name": "MarketingOptOutPolicy",
@@ -1846,9 +1880,15 @@
    "policies": [
     {
      "name": "CardContactPolicy",
-     "label": "信用卡类年龄限制和频控",
+     "label": "信用卡类频控",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "CardSuitabilityPolicy",
+     "label": "信用卡类年龄限制",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_suitability.yaml"
     },
     {
      "name": "MarketingOptOutPolicy",
@@ -1873,9 +1913,15 @@
    "policies": [
     {
      "name": "CardContactPolicy",
-     "label": "信用卡类年龄限制和频控",
+     "label": "信用卡类频控",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "CardSuitabilityPolicy",
+     "label": "信用卡类年龄限制",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_suitability.yaml"
     },
     {
      "name": "MarketingOptOutPolicy",
@@ -1906,9 +1952,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -1933,9 +1985,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -1960,9 +2018,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -2089,9 +2153,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -2116,9 +2186,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   },
@@ -2137,9 +2213,15 @@
    "policies": [
     {
      "name": "CardContactPolicy",
-     "label": "信用卡类年龄限制和频控",
+     "label": "信用卡类频控",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_campaign.yaml"
+    },
+    {
+     "name": "CardSuitabilityPolicy",
+     "label": "信用卡类年龄限制",
+     "appliesTo": "CardCampaign",
+     "definedIn": "rules/policies/card_suitability.yaml"
     },
     {
      "name": "MarketingOptOutPolicy",
@@ -2245,9 +2327,15 @@
     },
     {
      "name": "WealthContactPolicy",
-     "label": "理财类适当性和频控",
+     "label": "理财类频控",
      "appliesTo": "WealthCampaign",
      "definedIn": "rules/policies/wealth_campaign.yaml"
+    },
+    {
+     "name": "WealthSuitabilityPolicy",
+     "label": "理财类适当性",
+     "appliesTo": "WealthCampaign",
+     "definedIn": "rules/policies/wealth_suitability.yaml"
     }
    ]
   }
@@ -2255,9 +2343,15 @@
  "policies": [
   {
    "name": "CardContactPolicy",
-   "label": "信用卡类年龄限制和频控",
+   "label": "信用卡类频控",
    "appliesTo": "CardCampaign",
    "definedIn": "rules/policies/card_campaign.yaml"
+  },
+  {
+   "name": "CardSuitabilityPolicy",
+   "label": "信用卡类年龄限制",
+   "appliesTo": "CardCampaign",
+   "definedIn": "rules/policies/card_suitability.yaml"
   },
   {
    "name": "DepositContactPolicy",
@@ -2273,9 +2367,15 @@
   },
   {
    "name": "WealthContactPolicy",
-   "label": "理财类适当性和频控",
+   "label": "理财类频控",
    "appliesTo": "WealthCampaign",
    "definedIn": "rules/policies/wealth_campaign.yaml"
+  },
+  {
+   "name": "WealthSuitabilityPolicy",
+   "label": "理财类适当性",
+   "appliesTo": "WealthCampaign",
+   "definedIn": "rules/policies/wealth_suitability.yaml"
   }
  ]
 }

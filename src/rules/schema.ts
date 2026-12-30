@@ -80,7 +80,8 @@ export const campaignRule = z.strictObject({
   source: z.strictObject({ doc: z.string().min(1), section: z.string().min(1) }),
 });
 export const segmentRule = z.strictObject({ segment: name, version, subject, when: group });
-export const policyRule = z.strictObject({ policy: name, applies_to: name, version, subject, unless: group });
+/** layer 是策略管哪一种情况：适合，客户来问和主动联系都看；能联系，主动联系时才看。以前的发布没有写，两种情况都拦。 */
+export const policyRule = z.strictObject({ policy: name, applies_to: name, layer: z.enum(['suitability', 'contact']).optional(), version, subject, unless: group });
 
 const functionName = z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头');
 export const call: z.ZodType<Call> = z.strictObject({ function: functionName, with: z.record(z.string(), scalar).optional(), ...comparison, quote })

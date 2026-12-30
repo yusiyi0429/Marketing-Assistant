@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { BUILD_DIR, KEEPER_DIR, ROOT, RUN_DIR } from '../../src/config.ts';
-import { recommend, suitableCampaigns } from '../../src/engine/evaluate.ts';
+import { campaignsFor, recommend } from '../../src/engine/evaluate.ts';
 import { startKeeper } from '../../src/engine/keeper.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, createRelease, currentRun, temporaryRun } from '../../src/engine/release.ts';
@@ -66,7 +66,7 @@ test('发布的文件发过去，两个引擎都换上；检查用的那个用�
 });
 
 test('重放别的基准日：临时另起一个，用完就停，正在运行的不受影响', async () => {
-  const then = await temporaryRun(db, releaseId, LATER, spare, (run) => suitableCampaigns(run, CALLER));
+  const then = await temporaryRun(db, releaseId, LATER, spare, (run) => campaignsFor(run, CALLER, 'contactableFor'));
   expect(then).not.toContain('PensionWeek');
   expect(await isUp(spare.ontop)).toBe(false);
   expect(await campaigns()).toContain('PensionWeek');

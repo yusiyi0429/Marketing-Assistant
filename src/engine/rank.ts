@@ -1,4 +1,4 @@
-// 排序。规则只回答“适合不适合”，先推哪个由这里定，步骤固定，见实施计划第 9.4 节。
+// 排序。规则只回答“适不适合、能不能联系”，先推哪个由这里定，步骤固定，见实施计划第 9.4 节。
 import type { ManifestCampaign } from '../rules/generate.ts';
 
 type Ranked = Pick<ManifestCampaign, 'campaign' | 'label' | 'priority' | 'exclusiveGroup'>;

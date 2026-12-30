@@ -5,15 +5,19 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-# ---------- 策略 ----------
+# ---------- 策略：属于适合还是能联系，写在口径文件的 layer 里 ----------
 
-:MarketingOptOutPolicy a :Policy ; rdfs:label "谢绝营销的客户不触达"@zh ;
+:MarketingOptOutPolicy   a :Policy ; rdfs:label "谢绝营销的客户不触达"@zh ;
     :appliesTo :Campaign ;        :definedIn "rules/policies/campaign.yaml" .
-:WealthContactPolicy   a :Policy ; rdfs:label "理财类适当性和频控"@zh ;
+:WealthSuitabilityPolicy a :Policy ; rdfs:label "理财类适当性"@zh ;
+    :appliesTo :WealthCampaign ;  :definedIn "rules/policies/wealth_suitability.yaml" .
+:WealthContactPolicy     a :Policy ; rdfs:label "理财类频控"@zh ;
     :appliesTo :WealthCampaign ;  :definedIn "rules/policies/wealth_campaign.yaml" .
-:DepositContactPolicy  a :Policy ; rdfs:label "存款类频控"@zh ;
+:DepositContactPolicy    a :Policy ; rdfs:label "存款类频控"@zh ;
     :appliesTo :DepositCampaign ; :definedIn "rules/policies/deposit_campaign.yaml" .
-:CardContactPolicy     a :Policy ; rdfs:label "信用卡类年龄限制和频控"@zh ;
+:CardSuitabilityPolicy   a :Policy ; rdfs:label "信用卡类年龄限制"@zh ;
+    :appliesTo :CardCampaign ;    :definedIn "rules/policies/card_suitability.yaml" .
+:CardContactPolicy       a :Policy ; rdfs:label "信用卡类频控"@zh ;
     :appliesTo :CardCampaign ;    :definedIn "rules/policies/card_campaign.yaml" .
 
 # ---------- 理财类（WealthCampaign，含养老、基金） ----------

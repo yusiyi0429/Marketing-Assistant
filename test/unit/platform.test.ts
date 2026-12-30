@@ -20,7 +20,7 @@ const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([5, 4, 20, 3]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([5, 6, 20, 3]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -42,7 +42,7 @@ describe('定义', () => {
     const sourceOf = (kind: 'classes' | 'properties' | 'relations', ...names: string[]) => names.map((n) => named(kind, n).source);
     expect(sourceOf('classes', 'Holding', 'TimeDeposit', 'PayrollCustomer', 'CardCampaign', 'Policy')).toEqual(['表 holding', 'product.product_class', '由规则推出', 'ontology/campaigns.ttl', 'ontology/campaigns.ttl']);
     expect(sourceOf('properties', 'amount', 'daysToMaturity', 'benefit')).toEqual(['holding.amount', '由到期日换算', 'ontology/campaigns.ttl']);
-    expect(sourceOf('relations', 'heldBy', 'holds', 'suitableFor')).toEqual(['holding.customer_id', 'holding.customer_id', '由规则推出']);
+    expect(sourceOf('relations', 'heldBy', 'holds', 'suitableFor', 'contactableFor')).toEqual(['holding.customer_id', 'holding.customer_id', '由规则推出', '由规则推出']);
   });
 
   test('上下级、单位、约束、取值', () => {
@@ -54,8 +54,9 @@ describe('定义', () => {
   });
 
   test('策略写成放行的条件。门槛取自活动的，说是哪个活动事实', () => {
-    expect(named('policies', 'WealthContactPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级', '近 30 天内电话触达少于 2 次']);
-    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁', '近 30 天内电话触达少于 2 次']);
+    expect(named('policies', 'WealthSuitabilityPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级']);
+    expect(named('policies', 'CardSuitabilityPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁']);
+    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['近 30 天内电话触达少于 2 次']);
   });
 
   test('动作要填什么、写哪几列、写进去的谁在读', () => {

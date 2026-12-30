@@ -11,7 +11,7 @@ import { fill, type Tally } from './functions.ts';
 import { RuleProblems, type Problem, type RuleFile, type RuleSet } from './load.ts';
 import {
   AGGREGATES,
-  type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type Scalar,
+  type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type PolicyRule, type Scalar,
 } from './schema.ts';
 import { negate, type Compared, type Node, type Records, type Tallied } from './tree.ts';
 
@@ -20,7 +20,7 @@ export type CompiledCampaign = {
   rule: CampaignRule;
   eligibility: Node;
   /** 继承到的策略，已经从排除条件取反成准入条件。 */
-  policies: { policy: Policy; admission: Node }[];
+  policies: { policy: Policy; layer: PolicyRule['layer']; admission: Node }[];
 };
 export type Compiled = {
   segments: { segment: ClassTerm; definition: Node }[];
@@ -345,7 +345,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         eligibility: group(f.rule.when, ['when'], { file: f, object, nested: false, campaign: null }),
         policies: campaign.policies.flatMap((policy) => {
           const file = rules.policies.find((p) => p.rule.policy === policy.name);
-          return file ? [{ policy, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }] : [];
+          return file ? [{ policy, layer: file.rule.layer, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }] : [];
         }),
       }];
     }),

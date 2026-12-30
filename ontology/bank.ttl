@@ -160,7 +160,9 @@
 # 宾语是活动类本身。不写 rdfs:range：写成 :Campaign 会把活动类推成活动个体
 :appliesTo           a owl:ObjectProperty ;   rdfs:domain :Policy ;   rdfs:label "适用的活动类"@zh .
 :suitableFor         a owl:ObjectProperty ;   rdfs:domain :Customer ; rdfs:range :Campaign ;   rdfs:label "适合的活动"@zh ;
-    rdfs:comment "由规则推出，这里只做声明。"@zh .
+    rdfs:comment "只看适不适合，不看能不能打扰。由规则推出，这里只做声明。"@zh .
+:contactableFor      a owl:ObjectProperty ;   rdfs:domain :Customer ; rdfs:range :Campaign ;   rdfs:label "能联系的活动"@zh ;
+    rdfs:comment "适合，也能为它主动联系这位客户。由规则推出，这里只做声明。"@zh .
 
 # ---------- 枚举值的标签 ----------
 

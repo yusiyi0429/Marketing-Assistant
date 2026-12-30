@@ -60,7 +60,7 @@ export async function createRelease(client: Client, names: Signatures, stack = d
 
 async function saveFiles(client: Client, names: Signatures | null, stack: Stack, files: Files): Promise<{ id: number; isNew: boolean }> {
   const semantics = await readSemantics(stack, ONTOLOGY_DIR);
-  const rules = compileRules(parseRules(files, { callsOnly: true }), semantics, readFiles('campaign_docs'));
+  const rules = compileRules(parseRules(files, { forRelease: true }), semantics, readFiles('campaign_docs'));
   const asOf = await datasetAsOf(client);
   const { campaigns } = generate(rules, semantics.vocabulary.enumValues, asOf);
   const refused = await rehearse(client, compileActions(files, semantics), { campaigns, asOf });

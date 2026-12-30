@@ -13,7 +13,7 @@ const INSTALLMENT = 'rules/campaigns/card_installment.yaml';
 const IDLE_CASH = 'rules/campaigns/idle_cash_to_wealth.yaml';
 const SENIOR = 'rules/campaigns/senior_deposit_care.yaml';
 const PAYROLL = 'rules/segments/payroll.yaml';
-const WEALTH_POLICY = 'rules/policies/wealth_campaign.yaml';
+const WEALTH_POLICY = 'rules/policies/wealth_suitability.yaml';
 const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
 
 /** 有问题时返回“行 位置 原因”，没有问题时是空的。只列第一个出问题的文件以外的文件名。 */
@@ -27,9 +27,9 @@ function problemsOf(files: Record<string, string>, file: string): string[] {
   }
 }
 
-test('现有的 20 个活动、3 个客群、4 条策略全部通过', () => {
+test('现有的 20 个活动、3 个客群、6 条策略全部通过', () => {
   const compiled = compileRules(parseRules(rules), semantics, docs);
-  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 4]);
+  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 6]);
 });
 
 type Case = [what: string, file: string, from: string, to: string, ...problems: string[]];
@@ -83,10 +83,10 @@ describe('名字、类型和本体对不上', () => {
 describe('value_from', () => {
   test.each<Case>([
     ['活动口径里不能用', PENSION, 'value: 55', 'value_from: campaign.minRiskLevel', '8 when.all[0].value_from value_from 只能用在策略里'],
-    ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '7 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
+    ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '8 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
     ['有的活动没有写这个值', DEPOSIT_POLICY, '    - {function:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - {function:',
       ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
-        .map((c) => `7 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
+        .map((c) => `8 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
 });
 
@@ -111,7 +111,7 @@ describe('和本体、活动文档互相对照', () => {
     expect(() => compileRules(parseRules(rules), semantics, files)).not.toThrow();
   });
 
-  test.each([['客群', PAYROLL, 'PayrollCustomer'], ['活动', PENSION, 'PensionWeek'], ['策略', WEALTH_POLICY, 'WealthContactPolicy']])('缺%s文件', (kind, file, name) => {
+  test.each([['客群', PAYROLL, 'PayrollCustomer'], ['活动', PENSION, 'PensionWeek'], ['策略', WEALTH_POLICY, 'WealthSuitabilityPolicy']])('缺%s文件', (kind, file, name) => {
     const { [file]: _, ...rest } = rules;
     expect(problemsOf(rest, file)).toEqual([`缺${kind} ${name} 的口径，本体里它的 definedIn 指向这里`]);
   });

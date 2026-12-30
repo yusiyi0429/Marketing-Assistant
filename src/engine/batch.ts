@@ -1,6 +1,7 @@
-// 批量圈客：每个在生效期内的活动圈出全部适合的客户，写进 app.match。约定见实施计划第 9.2 节。
+// 批量圈客：每个在生效期内的活动圈出全部能联系的客户，写进 app.match。约定见实施计划第 9.2 节。
 import type { Client } from 'pg';
 import { DATA_NS } from '../config.ts';
+import { relationIn } from '../rules/generate.ts';
 import { streamKeys } from '../sparql.ts';
 import { devStack } from './processes.ts';
 import { activeRun } from './release.ts';
@@ -33,10 +34,11 @@ export async function runBatch(client: Client, stack = devStack): Promise<BatchR
     const { run_id: runId, before, actions: actionsSince } = rows[0]!;
     await client.query('DELETE FROM app.match WHERE run_id = $1', [runId]);
 
+    const relation = relationIn(campaigns, 'contactableFor');
     const counts: Record<string, number> = {};
     for (const c of campaigns.filter((k) => k.inEffect)) {
       counts[c.campaign] = 0;
-      for await (const customers of streamKeys(endpoint, `SELECT DISTINCT ?c WHERE { ?c :suitableFor :${c.campaign} }`, `${DATA_NS}customer/`)) {
+      for await (const customers of streamKeys(endpoint, `SELECT DISTINCT ?c WHERE { ?c :${relation} :${c.campaign} }`, `${DATA_NS}customer/`)) {
         await client.query(
           `INSERT INTO app.match (run_id, campaign, customer_id, rule_id, rule_version)
            SELECT $1, $2, customer_id, $4, $5 FROM unnest($3::bigint[]) AS customer_id`,

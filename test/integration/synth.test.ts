@@ -139,11 +139,12 @@ describe('开发库里的数据', () => {
   beforeAll(async () => { db = await connect(); });
   afterAll(() => db.end());
 
-  test('每个活动都有人适合，也都有人不适合', async () => {
+  test('每个活动都有人能联系，有人适合但不能联系，也有人不适合', async () => {
     const { as_of: asOf, customers } = (await db.query<{ as_of: string; customers: number }>('SELECT as_of, customers FROM app.dataset_info')).rows[0]!;
     for (const campaign of Object.keys(ORACLE)) {
-      const { suitable } = await countMatches(db, asOf, campaign);
-      expect(suitable, campaign).toBeGreaterThan(0);
+      const { suitable, contactable } = await countMatches(db, asOf, campaign);
+      expect(contactable, campaign).toBeGreaterThan(0);
+      expect(contactable, campaign).toBeLessThan(suitable);
       expect(suitable, campaign).toBeLessThan(customers);
     }
   });

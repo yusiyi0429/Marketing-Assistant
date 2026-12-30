@@ -163,7 +163,7 @@ const library: Semantics = {
       property('loanOf', '借书的人', 'Loan', 'Customer'), property('borrowed', '借过', 'Customer', 'Loan', { inverseOf: 'loanOf' }),
       property('ofItem', '借的什么', 'Loan', 'Item'), property('state', '状态', 'Loan', 'xsd:string'), property('remark', '备注', 'Loan', 'xsd:string'),
       property('dueOn', '应还日期', 'Loan', 'xsd:date'), property('daysToDue', '还有几天到期', 'Loan', 'xsd:integer', { derived: { from: 'dueOn', by: 'daysUntil' } }),
-      property('fined', '罚了多少', 'Fine', 'xsd:decimal'), property('suitableFor', '适合', 'Customer', 'Campaign'),
+      property('fined', '罚了多少', 'Fine', 'xsd:decimal'), property('suitableFor', '适合', 'Customer', 'Campaign'), property('contactableFor', '能联系', 'Customer', 'Campaign'),
     ]),
     enumValues: ['open', 'closed', 'lost'].map((code) => ({ ...named(code, `状态 ${code}`), property: 'state', code })),
   },
@@ -253,12 +253,12 @@ describe('表结构抽出来的，和手写的本体比', () => {
   test('整个本体，两路都给不出来的说得出原因', () => {
     const rules = compareRules([], { functions: [], campaigns: [], segments: [], policies: [] }, library.vocabulary);
     const coverage = coverageOf(library.vocabulary, compared, rules);
-    expect([coverage.terms, coverage.tables, coverage.rules]).toEqual([21, 13, 0]);
+    expect([coverage.terms, coverage.tables, coverage.rules]).toEqual([22, 13, 0]);
     expect(Object.fromEntries(coverage.uncovered.map((u) => [u.name, u.reason]))).toEqual({
       Book: 'item.item_type 里没有出现过这个取值', Atlas: 'item.item_type 里没有出现过这个取值', Fine: '库里没有 fine 这张表', Campaign: '活动怎么分类由人定，写在 ontology/ 里，业务表里没有',
-      monthsJoined: expect.stringMatching(/^同一列只给一种换算/), remark: 'loan 里没有 remark 这一列', fined: '库里没有 fine 这张表', suitableFor: '是口径推出来的结论，不是数据',
+      monthsJoined: expect.stringMatching(/^同一列只给一种换算/), remark: 'loan 里没有 remark 这一列', fined: '库里没有 fine 这张表', suitableFor: '是口径推出来的结论，不是数据', contactableFor: '是口径推出来的结论，不是数据',
     });
-    expect(beyondReach(library)).toEqual({ labels: 24, synonyms: 0, comments: 0, units: 0, ranges: 1 });
+    expect(beyondReach(library)).toEqual({ labels: 25, synonyms: 0, comments: 0, units: 0, ranges: 1 });
   });
 });
 

@@ -17,7 +17,7 @@ import { replay } from '../../src/audit/replay.ts';
 import type { Outcome, Recommendations } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { connect, openPool } from '../../src/db/client.ts';
-import { recommend, suitableCampaigns, withRun } from '../../src/engine/evaluate.ts';
+import { campaignsFor, recommend, withRun } from '../../src/engine/evaluate.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
 import { scripted } from '../../src/llm/scripted.ts';
@@ -251,7 +251,7 @@ describe('重放', () => {
       generating = generate(other, { ...DATASET, seed: 7 });
       await waiting(pid);
       const tooLong = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Ontop 查不出来')), 10_000));
-      expect(await Promise.race([suitableCampaigns(run, CALLER), tooLong])).toContain('PensionWeek');
+      expect(await Promise.race([campaignsFor(run, CALLER, 'contactableFor'), tooLong])).toContain('PensionWeek');
       const { rows } = await db.query<{ id: number }>(
         `INSERT INTO app.recommendation (session_id, customer_id, as_of, release_id, items, suppressed, created_at)
          SELECT session_id, customer_id, $1, $2, '[]', '[]', clock_timestamp() FROM app.session WHERE customer_id = $3 LIMIT 1 RETURNING recommendation_id AS id`, [AS_OF, releaseId, CALLER]);
