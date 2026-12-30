@@ -53,8 +53,8 @@ try {
 
   const { llm, calls } = evalModel(records, 'eval-chat', model);
   const bot = assistant(pool, tools, llm);
-  const { semantics } = await tools.catalog();
-  const terms = termsOf(semantics, namesOf(semantics));
+  const { semantics, products } = await tools.catalog();
+  const terms = termsOf(semantics, namesOf(semantics, products));
 
   const started = performance.now();
   const jobs = staged.slice(chosen.length).map((chat, i) => ({ chat, repeat: Math.floor(i / chosen.length) + 1 }));

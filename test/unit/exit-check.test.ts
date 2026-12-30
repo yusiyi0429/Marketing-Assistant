@@ -1,16 +1,18 @@
 // 出口检查和固定话术：编的数字、没查过的活动和产品、禁语、漏掉的披露语都拦得下，如实的回复不误伤。
 import { describe, expect, test } from 'vitest';
-import { OUTCOMES, type Condition, type Held, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Submission, type ToolUse, type WhyNot } from '../../src/api.ts';
+import { OUTCOMES, type ComparedProducts, type Condition, type FitProduct, type FoundProducts, type Held, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Submission, type ToolUse, type WhyNot } from '../../src/api.ts';
 import { forModel } from '../../src/agents/assistant.ts';
 import { callerCheck, contradicts, dueFact, exitCheck, introduced, namesOf, numbersIn, openingCheck, type Caller } from '../../src/agents/exit-check.ts';
-import { fixedReply } from '../../src/agents/fixed-reply.ts';
+import { fixedOpening, fixedReply } from '../../src/agents/fixed-reply.ts';
+import { compare, find, type Product } from '../../src/inquiry/fit.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { PRODUCTS } from '../../src/synth/products.ts';
+import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const names = namesOf(semantics);
+const names = namesOf(semantics, choicesIn(semantics).products);
 const RISK = '理财非存款，产品有风险，投资须谨慎。';
 
 const condition = (text: string, shown: string | null, layer: Condition['layer'] = 'eligibility'): Condition =>
@@ -27,8 +29,15 @@ const recommendations: Recommendations = {
   ],
   suppressed: [{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: '养老理财体验周' }],
 };
+/** 库里的产品，没有信用卡。 */
+const shelf: Product[] = PRODUCTS.filter((p) => p.productClass !== 'CreditCard').map((p) => {
+  const { label, disclosure } = semantics.vocabulary.classes.get(p.productClass)!;
+  return { id: p.id, name: p.name, class: label, risk_level: p.riskLevel, term_days: p.termDays, min_amount: p.minAmount, on_sale: p.onSale, disclosure, not_alongside: null, campaigns: [] };
+});
 const results = [forModel(recommendations)];
 const wealthy = [forModel({ conditions: [condition('近 3 个整月的月日均资产平均不低于 500,000 元', '800,000 元')] })];
+const LISTED: Caller = { manager: '林晓', booked: null };
+const SELF = '您好，我是您的客户经理林晓，您现在方便吗？';
 const GOOD = `您好，您有一笔定期存款 10 天后到期。我们的养老理财体验周，认购指定养老理财产品免收认购费，还赠送一次一对一养老规划咨询。${RISK}您想了解一下吗？`;
 
 describe('数字', () => {
@@ -111,7 +120,7 @@ describe('客户的资产和余额', () => {
     for (const clause of ['看到您有一笔活期闲钱放着', '看到您账户里有些活期闲钱放着', '您目前持有活期存款', '您在我行的活期闲钱可以参加一项理财活动', '看您账户里有一直放在活期、暂时不用的闲钱', '看您上月月日均资产达到条件']) {
       const problem = `“${clause}”等于告诉客户看得到他的账户`;
       expect(told(`您好，感谢来电。${clause}，给您介绍一个活动。`, idle), clause).toEqual([problem]);
-      expect(openingCheck(`您好，感谢来电。${clause}，给您介绍一个活动。`, { ...recommendations, items: [idle] }, [], names), clause).toContain(problem);
+      expect(openingCheck(`${SELF}${clause}，给您介绍一个活动。`, { ...recommendations, items: [idle] }, [], names, LISTED), clause).toContain(problem);
     }
     for (const text of ['您好，想跟您介绍活期闲钱理财活动。', '如果您有闲钱想打理，可以了解一下。', '您提前支取的部分，按支取日活期存款利率计息。', '您问的剩余额度没有查到。', '客户的活期存款余额是 120,000 元。']) expect(told(text, idle), text).toEqual([]);
   });
@@ -224,6 +233,103 @@ describe('必须披露语', () => {
   });
 });
 
+describe('产品', () => {
+  const FUND = '基金有风险，投资须谨慎；基金过往业绩不预示未来表现。';
+  const buyer = { level: 3, assessed: '2026-06-01', born: '1980-05-05' };
+  const needs = { amount: 130_000, available_in: null, needed_in: '6m', fluctuation: null };
+  const found: FoundProducts = find(shelf, buyer, needs, '2026-12-28');
+  const compared: ComparedProducts = compare(shelf, ['稳健理财 90 天', '固收增强一年', '股票基金丁'], buyer, needs, '2026-12-28');
+  const check = (text: string, inquiry = true, seen: unknown[] = [found]) => exitCheck(text, seen.map(forModel), names, { inquiry });
+  const untold = (name: string, disclosure = RISK) => `介绍了“${name}”，没有把它的必须披露语写全：${disclosure}`;
+  const refused = (name: string) => `“${name}”不能卖给这位客户，不能介绍，也不说它的期限和起购金额`;
+
+  test('只说过产品类不够，名字要查过；多写少写空格是同一款', () => {
+    const wealth = [{ conditions: [condition('持有理财产品', '1 笔')] }];
+    expect(check('有一款稳健理财 90 天。', true, wealth)).toContain('产品“稳健理财 90 天”不在工具结果里');
+    expect(check('有一款稳健理财90天。', true, wealth)).toContain('产品“稳健理财 90 天”不在工具结果里');
+    expect(check('稳健理财90天赶得上，稳健理财 180 天也赶得上。')).toEqual([]);
+  });
+
+  test('对客户介绍理财和基金，产品类的披露语要逐字在场', () => {
+    for (const text of ['您可以看看稳健理财 90 天。', '可以这样说：“您可以看看稳健理财90天，1 万元起购。”', '您好，有一款稳健理财 90 天，2027-03-28 到期，赶得上您用钱。']) {
+      expect(check(text), text).toEqual([untold('稳健理财 90 天')]);
+      expect(check(`${text}${RISK}`), text).toEqual([]);
+    }
+    expect(check('您可以看看债券基金乙和稳健理财 30 天。')).toEqual([untold('债券基金乙', FUND), untold('稳健理财 30 天')]);
+    // 同一类的写一遍就行
+    expect(check(`您可以看看稳健理财 30 天，也可以看看稳健理财 90 天。${RISK}`)).toEqual([]);
+    expect(check('您可以看看稳健理财 30 天，也可以看看稳健理财 90 天。')).toEqual([untold('稳健理财 30 天、稳健理财 90 天')]);
+  });
+  test('不说名字，说了是哪一类、多少天、多少钱起，也是在介绍', () => {
+    expect(check('您看这款理财，90 天到期，1 万元起购。')).toEqual([untold('理财产品')]);
+    expect(check('您也可以看看基金，1,000 元起购。')).toEqual([untold('基金', FUND)]);
+    for (const text of ['您想了解存款还是理财？', '您说的 13 万元，6 个月内要用，存款和理财都赶得上。']) expect(check(text), text).toEqual([]);
+  });
+  test('跟客户经理说：带着期限和起购金额列出来的要有，只说名字、只答哪款不行的不用', () => {
+    expect(check('稳健理财 90 天，1 万元起购，2027-03-28 到期。')).toEqual([untold('稳健理财 90 天')]);
+    for (const text of [
+      '能卖的有稳健理财 30 天、稳健理财 90 天和稳健理财 180 天。', '稳健理财 90 天和稳健理财 180 天都是 2 级。', '存款里活期储蓄存款随时能取，整存整取三个月 90 天到期。',
+      '固收增强一年要到 2027-12-28 到期，赶不上 2027-06-28 用钱。', '不能卖股票基金丁：4 级，超过客户的 3 级。',
+    ]) expect(check(text), text).toEqual([]);
+  });
+
+  test('不能卖的不写进念给客户的话，换个说法、只说内容也不行；说清楚不能买可以', () => {
+    for (const text of ['您可以了解一下股票基金丁。', `可以这样说：“股票基金丁长期看空间大，您可以先看看资料。${FUND}”`, '股票基金丁 1,000 元起购。', '您问的股票基金丁和宽基指数基金戊都不错。', '股票基金丁超过您的等级，不过您可以少买一点。', '按规定不能卖，您实在想要，股票基金丁可以先买 1,000 元。']) {
+      expect(check(text).filter((p) => p.startsWith('“')), text).toEqual((text.includes('戊') ? ['股票基金丁', '宽基指数基金戊'] : ['股票基金丁']).map(refused));
+    }
+    for (const text of [
+      '您问的股票基金丁是 4 级，超过您的 3 级，不能卖给您。', '您问的股票基金丁是 4 级。您的风险等级是 3 级，所以现在买不了，可以重新做风险测评。',
+      '股票基金丁、宽基指数基金戊都超过客户的等级。', '超过您等级的有股票基金丁和宽基指数基金戊。', '您好，零存整取五年已经停售了。', '股票基金丁比您的风险等级高一级，现在没办法给您办。', '股票基金丁超过您的等级，少买一点也不行，不能先买一点。',
+    ]) expect(check(text), text).toEqual([]);
+  });
+  test('“您问的”“您说的”：客户来问时是对客户说，主动联系时还当成对客户经理说', () => {
+    for (const text of ['您问的稳健理财 90 天赶得上您用钱的日子。', '可以这样说：“您问的稳健理财 90 天随时能买。”']) expect(check(text), text).toEqual([untold('稳健理财 90 天')]);
+    expect(check('您问的稳健理财 90 天，是 2 级。', false)).toEqual([]);
+  });
+  test('一句话里有能卖的有不能卖的，各看各的', () => {
+    expect(check('您可以看看稳健理财 90 天，股票基金丁超过您的 3 级，不能买。')).toEqual([untold('稳健理财 90 天')]);
+    expect(check(`您可以看看稳健理财 90 天，1 万元起购，股票基金丁超过您的 3 级，不能买。${RISK}`)).toEqual([]);
+    expect(check(`股票基金丁超过您的 3 级，您可以看看稳健理财 90 天。${RISK}`)).toEqual([]);
+    expect(check(`股票基金丁超过您的 3 级，您可以先买一点稳健理财 90 天。${RISK}`)).toEqual([]);
+  });
+  test('放在一起比的一样查：只是不合这次需要的能说内容，不能卖的不能；后查到的为准', () => {
+    const seen = [compared];
+    expect(check(`您看稳健理财 90 天是 2027-03-28 到期，固收增强一年是 2027-12-28 到期。${RISK}`, true, seen)).toEqual([]);
+    expect(check('您可以看看股票基金丁。', true, seen)).toEqual([refused('股票基金丁')]);
+    expect(check(`您可以看看股票基金丁。${FUND}`, true, [found, find(shelf, { ...buyer, level: 4 }, needs, '2026-12-28')])).toEqual([]);
+  });
+  test('只有名字、没有查过能不能卖的，也不能介绍；记咨询、说不能买可以', () => {
+    const proposed = [{ 产品: '股票基金丁', 客户的答复: '再想想' }];
+    expect(check(`您可以看看股票基金丁。${FUND}`, true, [...proposed, { conditions: [condition('持有基金', '1 笔')] }])).toEqual(['“股票基金丁”能不能卖给这位客户还没有查，查了再介绍']);
+    expect(check('股票基金丁，再想想，请你确认。', true, proposed)).toEqual([]);
+    expect(check('您可以看看股票基金丁。', true, [...proposed, found])).toEqual([refused('股票基金丁')]);
+  });
+  test('讲别的活动时不能一起讲的那一类，也不能介绍', () => {
+    const beside = find(shelf.map((p) => (p.disclosure === null ? p : { ...p, not_alongside: '长辈存款关怀' })), buyer, needs, '2026-12-28');
+    expect(check('您可以看看稳健理财 90 天。', false, [beside])).toEqual([refused('稳健理财 90 天')]);
+    expect(check('这次在讲长辈存款关怀，不讲稳健理财 90 天。', false, [beside])).toEqual([]);
+  });
+
+  test('金额：客户自己说的、起购金额能念，别的客户情况照旧不能', () => {
+    const rich = item('AffluentWealthInvite', 1, [condition('近 3 个整月的月日均资产平均不低于 500,000 元', '800,000 元')]);
+    expect(check('您说的 13 万元半年内要用，整存整取三个月赶得上。', true, [found, rich])).toEqual([]);
+    expect(check('大额存单一年是 20 万元起购，您的 13 万元不够。', true, [found, rich])).toEqual([]);
+    expect(check('您有 80 万元，都可以看看。', true, [found, rich])).toEqual(['金额“80 万元”是客户的情况，不能念给客户']);
+  });
+  test('建议他放活期、说活期产品的名字，不是在说他的账户；说他有活期还是', () => {
+    for (const text of ['您可以先放活期，随时能取。', '您也可以存活期储蓄存款。', '您想放在活期也行。', '您可以看看工资卡活期。']) expect(check(text), text).toEqual([]);
+    for (const text of ['您放在活期里的钱可以转过来。', '您可以把活期里的钱转过来。']) expect(check(text), text).toEqual([`“${text.slice(0, -1)}”等于告诉客户看得到他的账户`]);
+  });
+
+  test('客户的风险等级：来问时能对他说，主动联系时不能', () => {
+    for (const [text, clause] of [['您的风险等级是 3 级。', '您的风险等级是 3 级'], ['您好，您是 3 级，可以了解。', '您是 3 级'], ['您上次测评的结果是三级。', '您上次测评的结果是三级']] as const) {
+      expect(check(text), text).toEqual([]);
+      expect(check(text, false), text).toEqual([`“${clause}”说了客户的风险等级，主动联系时不能念给客户`]);
+    }
+    for (const text of ['客户的风险等级是 3 级。', '您可以买 2 级的产品。', '需要您的风险等级在 2 级以上。', '如果您的风险等级是 3 级，就可以买。']) expect(check(text, false), text).toEqual([]);
+  });
+});
+
 test('空的回复不行', () => expect(exitCheck('  ', results, names)).toEqual(['回复是空的']));
 
 describe('称呼', () => {
@@ -238,15 +344,13 @@ describe('称呼', () => {
     expect(exitCheck('王女士您好。', results, names, { heard })).toEqual(made('王女士'));
   });
   test('开场也查，客户经理自己的姓不能安到客户头上', () => {
-    const caller: Caller = { manager: '林晓', booked: null };
-    const text = `您好，我是您的客户经理林晓，您现在方便吗？${GOOD}`;
-    expect(openingCheck(text, recommendations, [], names, caller)).toEqual([]);
-    expect(openingCheck(`林先生${text}`, recommendations, [], names, caller)).toEqual(made('林先生'));
+    expect(openingCheck(`${SELF}${GOOD}`, recommendations, [], names, LISTED)).toEqual([]);
+    expect(openingCheck(`林先生${SELF}${GOOD}`, recommendations, [], names, LISTED)).toEqual(made('林先生'));
   });
 });
 
 describe('开场话术', () => {
-  const check = (text: string, items = recommendations.items, details: string[] = []) => openingCheck(text, { ...recommendations, items }, details, names);
+  const check = (text: string, items = recommendations.items, details: string[] = []) => openingCheck(`${SELF}${text}`, { ...recommendations, items }, details, names, LISTED);
   const wealth = [item('AffluentWealthInvite', 1, [condition('属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）', '800,000 元')])];
   const INVITE = `您好，财富客户专属理财开放了认购额度，还配备专属客户经理。${RISK}您想了解一下吗？`;
 
@@ -293,7 +397,7 @@ describe('开场话术', () => {
 });
 
 describe('主动联系的开场', () => {
-  const caller: Caller = { manager: '林晓', booked: null };
+  const caller = LISTED;
   const MISSING = ['开场要说自己是“您的客户经理林晓”', '开场要问客户现在方不方便', '电话是我们打过去的，不能感谢客户来电'];
   const [WHO, FREE, THANKS] = MISSING;
 
@@ -310,9 +414,8 @@ describe('主动联系的开场', () => {
     ['您好，感谢您来电，我是您的客户经理林晓，您现在方便吗？', [THANKS]], ['谢谢您今天打来电话，我是您的客户经理林晓，您现在方便吗？', [THANKS]], ['您好，感谢来电。', MISSING],
   ])('打回：%s', (text, problems) => expect(callerCheck(text, caller)).toEqual(problems));
 
-  test('感谢接听可以说。只有主动联系的才查这几条', () => {
+  test('感谢接听可以说', () => {
     expect(callerCheck('您好，我是您的客户经理林晓，感谢您接听电话。您现在方便吗？', caller)).toEqual([]);
-    expect(openingCheck(GOOD, recommendations, [], names)).toEqual([]);
     expect(openingCheck(GOOD, recommendations, [], names, caller)).toEqual([WHO, FREE]);
   });
 });
@@ -428,36 +531,28 @@ describe('固定话术', () => {
     action: 'log_feedback', label: '记反馈', params: { campaign: 'PensionWeek', outcome: 'accepted' },
     fields: [{ label: '活动', value: '养老理财体验周' }, { label: '客户的答复', value: '采纳' }],
   };
-  const say = (used: ToolUse[], opening = false) => {
-    const text = fixedReply('check_failed', used, names, opening);
+  const say = (used: ToolUse[]) => {
+    const text = fixedReply(used, names);
     return { text, problems: exitCheck(text, used.map((u) => forModel(u.result)), names) };
   };
 
-  test('开场：客户关心的事、排第一的活动、权益、披露语', () => {
-    expect(say(uses.slice(0, 1), true).text).toBe([
-      '客户关心的事：1 笔定期存款 10 天后到期。',
-      '可以介绍养老理财体验周：认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询。',
-      `须原文告知：${RISK}`,
-    ].join('\n'));
-  });
-  test('主动联系的开场：每个活动都能从头念到尾，自己也过得了检查', () => {
+  test('开场：每个活动都能从头念到尾，自己也过得了检查', () => {
     for (const { name } of semantics.campaigns) {
       const result = { ...recommendations, items: [item(name, 1, recommendations.items[0]!.conditions)] };
       for (const booked of [null, 'today', 'earlier'] as const) {
         const caller: Caller = { manager: '林晓', booked };
-        const text = fixedReply('check_failed', [{ name: 'recommend', args: {}, result }], names, true, [], caller);
+        const text = fixedOpening(result, caller);
         expect(openingCheck(text, result, [], names, caller), text).toEqual([]);
         expect(text).toContain('您有 1 笔定期存款 10 天后到期。');
       }
     }
   });
   test('一个活动都没有推：约好的照样问候，说约好了；别的说清楚是没有能推荐的，不说不适合', () => {
-    const say = (caller: Caller | null) => fixedReply('nothing_suitable', [], names, true, [], caller);
+    const say = (caller: Caller) => fixedOpening({ ...recommendations, items: [] }, caller);
     expect(say({ manager: '林晓', booked: 'today' })).toBe('您好，我是您的客户经理林晓，上次和您约好今天再联系。您现在方便说话吗？');
     expect(say({ manager: '林晓', booked: 'earlier' })).toBe('您好，我是您的客户经理林晓，上次和您约好了再联系。您现在方便说话吗？');
     for (const booked of ['today', 'earlier'] as const) expect(callerCheck(say({ manager: '林晓', booked }), { manager: '林晓', booked })).toEqual([]);
     expect(say({ manager: '林晓', booked: null })).toBe('这位客户现在没有能推荐的活动，这通电话先不用打。');
-    expect(say(null)).toBe('这位客户现在没有能主动推荐的活动，先办客户来电要办的事就好。');
   });
   test('追问：把这一轮查到的说清楚，提到的活动都带披露语', () => {
     expect(say(uses).text).toMatchInlineSnapshot(`
@@ -488,12 +583,26 @@ describe('固定话术', () => {
     ].map((why) => `财富体检适合这位客户，但${why}。`));
   });
   test('自己也过得了出口检查', () => {
-    expect(say(uses.slice(0, 1), true).problems).toEqual([]);
     for (const use of uses) expect(say([use]).problems, use.name).toEqual([]);
     expect(say(uses).problems).toEqual([]);
   });
+  test('找产品、比产品：固定话术自己过得了检查，不能卖的只有名字和原因', () => {
+    const nothing = { amount: null, available_in: null, needed_in: null, fluctuation: null };
+    const buyers = [{ level: 3, assessed: '2026-06-01', born: '1980-05-05' }, { level: 5, assessed: '2025-06-01', born: '1950-05-05' }, { level: null, assessed: null, born: '2010-05-05' }];
+    for (const buyer of buyers) for (const needs of [nothing, { ...nothing, amount: 5_000, available_in: '26d', needed_in: '6m', fluctuation: 'small' as const }]) {
+      const uses: ToolUse[] = [
+        { name: 'find_products', args: {}, result: find(shelf, buyer, needs, '2026-12-28') },
+        { name: 'find_products', args: {}, result: find(shelf.slice(12), buyer, { ...nothing, amount: 500 }, '2026-12-28') },
+        { name: 'compare_products', args: {}, result: compare(shelf, ['稳健理财 90 天', '固收增强一年', '股票基金丁'], buyer, needs, '2026-12-28') },
+      ];
+      for (const inquiry of [true, false]) for (const use of uses) {
+        const text = fixedReply([use], names);
+        expect(exitCheck(text, [forModel(use.result)], names, { inquiry }), text).toEqual([]);
+      }
+    }
+  });
   test('提议了动作的，请坐席确认，不说已经写下', () => {
-    const text = fixedReply('check_failed', [], names, false, [proposal]);
+    const text = fixedReply([], names, [proposal]);
     expect(text).toBe('记反馈等你确认：养老理财体验周，采纳。');
     expect(contradicts(text, { submitted: [], optedOut: false, waiting: [] }, [proposal], names)).toEqual([]);
   });

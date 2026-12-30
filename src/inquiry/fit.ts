@@ -21,7 +21,7 @@ const SMALL_UP_TO = 2;
 
 /** 客户改了主意就能列进来的三样，各是哪一样需要。别的都不能放宽。 */
 const RELAXABLE = { minimum: 'amount', term: 'needed_in', fluctuation: 'fluctuation' } as const satisfies Partial<Record<Bar, keyof Needs>>;
-const isRelaxable = (bar: Bar): bar is keyof typeof RELAXABLE => Object.hasOwn(RELAXABLE, bar);
+export const isRelaxable = (bar: Bar): bar is keyof typeof RELAXABLE => Object.hasOwn(RELAXABLE, bar);
 
 /** 整得了的说成几万。 */
 export const yuan = (n: number): string => (n >= 10_000 && n % 100 === 0 ? `${formatNumber(n / 10_000)} 万元` : `${formatNumber(n)} 元`);

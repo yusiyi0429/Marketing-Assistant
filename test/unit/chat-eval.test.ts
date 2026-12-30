@@ -12,7 +12,7 @@ import { definitionsFor } from '../../src/tools/tools.ts';
 import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const names = namesOf(semantics);
+const names = namesOf(semantics, choicesIn(semantics).products);
 const terms = termsOf(semantics, names);
 const campaign = (name: string) => semantics.campaigns.find((c) => c.name === name)!;
 

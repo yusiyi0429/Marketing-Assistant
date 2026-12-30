@@ -377,7 +377,7 @@ describe('一次谈话里推荐哪几个', () => {
 });
 
 // 这里的模型一句也不会说，开场都是程序拼的
-test('开场说的是打电话的那位客户经理。约好今天的、日子已经过了的，说法不同；客户打进来的不说', async () => {
+test('开场说的是打电话的那位客户经理。约好今天的、日子已经过了的，说法不同', async () => {
   const [customer, campaign] = ['900000131', 'IdleCashToWealth'];
   const opening = async (session: string) => { const { text, fixed } = await ok<Reply>('POST', `${session}/messages`, {}); return [fixed, text.split('\n')[0]]; };
   const booking = await open(customer, from(campaign));
@@ -394,5 +394,4 @@ test('开场说的是打电话的那位客户经理。约好今天的、日子�
   await db.query('UPDATE appointment SET campaign = NULL WHERE customer_id = $1', [customer]);
   await db.query("INSERT INTO contact (customer_id, channel, contact_date, connected) SELECT $1, 'phone', $2, true FROM generate_series(1, 3)", [customer, AS_OF]);
   expect(await opening(await open(customer, { kind: 'outreach' }))).toEqual(['nothing_suitable', '您好，我是您的客户经理林晓，上次和您约好了再联系。您现在方便说话吗？']);
-  expect((await opening(await open(customer)))[1]).not.toContain('客户经理林晓');
 });

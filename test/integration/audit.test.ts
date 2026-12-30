@@ -71,8 +71,8 @@ const waiting = (pid: number) => until('它在等锁', async () => (await pool.q
 // 放在最前面：后面的测试会换发布、重新生成数据
 describe('对话回归', () => {
   const termsNow = async () => {
-    const { semantics } = await tools.catalog();
-    const terms = termsOf(semantics, namesOf(semantics));
+    const { semantics, products } = await tools.catalog();
+    const terms = termsOf(semantics, namesOf(semantics, products));
     const pitch = (name: string) => {
       const { label, benefit, mandatoryDisclosure } = semantics.campaigns.find((c) => c.name === name)!;
       return `${label}：${benefit}。${mandatoryDisclosure ?? ''}`;

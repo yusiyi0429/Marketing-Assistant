@@ -7,6 +7,7 @@ import { CUT_SHORT, loadBase, type Attempt } from '../src/agents/draft.ts';
 import { namesOf } from '../src/agents/exit-check.ts';
 import { connect } from '../src/db/client.ts';
 import { activeRun } from '../src/engine/release.ts';
+import { listed } from '../src/inquiry/products.ts';
 import { termsOf } from './chat-grade.ts';
 import { judgeChat, type Recorded } from './chat-report.ts';
 import { jobsOf, loadExams } from './draft-docs.ts';
@@ -21,7 +22,7 @@ try {
   const runs = [...pastRuns('draft'), ...pastRuns('chat')].filter((directory) => named.length === 0 || named.includes(basename(directory)));
   if (runs.length === 0) throw new Error('没有跑过的起草回归或对话回归');
   const [base, run] = [await loadBase(client), await activeRun(client)];
-  const terms = termsOf(base.semantics, namesOf(base.semantics));
+  const terms = termsOf(base.semantics, namesOf(base.semantics, (await listed(client, base.semantics)).map((p) => p.name)));
   const jobs = jobsOf((await loadExams(base, run, [])).exams);
 
   /** 判不了的，返回原因。 */

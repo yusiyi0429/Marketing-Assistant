@@ -1,5 +1,5 @@
 // 固定话术：全部由程序从工具结果里拼，模型没有写成时用，见实施计划第 12.3 节。
-import type { Condition, Explained, FitProduct, FixedReason, FoundProducts, Held, Proposal, RecommendedItem, ToolUse, UnfitProduct } from '../api.ts';
+import type { Condition, Explained, FitProduct, FoundProducts, Held, Proposal, RecommendedItem, Recommendations, ToolUse, UnfitProduct } from '../api.ts';
 import { yuan } from '../inquiry/fit.ts';
 import { bookedAs, dueFact, undisclosed, type Caller, type Names } from './exit-check.ts';
 
@@ -66,28 +66,22 @@ function told(use: ToolUse): string[] {
   }
 }
 
-/** 主动联系的头一句，能直接念。约的时候写的事由是客户经理自己的话，这里不说。 */
+/** 开场的头一句，能直接念。约的时候写的事由是客户经理自己的话，这里不说。 */
 const greeting = ({ manager, booked }: Caller) => `您好，我是您的客户经理${manager}${booked === null ? '' : `，${bookedAs(booked)}`}。您现在方便说话吗？`;
 
-/** 一个活动都没有推，不一定是不适合，也可能是现在不能主动联系。照约好的日子打的，先问候，谈客户约好的事。 */
-function nothingToOffer(caller: Caller | null): string {
-  if (caller === null) return '这位客户现在没有能主动推荐的活动，先办客户来电要办的事就好。';
-  return caller.booked !== null ? greeting(caller) : '这位客户现在没有能推荐的活动，这通电话先不用打。';
+/** 开场，从头到尾都能直接念，只讲排第一的活动。一个活动都没有推，不一定是不适合，也可能是现在不能主动联系；照约好的日子打的，先问候，谈客户约好的事。 */
+export function fixedOpening({ items }: Recommendations, caller: Caller): string {
+  const [first] = items;
+  if (!first) return caller.booked !== null ? greeting(caller) : '这位客户现在没有能推荐的活动，这通电话先不用打。';
+  const due = dueFact(items);
+  return [
+    greeting(caller), ...(due === null ? [] : [`您有 ${due}。`]), `给您介绍一下${first.label}：${first.benefit}。`, ...(first.disclosure === null ? [] : [first.disclosure]), '您愿意了解一下吗？',
+  ].join('\n');
 }
 
-/** uses 是这一轮查到的，proposals 是提议的。opening 是开场话术，只讲排第一的活动；caller 是主动联系时才有的，那时整段都能直接念。 */
-export function fixedReply(reason: FixedReason, uses: ToolUse[], names: Names, opening: boolean, proposals: Proposal[] = [], caller: Caller | null = null): string {
-  if (reason === 'nothing_suitable') return nothingToOffer(caller);
-  const items = uses.find((u) => u.name === 'recommend')?.result.items ?? [];
-  const [first] = items;
-  if (opening && first) {
-    const due = dueFact(items);
-    if (caller !== null) {
-      return [greeting(caller), ...(due === null ? [] : [`您有 ${due}。`]), `给您介绍一下${first.label}：${first.benefit}。`, ...(first.disclosure === null ? [] : [first.disclosure]), '您愿意了解一下吗？'].join('\n');
-    }
-    return [...(due === null ? [] : [`客户关心的事：${due}。`]), introduce(first), ...(first.disclosure === null ? [] : [mustTell(first.disclosure)])].join('\n');
-  }
+/** 追问的回复。uses 是这一轮查到的，proposals 是提议的。 */
+export function fixedReply(uses: ToolUse[], names: Names, proposals: Proposal[] = []): string {
   const lines = [...new Set([...proposals.map((p) => `${p.label}等你确认：${p.fields.map((f) => f.value).join('，')}。`), ...uses.flatMap(told)])];
-  if (lines.length === 0) return '助手这次没有答上来。请换个问法再试，或者直接看推荐卡片。';
+  if (lines.length === 0) return '助手这次没有答上来。请换个问法再试，或者直接看页面上的推荐和产品。';
   return [...lines, ...undisclosed(lines.join('\n'), names).map((c) => mustTell(c.disclosure))].join('\n');
 }

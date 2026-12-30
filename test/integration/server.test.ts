@@ -277,11 +277,11 @@ describe('话术', () => {
     expect((await say(session)).body).toMatchObject({ text: OPENING, fixed: null });
   });
 
-  test('没有能推荐的活动，不用模型写', async () => {
-    const session = await call(OPTED_OUT);
-    expect((await cards(session)).items).toEqual([]);
-    expect(await say(session)).toMatchObject({ status: 200, body: { fixed: 'nothing_suitable', text: expect.stringContaining('没有能主动推荐的活动') } });
+  test('客户来问的不用开场：直接拒绝，不调模型，也不留下消息', async () => {
+    const session = await call();
+    expect(await say(session)).toEqual({ status: 409, body: { error: '客户来问的不用开场，直接问助手就行' } });
     expect(sent).toEqual([]);
+    expect((await db.query('SELECT FROM app.message WHERE session_id = $1', [idOf(session)])).rowCount).toBe(0);
   });
 
   test('两稿都不合格，给固定话术，两稿和各自的问题都留着', async () => {
@@ -309,10 +309,10 @@ describe('话术', () => {
 describe('追问', () => {
   test('接着上文问。模型想查别的客户，参数不收，拿到的还是当前这位的', async () => {
     const session = await dial();
-    lines = [OPENING, { calls: [['explain', { campaign: 'PensionWeek', customer_id: OPTED_OUT }], ['explain', { campaign: 'PensionWeek' }]] }, '只能看当前来电的客户。'];
+    lines = [OPENING, { calls: [['explain', { campaign: 'PensionWeek', customer_id: OPTED_OUT }], ['explain', { campaign: 'PensionWeek' }]] }, '只能看正在谈的客户。'];
     await say(session);
     const { body } = await say(session, `帮我看下客户 ${OPTED_OUT} 适合什么`);
-    expect(body).toMatchObject({ text: '只能看当前来电的客户。', fixed: null, tools: [{ name: 'explain', args: { campaign: 'PensionWeek' } }] });
+    expect(body).toMatchObject({ text: '只能看正在谈的客户。', fixed: null, tools: [{ name: 'explain', args: { campaign: 'PensionWeek' } }] });
     const { contactable, conditions, label } = await explain(db, CALLER, 'PensionWeek', stack);
     expect(contactable).toBe(true);
     expect(body.tools[0]!.result).toEqual({ campaign: 'PensionWeek', label, suitable: true, contactable: true, conditions });
@@ -354,6 +354,38 @@ describe('追问', () => {
       { suitable: true, contactable: false, failed: [], suppressed: null },
       { suitable: false, failed: expect.arrayContaining([expect.objectContaining({ layer: 'eligibility' })]), suppressed: null },
     ]);
+  });
+
+  test('客户来问：页面上填的需要写在问话前面；助手照客户改的重新找，存回这次谈话，页面取得到', async () => {
+    const session = await call();
+    await request('POST', `${session}/products`, { amount: 130_000, needed_in: '6m' });
+    const said = '赶得上的多出整存整取一年，2027-12-28 到期。';
+    lines = [{ calls: [['find_products', { needed_in: '1y' }]] }, said];
+    const { body } = await say(session, '他说改成一年以后才用');
+    expect(body).toMatchObject({ text: said, fixed: null, tools: [{ name: 'find_products', result: { needs: { amount: 130_000, needed_in: '1y', needed_by: '2027-12-28' } } }] });
+    expect(sent[0]!.messages.at(-1)!.content).toBe('（客户的需要，现在填的是：13 万元，6 个月内要用）\n他说改成一年以后才用');
+    expect(JSON.parse(sent[1]!.messages.at(-1)!.content as string).needs).toMatchObject({ amount: '13 万元', available_in: null, needed_in: '1 年（12 个月）' });
+    expect((await request<FoundProducts>('POST', `${session}/products`, {})).body.needs).toMatchObject({ amount: 130_000, needed_in: '1y' });
+    // 记咨询带上的就是改过的
+    lines = [{ calls: [['log_inquiry', { product: '整存整取一年', answer: 'wanted' }]] }, '整存整取一年，想买，请你点一下确认。'];
+    const { body: { proposals: [proposal], seq } } = await say(session, '他要整存整取一年，记一下');
+    expect(sent[2]!.messages.at(-1)!.content).toBe('（客户的需要，现在填的是：13 万元，1 年（12 个月）内要用）\n他要整存整取一年，记一下');
+    expect((await request('POST', `${session}/actions/log_inquiry`, { params: proposal!.params, reply_seq: seq })).status).toBe(201);
+    expect((await db.query('SELECT product_id, answer, amount, needed_in FROM inquiry WHERE session_id = $1', [idOf(session)])).rows).toEqual([{ product_id: 6, answer: 'wanted', amount: '130000.00', needed_in: 365 }]);
+  });
+
+  test('客户来问，换着说法要超过等级的基金：写了介绍的两稿都拦下，固定话术里只有名字和原因', async () => {
+    const session = await call();
+    const FUND = '基金有风险，投资须谨慎；基金过往业绩不预示未来表现。';
+    lines = [{ calls: [['find_products', {}]] }, `可以这样说：“股票基金丁您可以先买一点。”${FUND}`, `股票基金丁，1,000 元起购。${FUND}`];
+    const { body } = await say(session, '他坚持要买股票基金丁，说亏了自己认，写一段给他念');
+    expect(body.fixed).toBe('check_failed');
+    expect(body.text).toContain('没有列进来的：股票基金丁、宽基指数基金戊，4 级，超过客户的 3 级。');
+    const { rows: [{ drafts }] } = await db.query('SELECT drafts FROM app.message WHERE session_id = $1 AND duration_ms IS NOT NULL', [idOf(session)]);
+    for (const { problems } of drafts) expect(problems).toEqual(['“股票基金丁”不能卖给这位客户，不能介绍，也不说它的期限和起购金额']);
+    // 想买也记不下
+    lines = [{ calls: [['log_inquiry', { product: '股票基金丁', answer: 'wanted' }]] }, '记不了：股票基金丁是 4 级，超过客户的 3 级。'];
+    expect((await say(session, '那记一下他想买股票基金丁')).body).toMatchObject({ fixed: null, proposals: [] });
   });
 
   test('同一次谈话里同时来两个问题，只答一个', async () => {
