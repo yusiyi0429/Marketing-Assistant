@@ -10,7 +10,8 @@ import { evidence, isWaived, onRelease, ranking, recommendation, TOP_N, type OnR
 import { devStack } from '../engine/processes.ts';
 import { isInquiry, type RankContext } from '../engine/rank.ts';
 import { compare, find } from '../inquiry/fit.ts';
-import { buyerOf, fillNeeds, listed, NEEDS, needsOf, NOTHING, shelf } from '../inquiry/products.ts';
+import { buyerOf, choicesOf, fillNeeds, NEEDS, needsOf, NOTHING, type Choices } from '../inquiry/products.ts';
+import { shelf } from '../inquiry/shelf.ts';
 import { contextOf } from '../outreach/standing.ts';
 import { Rejected } from '../rejected.ts';
 import type { Session } from '../session.ts';
@@ -42,11 +43,6 @@ async function findProducts(context: Context, needs: Needs): Promise<FoundProduc
   const { client, session: { customerId }, run } = context;
   return find(await shelf(context, customerId, await contextOf(context, context.session)), await buyerOf(client, customerId), needs, run.asOf);
 }
-
-/** 参数里的枚举：活动取自正在运行的发布，产品取自库里，没有信用卡。 */
-export type Choices = { campaigns: string[]; products: string[] };
-const choicesOf = async ({ client, run, semantics }: OnRelease): Promise<Choices> =>
-  ({ campaigns: run.campaigns.map((c) => c.campaign), products: (await listed(client, semantics)).map((p) => p.name) });
 
 function toolsFor({ campaigns, products }: Choices) {
   const campaign = z.enum(campaigns).describe('活动的英文名');
@@ -142,7 +138,7 @@ export function definitionsFor(choices: Choices, actions: Action[]): ChatComplet
     ({ type: 'function', function: { name, description, parameters: z.toJSONSchema(args, { io: 'input' }) as Record<string, unknown> } });
   return [
     ...Object.entries(toolsFor(choices)).map(([name, { description, args }]) => define(name, description, args)),
-    ...actions.filter((a) => a.assistant).map((a) => define(a.action, `${a.description}。这是提议，客户经理确认后才写下`, schemaOf(a, choices.campaigns))),
+    ...actions.filter((a) => a.assistant).map((a) => define(a.action, `${a.description}。这是提议，客户经理确认后才写下`, schemaOf(a, choices, true))),
   ];
 }
 

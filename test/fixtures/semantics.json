@@ -305,6 +305,25 @@
      }
     ],
     [
+     "Inquiry",
+     {
+      "name": "Inquiry",
+      "label": "咨询",
+      "synonyms": [],
+      "comment": "客户来问产品时说的需要、看中了哪一款、怎么答复的。一次谈话里同一款产品有几条的，以最后一条为准。",
+      "unit": "条",
+      "ancestors": [
+       "Inquiry"
+      ],
+      "descendants": [
+       "Inquiry"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "InstallmentDeposit",
      {
       "name": "InstallmentDeposit",
@@ -1192,6 +1211,22 @@
      }
     ],
     [
+     "fluctuation",
+     {
+      "name": "fluctuation",
+      "label": "能接受的波动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Inquiry",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "hasAnswer",
      {
       "name": "hasAnswer",
@@ -1300,6 +1335,86 @@
       "kind": "data",
       "domain": "Feedback",
       "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inquiredIn",
+     {
+      "name": "inquiredIn",
+      "label": "咨询的谈话编号",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Inquiry",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inquiryAbout",
+     {
+      "name": "inquiryAbout",
+      "label": "看中的产品",
+      "synonyms": [],
+      "comment": "没有看中哪一款的，为空。",
+      "unit": null,
+      "kind": "object",
+      "domain": "Inquiry",
+      "range": "Product",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inquiryAmount",
+     {
+      "name": "inquiryAmount",
+      "label": "咨询的金额",
+      "synonyms": [],
+      "comment": null,
+      "unit": "元",
+      "kind": "data",
+      "domain": "Inquiry",
+      "range": "xsd:decimal",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inquiryAnswer",
+     {
+      "name": "inquiryAnswer",
+      "label": "咨询的答复",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Inquiry",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inquiryOf",
+     {
+      "name": "inquiryOf",
+      "label": "咨询的客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Inquiry",
+      "range": "Customer",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -1468,6 +1583,22 @@
        "from": "month",
        "by": "monthsSince"
       },
+      "recordName": null
+     }
+    ],
+    [
+     "neededInDays",
+     {
+      "name": "neededInDays",
+      "label": "多久要用",
+      "synonyms": [],
+      "comment": "从谈话那天起算。",
+      "unit": "天",
+      "kind": "data",
+      "domain": "Inquiry",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
       "recordName": null
      }
     ],
@@ -1876,6 +2007,15 @@
     "synonyms": [],
     "comment": "客户要求以后再联系。",
     "unit": null,
+    "property": "inquiryAnswer",
+    "code": "callback"
+   },
+   {
+    "name": "CallbackOutcome",
+    "label": "约时间",
+    "synonyms": [],
+    "comment": "客户要求以后再联系。",
+    "unit": null,
     "property": "outcome",
     "code": "callback"
    },
@@ -1938,6 +2078,15 @@
     "code": "inquiry"
    },
    {
+    "name": "LargeFluctuation",
+    "label": "较大",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "fluctuation",
+    "code": "large"
+   },
+   {
     "name": "LowReturnReason",
     "label": "收益或利率不满意",
     "synonyms": [],
@@ -1945,6 +2094,15 @@
     "unit": null,
     "property": "declineReason",
     "code": "low_return"
+   },
+   {
+    "name": "NoFluctuation",
+    "label": "不能亏",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "fluctuation",
+    "code": "none"
    },
    {
     "name": "NotMentionedOutcome",
@@ -2016,6 +2174,15 @@
     "code": "risk_worry"
    },
    {
+    "name": "SmallFluctuation",
+    "label": "小幅",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "fluctuation",
+    "code": "small"
+   },
+   {
     "name": "SmsChannel",
     "label": "短信",
     "synonyms": [],
@@ -2034,6 +2201,15 @@
     "code": "term_mismatch"
    },
    {
+    "name": "ThinkingAnswer",
+    "label": "再想想",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "inquiryAnswer",
+    "code": "thinking"
+   },
+   {
     "name": "TransferTxn",
     "label": "转账",
     "synonyms": [],
@@ -2041,6 +2217,15 @@
     "unit": null,
     "property": "kind",
     "code": "transfer"
+   },
+   {
+    "name": "WantedAnswer",
+    "label": "想买",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "inquiryAnswer",
+    "code": "wanted"
    }
   ]
  },
@@ -2258,6 +2443,62 @@
    "required": false,
    "oneOf": null,
    "min": null,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "fluctuation",
+   "required": false,
+   "oneOf": [
+    "large",
+    "none",
+    "small"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "inquiredIn",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "inquiryAbout",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "inquiryAmount",
+   "required": false,
+   "oneOf": null,
+   "min": 0,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "inquiryAnswer",
+   "required": true,
+   "oneOf": [
+    "callback",
+    "thinking",
+    "wanted"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Inquiry",
+   "property": "neededInDays",
+   "required": false,
+   "oneOf": null,
+   "min": 1,
    "max": null
   },
   {
@@ -2566,6 +2807,48 @@
      [
       "ofProduct",
       "https://example.org/bank-marketing/product/{product_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Inquiry",
+   "table": "inquiry",
+   "key": "inquiry_id",
+   "columns": {
+    "map": [
+     [
+      "fluctuation",
+      "fluctuation"
+     ],
+     [
+      "inquiredIn",
+      "session_id"
+     ],
+     [
+      "inquiryAmount",
+      "amount"
+     ],
+     [
+      "inquiryAnswer",
+      "answer"
+     ],
+     [
+      "neededInDays",
+      "needed_in"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "inquiryAbout",
+      "https://example.org/bank-marketing/product/{product_id}"
+     ],
+     [
+      "inquiryOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
      ]
     ]
    },

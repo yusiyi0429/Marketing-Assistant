@@ -2,9 +2,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from '../src/config.ts';
+import type { Choices } from '../src/inquiry/products.ts';
 import type { Semantics } from '../src/semantic/semantics.ts';
 import { PRODUCTS } from '../src/synth/products.ts';
-import type { Choices } from '../src/tools/tools.ts';
 
 export const FIXTURE = join(ROOT, 'test/fixtures/semantics.json');
 

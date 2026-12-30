@@ -30,7 +30,7 @@ const endOf = ({ term_days: term }: Pick<Product, 'term_days'>, { from }: Dates)
 const when = (failed: boolean, bar: Bar, text: string): Reason[] => (failed ? [{ bar, text }] : []);
 
 /** 存款不看等级、测评和年龄。理财和基金没有写等级的不当成存款：那样谁都能买。 */
-function unsuitable({ risk_level: level, disclosure }: Product, buyer: Buyer, asOf: string): Reason[] {
+function unsuitable({ risk_level: level, disclosure }: Pick<Product, 'risk_level' | 'disclosure'>, buyer: Buyer, asOf: string): Reason[] {
   if (level === null && disclosure === null) return [];
   const age = yearsBetween(buyer.born, asOf);
   return [
@@ -59,7 +59,7 @@ function unmatched(product: Product, { amount, fluctuation }: Needs, dates: Date
 }
 
 /** 能不能卖给这位客户：在售，等级、测评和年龄都过。不看这次的需要。 */
-export const refusals = (product: Product, buyer: Buyer, asOf: string): Reason[] =>
+export const refusals = (product: Pick<Product, 'on_sale' | 'risk_level' | 'disclosure'>, buyer: Buyer, asOf: string): Reason[] =>
   [...when(!product.on_sale, 'off_sale', '已经停售'), ...unsuitable(product, buyer, asOf)];
 
 /** 没过的都写上，先后照 Bar 列的。 */

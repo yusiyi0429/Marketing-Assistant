@@ -1,10 +1,9 @@
 // 从库里取产品、客户的等级和测评，和这次谈话里填的需要。能不能卖由 fit.ts 判断。约定见实施计划第 16 节 M8“第 4 步的细节”。
 import type { Client } from 'pg';
 import * as z from 'zod';
-import { FLUCTUATIONS, type Fluctuation, type Needs, type ProductCampaign } from '../api.ts';
+import { FLUCTUATIONS, type Fluctuation, type Needs } from '../api.ts';
 import { SPAN } from '../dates.ts';
-import { ranking, TOP_N, type OnRelease } from '../engine/evaluate.ts';
-import { isInquiry, type RankContext } from '../engine/rank.ts';
+import type { OnRelease } from '../engine/evaluate.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { Buyer, Product } from './fit.ts';
 
@@ -49,19 +48,7 @@ export async function listed(client: Client, { vocabulary: { classes } }: Pick<S
   }).filter((p) => !p.kinds.includes('CreditCard'));
 }
 
-/** 再写上每款正在做的活动，和这一通因为在讲哪个活动不能讲它。活动就是这时候会推荐的那几个，和 recommend 是同一套判断：没有推的不从产品这里说出去。 */
-export async function shelf({ client, run, semantics }: OnRelease, customerId: string, context: RankContext | null): Promise<Product[]> {
-  const factsOf = (name: string) => semantics.campaigns.find((c) => c.name === name)!;
-  const offered = (await ranking(run, customerId, TOP_N, context)).chosen.map((c) => factsOf(c.campaign));
-  // 主动联系时先讲的活动，和已经答复过的。约好的没有写活动的，看推荐里排第一的
-  const told = isInquiry(context) || context === null ? [] : [context.campaign ?? offered[0]?.name ?? null, ...context.answered].filter((c) => c !== null);
-  /** 讲这个活动时不能讲的几类产品。 */
-  const avoidedBy = (name: string) => factsOf(name).notAlongside.flatMap((c) => semantics.vocabulary.classes.get(c)!.dealsIn);
-
-  return (await listed(client, semantics)).map(({ kinds, ...product }) => {
-    const by = told.find((name) => avoidedBy(name).some((c) => kinds.includes(c)));
-    const campaigns = offered.filter((c) => c.sells.includes(product.name)).map((c): ProductCampaign =>
-      ({ campaign: c.name, label: c.label, benefit: c.benefit, disclosure: c.mandatoryDisclosure, valid_to: c.validTo }));
-    return { ...product, campaigns, not_alongside: by === undefined ? null : factsOf(by).label };
-  });
-}
+/** 参数里的枚举：活动取自正在运行的发布，产品取自库里，没有信用卡。 */
+export type Choices = { campaigns: string[]; products: string[] };
+export const choicesOf = async ({ client, run, semantics }: OnRelease): Promise<Choices> =>
+  ({ campaigns: run.campaigns.map((c) => c.campaign), products: (await listed(client, semantics)).map((p) => p.name) });

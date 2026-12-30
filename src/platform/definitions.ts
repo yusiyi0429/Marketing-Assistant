@@ -1,7 +1,7 @@
 // 正在运行的发布里定义了什么：类、属性、关系、函数、策略、活动、动作，各自写在哪里、用在哪里。
 // 只看发布里的文件和语义层，不查业务数据。约定见实施计划第 12.5 节。
 import { parse } from 'yaml';
-import { compileActions, type Action, type Value } from '../actions/compile.ts';
+import { compileActions, KINDS, type Action, type Value } from '../actions/compile.ts';
 import type { Definition, FunctionCall, Ontology, OntologyClass, Usage } from '../api.ts';
 import { compileRules, type Compiled } from '../rules/compile.ts';
 import { callsIn } from '../rules/functions.ts';
@@ -172,9 +172,14 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
   /** 一项要写的值，说成中文。 */
   function saidValue(value: Value, property: PropertyTerm, action: Action): string {
     if ('literal' in value) return typeof value.literal === 'boolean' ? (value.literal ? '是' : '否') : labelOf(property, value.literal, enumValues);
-    if ('from' in value) return { customer: '这位客户', call: '这次谈话', today: '基准日', kind: '这次谈话是哪一种' }[value.from];
+    if ('from' in value) {
+      return {
+        customer: '这位客户', call: '这次谈话', today: '基准日', kind: '这次谈话是哪一种',
+        'needs.amount': '这次谈话里填的多少钱', 'needs.needed_in': '这次谈话里填的多久要用', 'needs.fluctuation': '这次谈话里填的能接受的波动',
+      }[value.from];
+    }
     const { label } = action.params.find((p) => p.name === value.param)!;
-    return value.part === undefined ? label : `${label}的口径${value.part === 'rule' ? '编号' : '版本'}`;
+    return value.part === undefined || value.part === 'id' ? label : `${label}的口径${value.part === 'rule' ? '编号' : '版本'}`;
   }
 
   return {
@@ -228,7 +233,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       actions: actions.map((a) => ({
         name: a.action, label: a.label, comment: a.description, assistant: a.assistant, definition: whole(files, `actions/${a.action}.yaml`),
         params: a.params.map((p) => ({ label: p.label, optional: p.optional, choices: p.type === 'choice' ? p.choices.map((c) => c.label) : [] })),
-        requires: [...(a.kind ? ['不是主动联系'] : []), ...a.requires.map((r) => r.message)],
+        requires: [...(a.kind ? [`不是${KINDS[a.kind]}`] : []), ...a.requires.map((r) => r.message)],
         writes: a.effects.map((e) => ({
           kind: e.kind, class: e.class, when: a.params.find((p) => p.name === e.when)?.label ?? null,
           set: e.set.map(({ property, column, value }) => ({ property, column: `${e.table}.${column}`, value: saidValue(value, properties.get(property)!, a) })),

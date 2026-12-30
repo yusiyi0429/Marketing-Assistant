@@ -21,7 +21,7 @@ const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 4]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 5]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -82,6 +82,13 @@ describe('定义', () => {
     // 选了活动才写的那一条，说得出是哪一项
     expect(named('actions', 'schedule_contact').writes.map((w) => [w.class, w.when])).toEqual([['Appointment', null], ['Feedback', '活动']]);
     expect(named('actions', 'schedule_contact').writes[0]!.set.find((s) => s.property === 'appointmentKind')!.value).toBe('这次谈话是哪一种');
+    // 只在客户来问时用的，三样需要写明从谈话里取，产品写的是编号那一列
+    const inquiry = named('actions', 'log_inquiry');
+    expect(inquiry.requires).toEqual(['不是客户来问', '这款产品不能卖给这位客户']);
+    expect(inquiry.params).toEqual([{ label: '产品', optional: true, choices: [] }, { label: '咨询的答复', optional: false, choices: ['约时间', '再想想', '想买'] }]);
+    expect(Object.fromEntries(inquiry.writes[0]!.set.map((s) => [s.column, s.value]))).toMatchObject({
+      'inquiry.amount': '这次谈话里填的多少钱', 'inquiry.needed_in': '这次谈话里填的多久要用', 'inquiry.fluctuation': '这次谈话里填的能接受的波动', 'inquiry.product_id': '产品', 'inquiry.answer': '咨询的答复',
+    });
     // 反馈现在没有规则读
     expect(Object.values(named('actions', 'log_feedback').readers).flat()).toEqual([]);
   });

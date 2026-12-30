@@ -44,6 +44,8 @@
     rdfs:comment "一位客户对一个活动最后一次的采纳、婉拒或约时间，每个活动最多一条。没有提到的不算答复，不改变前一条。"@zh .
 :Appointment  a owl:Class ; rdfs:label "约定"@zh ; :unit "条"@zh ;
     rdfs:comment "和客户说好的下次联系。每位客户只看最后一条，约好以后又谈过的就算办完。"@zh .
+:Inquiry      a owl:Class ; rdfs:label "咨询"@zh ; :unit "条"@zh ;
+    rdfs:comment "客户来问产品时说的需要、看中了哪一款、怎么答复的。一次谈话里同一款产品有几条的，以最后一条为准。"@zh .
 
 # ---------- 类：产品 ----------
 
@@ -175,6 +177,17 @@
 :appointmentKind   a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:string ; rdfs:label "从哪种情况约的"@zh .
 :bookedIn          a owl:DatatypeProperty ; rdfs:domain :Appointment ; rdfs:range xsd:string ; rdfs:label "约下它的谈话编号"@zh .
 
+# ---------- 属性：咨询。口径不看它，所以没有写从客户出发的方向 ----------
+
+:inquiryOf     a owl:ObjectProperty ;   rdfs:domain :Inquiry ; rdfs:range :Customer ;  rdfs:label "咨询的客户"@zh .
+:inquiryAmount a owl:DatatypeProperty ; rdfs:domain :Inquiry ; rdfs:range xsd:decimal ; rdfs:label "咨询的金额"@zh ; :unit "元"@zh .
+:neededInDays  a owl:DatatypeProperty ; rdfs:domain :Inquiry ; rdfs:range xsd:integer ; rdfs:label "多久要用"@zh ; :unit "天"@zh ;
+    rdfs:comment "从谈话那天起算。"@zh .
+:fluctuation   a owl:DatatypeProperty ; rdfs:domain :Inquiry ; rdfs:range xsd:string ;  rdfs:label "能接受的波动"@zh .
+:inquiryAbout  a owl:ObjectProperty ;   rdfs:domain :Inquiry ; rdfs:range :Product ;   rdfs:label "看中的产品"@zh ; rdfs:comment "没有看中哪一款的，为空。"@zh .
+:inquiryAnswer a owl:DatatypeProperty ; rdfs:domain :Inquiry ; rdfs:range xsd:string ;  rdfs:label "咨询的答复"@zh .
+:inquiredIn    a owl:DatatypeProperty ; rdfs:domain :Inquiry ; rdfs:range xsd:string ;  rdfs:label "咨询的谈话编号"@zh .
+
 # ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
 
 :holds           a owl:ObjectProperty ; owl:inverseOf :heldBy ;        rdfs:domain :Customer ; rdfs:range :Holding ;      rdfs:label "持有"@zh ; skos:altLabel "名下有"@zh .
@@ -237,7 +250,7 @@
 :TransferTxn     :valueOf :kind ;    :code "transfer" ;      rdfs:label "转账"@zh .
 :AcceptedOutcome     :valueOf :outcome , :answer ; :code "accepted" ;      rdfs:label "采纳"@zh ;   rdfs:comment "客户有意向。"@zh .
 :DeclinedOutcome     :valueOf :outcome , :answer ; :code "declined" ;      rdfs:label "婉拒"@zh .
-:CallbackOutcome     :valueOf :outcome , :answer ; :code "callback" ;      rdfs:label "约时间"@zh ; rdfs:comment "客户要求以后再联系。"@zh .
+:CallbackOutcome     :valueOf :outcome , :answer , :inquiryAnswer ; :code "callback" ;      rdfs:label "约时间"@zh ; rdfs:comment "客户要求以后再联系。"@zh .
 :NotMentionedOutcome :valueOf :outcome ; :code "not_mentioned" ; rdfs:label "未提及"@zh ; rdfs:comment "这次没有提到。"@zh .
 :NotNeededReason     :valueOf :declineReason ; :code "not_needed" ;    rdfs:label "暂时不需要"@zh .
 :LowReturnReason     :valueOf :declineReason ; :code "low_return" ;    rdfs:label "收益或利率不满意"@zh .
@@ -247,3 +260,8 @@
 :OtherReason         :valueOf :declineReason ; :code "other" ;         rdfs:label "其他"@zh .
 :OutreachKind        :valueOf :appointmentKind ; :code "outreach" ;    rdfs:label "主动联系"@zh .
 :InquiryKind         :valueOf :appointmentKind ; :code "inquiry" ;     rdfs:label "客户来问"@zh .
+:WantedAnswer        :valueOf :inquiryAnswer ; :code "wanted" ;        rdfs:label "想买"@zh .
+:ThinkingAnswer      :valueOf :inquiryAnswer ; :code "thinking" ;      rdfs:label "再想想"@zh .
+:NoFluctuation       :valueOf :fluctuation ; :code "none" ;            rdfs:label "不能亏"@zh .
+:SmallFluctuation    :valueOf :fluctuation ; :code "small" ;           rdfs:label "小幅"@zh .
+:LargeFluctuation    :valueOf :fluctuation ; :code "large" ;           rdfs:label "较大"@zh .

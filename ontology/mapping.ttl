@@ -107,3 +107,17 @@
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
     rr:predicateObjectMap [ rr:predicate :appointmentAbout ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .
+
+# 这张表只由动作写，见 actions/log_inquiry.yaml
+<#InquiryMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "inquiry" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/inquiry/{inquiry_id}" ; rr:class :Inquiry ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAmount ; rr:objectMap [ rr:column "amount" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :neededInDays ;  rr:objectMap [ rr:column "needed_in" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :fluctuation ;   rr:objectMap [ rr:column "fluctuation" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAnswer ; rr:objectMap [ rr:column "answer" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiredIn ;    rr:objectMap [ rr:column "session_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAbout ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/product/{product_id}" ; rr:termType rr:IRI ] ] .

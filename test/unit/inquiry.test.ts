@@ -2,6 +2,8 @@
 import { describe, expect, test } from 'vitest';
 import type { Needs, UnfitProduct } from '../../src/api.ts';
 import { compare, find, type Buyer, type Product } from '../../src/inquiry/fit.ts';
+import { PRODUCTS } from '../../src/synth/products.ts';
+import { readSemantics } from '../fixtures.ts';
 
 const AS_OF = '2026-12-28';
 const NOTHING: Needs = { amount: null, available_in: null, needed_in: null, fluctuation: null };
@@ -136,4 +138,15 @@ test('放在一起比的照问的先后。不能卖的只有名字和原因；�
   expect(products[0]).toEqual({ name: '四级', class: '理财产品', reasons: [{ bar: 'over_level', text: '4 级，超过客户的 3 级' }] });
   expect(products[1]).toMatchObject({ term_days: 180, ends_on: '2027-06-26', reasons: [{ bar: 'term' }] });
   expect(products[2]).not.toHaveProperty('reasons');
+});
+
+test('活动类对应哪几类产品，和活动卖的那几款对得上。每一类能在主动联系时被挡掉的产品都写着', () => {
+  const { campaigns, vocabulary: { classes } } = readSemantics();
+  for (const { name, class: cls, sells } of campaigns) {
+    const kinds = classes.get(cls)!.dealsIn.flatMap((c) => classes.get(c)!.descendants);
+    const sold = PRODUCTS.filter((p) => sells.includes(p.name)).map((p) => p.productClass);
+    expect(sold.filter((c) => !kinds.includes(c)), name).toEqual([]);
+  }
+  const avoided = new Set(campaigns.flatMap((c) => c.notAlongside));
+  expect([...avoided].filter((c) => classes.get(c)!.dealsIn.length === 0)).toEqual([]);
 });

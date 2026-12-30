@@ -9,7 +9,8 @@ import { connect, openPool } from '../../src/db/client.ts';
 import { onRelease } from '../../src/engine/evaluate.ts';
 import { devStack } from '../../src/engine/processes.ts';
 import { find, type Product } from '../../src/inquiry/fit.ts';
-import { buyerOf, NOTHING, shelf } from '../../src/inquiry/products.ts';
+import { buyerOf, NOTHING } from '../../src/inquiry/products.ts';
+import { shelf } from '../../src/inquiry/shelf.ts';
 import { contextOf } from '../../src/outreach/standing.ts';
 import { loadBindings } from '../../src/semantic/bindings.ts';
 import { loadVocabulary } from '../../src/semantic/vocabulary.ts';
@@ -57,6 +58,7 @@ const CLASSES: Record<string, string> = {
   Feedback: 'SELECT count(*) FROM feedback',
   Answer: 'SELECT count(*) FROM last_answer',
   Appointment: 'SELECT count(*) FROM appointment',
+  Inquiry: 'SELECT count(*) FROM inquiry',
   ...Object.fromEntries(Object.entries(PRODUCT_CLASSES).map(([c, where]) => [c, `SELECT count(*) FROM product WHERE ${where}`])),
 };
 
@@ -94,6 +96,11 @@ const DATA_PROPERTIES: Record<string, string> = {
   appointmentReason: 'SELECT count(reason), min(reason), max(reason) FROM appointment',
   appointmentKind: 'SELECT count(kind), min(kind), max(kind) FROM appointment',
   bookedIn: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM appointment',
+  inquiryAmount: 'SELECT count(amount), min(amount), max(amount) FROM inquiry',
+  neededInDays: 'SELECT count(needed_in), min(needed_in), max(needed_in) FROM inquiry',
+  fluctuation: 'SELECT count(fluctuation), min(fluctuation), max(fluctuation) FROM inquiry',
+  inquiryAnswer: 'SELECT count(answer), min(answer), max(answer) FROM inquiry',
+  inquiredIn: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM inquiry',
 };
 const BOOLEAN_PROPERTIES: Record<string, string> = {
   marketingOptOut: 'SELECT count(*) FILTER (WHERE marketing_opt_out), count(*) FILTER (WHERE NOT marketing_opt_out) FROM customer',
@@ -114,6 +121,8 @@ const OBJECT_PROPERTIES: Record<string, string> = {
   answerAbout: 'SELECT count(*), count(DISTINCT campaign) FROM last_answer',
   appointmentOf: 'SELECT count(*), count(DISTINCT customer_id) FROM appointment',
   appointmentAbout: 'SELECT count(campaign), count(DISTINCT campaign) FROM appointment',
+  inquiryOf: 'SELECT count(*), count(DISTINCT customer_id) FROM inquiry',
+  inquiryAbout: 'SELECT count(product_id), count(DISTINCT product_id) FROM inquiry',
 };
 
 describe('有绑定的类和属性', () => {

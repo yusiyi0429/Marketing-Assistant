@@ -206,6 +206,20 @@ describe('重放', () => {
     expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Feedback', 'Appointment', 'Feedback'], ['Appointment', 'Feedback'], []]);
   });
 
+  test('客户来问时的推荐，记过咨询以后也重放得了。重放的库里没有后来记的那一条', async () => {
+    const session = await openSession(pool, '900000182', '1001', { kind: 'inquiry' });
+    const recommended = (): Promise<Recommendations> => tools.call(session, 'recommend', {});
+    const records = [await recommended()];
+    await tools.products(session, { amount: 50_000 });
+    await tools.submit(session, 'log_inquiry', { product: '稳健理财 90 天', answer: 'wanted' });
+    records.push(await recommended());
+    await tools.submit(session, 'opt_out', { quote: '别再推了' });
+    records.push(await recommended());
+    const replays = await again(...records.map((r) => r.recommendation_id));
+    expect(replays).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
+    expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Inquiry', 'Customer'], ['Customer'], []]);
+  });
+
   test('名额、约定照推荐当时的，不看现在的。以前的推荐没有记，照以前的办法', async () => {
     const [invited, booked, before] = ['900000261', '900000111', '900000121'];
     // 名额 600 个，用完以后推荐，推荐完又空出来
