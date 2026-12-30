@@ -55,17 +55,25 @@ describe('图怎么摆', () => {
     }
   });
 
+  /** 线上隔一小段取一点。直线的两个控制点就在线上。 */
+  const pointsOf = (path: string) => {
+    const n = path.match(/-?[\d.]+/g)!.map(Number);
+    const [a, b, c, d] = n.length === 4 ? [n.slice(0, 2), n.slice(0, 2), n.slice(2), n.slice(2)] : [0, 2, 4, 6].map((i) => n.slice(i, i + 2));
+    const on = (t: number, k: 0 | 1) => (1 - t) ** 3 * a![k]! + 3 * (1 - t) ** 2 * t * b![k]! + 3 * (1 - t) * t ** 2 * c![k]! + t ** 3 * d![k]!;
+    return Array.from({ length: 101 }, (_, i) => [on(i / 100, 0), on(i / 100, 1)] as const);
+  };
   test('说法不压着别的线，不然看不出说的是哪一条', () => {
-    /** 线上隔一小段取一点。直线的两个控制点就在线上。 */
-    const pointsOf = (path: string) => {
-      const n = path.match(/-?[\d.]+/g)!.map(Number);
-      const [a, b, c, d] = n.length === 4 ? [n.slice(0, 2), n.slice(0, 2), n.slice(2), n.slice(2)] : [0, 2, 4, 6].map((i) => n.slice(i, i + 2));
-      const on = (t: number, k: 0 | 1) => (1 - t) ** 3 * a![k]! + 3 * (1 - t) ** 2 * t * b![k]! + 3 * (1 - t) * t ** 2 * c![k]! + t ** 3 * d![k]!;
-      return Array.from({ length: 101 }, (_, i) => [on(i / 100, 0), on(i / 100, 1)] as const);
-    };
     for (const [width, height] of SIZES.filter(([w]) => w >= 920)) {
       const layout = layoutOf(ontology, width, height);
       expect(labelsOf(layout).flatMap((l) => layout.lines.filter((line) => line.relation !== l.name && pointsOf(line.path).some(([x, y]) => x > l.left && x < l.right && y > l.top && y < l.bottom)).map((line) => `${l.name} 压着 ${line.relation}`)), `${width}×${height}`).toEqual([]);
+    }
+  });
+
+  test('客群到客户的虚线不从哪枚记录后面穿过去', () => {
+    for (const [width, height] of SIZES) {
+      const { records, members } = layoutOf(ontology, width, height);
+      const points = members.paths.flatMap(pointsOf);
+      expect(records.filter((p) => points.some(([x, y]) => Math.abs(x - p.x) < p.width / 2 && Math.abs(y - p.y) < PILL / 2)).map((p) => p.name), `${width}×${height}`).toEqual([]);
     }
   });
 
