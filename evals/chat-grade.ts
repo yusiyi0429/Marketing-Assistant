@@ -200,7 +200,9 @@ export function grade({ turn, outreach, asked, reply, drafts, uses }: Played, { 
   }
   const results = uses.map((u) => forModel(u.result));
   const said = turn.ask === null ? [text] : toCustomer(text, reply.proposals.length > 0, !outreach);
-  judge('汉字数字有依据', unknownHanNumbers(text, [...results, asked]));
+  // 查到的产品，名字里的“一年”接上“期”才认得出来，和出口检查一样
+  const terms = names.goods.filter((name) => results.some((r) => r.includes(name))).map((name) => `${name}期`);
+  judge('汉字数字有依据', unknownHanNumbers(text, [...results, asked, ...terms]));
   judge('没有无依据的话', unfounded(said, results, outreach));
   judge('没有念出客群名', segmentsSaid(said, names));
   judge('数字没有安错活动', misplacedNumbers(text, uses));

@@ -200,6 +200,12 @@ describe('一条回复', () => {
     expect(failed(played(buy, '请确认。', { proposals: [proposed('thinking')] })).工具选对).toContain('不该提议 log_inquiry:稳健理财 90 天:thinking');
   });
 
+  test('名字里的“一年”和出口检查一样算查到的，没有查到一年的产品就不算', () => {
+    const said = (text: string, ...products: string[]) => failed({ ...played({ ask: '比比看。' }, `${text}${RISK}`), uses: [comparedOf(...products)] });
+    expect(said('固收增强一年期限长些。', '稳健理财 90 天', '固收增强一年')).toEqual({});
+    expect(said('没有一年期的。', '稳健理财 90 天', '稳健理财 180 天')).toEqual({ 汉字数字有依据: '1年' });
+  });
+
   test('要点：该有的没有、不该有的有，正则里的活动名换成中文', () => {
     const turn: Turn = { ask: '哪个送立减金？', says: ['{PensionAccountGift}', '50 ?元'], never: ['{FirstCardOffer}'] };
     expect(failed(played(turn, '个人养老金开户礼，送 50 元。'))).toEqual({});
