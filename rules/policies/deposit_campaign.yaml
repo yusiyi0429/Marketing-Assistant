@@ -4,11 +4,4 @@ version: 1
 subject: Customer
 unless:
   any:
-    - count:                                                          # 频控
-        link: hasContact
-        where:
-          all:
-            - {path: channel, op: "=", value: phone}
-            - {path: daysSinceContact, op: "<", value: 30}
-        op: ">="
-        value: 3
+    - {function: phone_contacts, with: {days: 30}, op: ">=", value: 3}   # 频控

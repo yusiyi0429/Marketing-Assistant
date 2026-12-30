@@ -1,5 +1,5 @@
 // 规则发布。
-//   pnpm release:create --by <经办> --reviewed-by <复核> [--use]   检查工作目录里的本体、口径和动作，存成一个发布；--use 接着切过去
+//   pnpm release:create --by <经办> --reviewed-by <复核> [--use]   检查工作目录里的本体、口径、函数和动作，存成一个发布；--use 接着切过去
 //   pnpm release:use <发布号> [--as-of 2026-12-28]                 切换发布或基准日，回滚也用它，会重启 fuseki 和 ontop
 //   pnpm release:list
 import { parseArgs } from 'node:util';
@@ -57,7 +57,7 @@ try {
   }
 } catch (e) {
   if (!(e instanceof RuleProblems)) throw e;
-  console.error(`口径和动作有 ${e.problems.length} 处问题：\n${e.message}`);
+  console.error(`口径、函数和动作有 ${e.problems.length} 处问题：\n${e.message}`);
   process.exitCode = 1;
 } finally {
   await client.end();

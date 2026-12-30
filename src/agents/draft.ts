@@ -6,7 +6,7 @@ import type { ChatCompletionMessageParam } from 'openai/resources';
 import type { Client } from 'pg';
 import { previewDraft, type Preview } from '../engine/preview.ts';
 import { devStack } from '../engine/processes.ts';
-import { activeRun, releasedFiles } from '../engine/release.ts';
+import { activeRun, releasedFiles, workingFunctions } from '../engine/release.ts';
 import type { Llm, Usage } from '../llm/client.ts';
 import { parseRules } from '../rules/load.ts';
 import { loadSemantics } from '../semantic/semantics.ts';
@@ -29,13 +29,13 @@ export type DraftRun = {
   attempts: Attempt[];
 };
 
-/** 几样东西要出自同一个发布，读的时候不让切换。 */
+/** 除了函数，几样东西要出自同一个发布，读的时候不让切换。 */
 export async function loadBase(client: Client, stack = devStack): Promise<Base> {
   await client.query('BEGIN');
   try {
     const { releaseId, asOf, campaigns } = await activeRun(client, stack);
     const [rules, semantics] = [parseRules(await releasedFiles(client)), await loadSemantics(stack.fuseki.endpoint)];
-    return { releaseId, asOf, campaigns, rules, semantics };
+    return { releaseId, asOf, campaigns, rules, semantics, functions: workingFunctions() };
   } finally {
     await client.query('COMMIT');
   }

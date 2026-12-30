@@ -5,7 +5,7 @@ import { parseRules } from '../../src/rules/load.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const compiled = compileRules(parseRules(readTree('rules')), semantics);
+const compiled = compileRules(parseRules(readTree('rules', 'functions')), semantics);
 const at = (asOf: string) => generate(compiled, semantics.vocabulary.enumValues, asOf);
 
 test('20 个活动的中文回读', () => {

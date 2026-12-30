@@ -1,0 +1,13 @@
+function: card_spend_count
+label: 近 {days} 天信用卡消费笔数
+description: 只数信用卡消费，转账、代发工资、买基金不算
+on: Customer
+params:
+  days: {type: integer, label: 天数, min: 1, max: 365}
+compute:
+  count:
+    link: hasTransaction
+    where:
+      all:
+        - {path: kind, op: "=", value: card_spend}
+        - {path: daysSinceTxn, op: "<", value: $days}

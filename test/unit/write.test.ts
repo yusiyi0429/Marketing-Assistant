@@ -9,10 +9,11 @@ import { campaignTurtle } from '../../src/semantic/turtle.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const { campaigns } = readSemantics();
-const rules = readTree('rules');
+const files = readTree('rules', 'functions');
+const rules = parseRules(files);
 
-test.each(parseRules(rules).campaigns.map((f) => [f.file, f.rule] as const))('%s', (file, rule) => {
-  expect(ruleYaml(rule)).toBe(rules[file]);
+test.each(rules.campaigns.map((f) => [f.file, f.rule] as const))('%s', (file, rule) => {
+  expect(ruleYaml(rule, rules.functions)).toBe(files[file]);
 });
 
 describe('Turtle', () => {

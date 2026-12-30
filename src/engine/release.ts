@@ -1,4 +1,4 @@
-// 发布和运行。发布是本体、口径、动作三样文件的一份快照，一个发布加一个基准日就是一次运行。
+// 发布和运行。发布是本体、口径、函数、动作四样文件的一份快照，一个发布加一个基准日就是一次运行。
 // 引擎只从发布运行，切换发布或基准日都要重新生成、重启 Fuseki 和 Ontop。约定见实施计划第 9.1 节。
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { ONTOLOGY_DIR, ROOT } from '../config.ts';
 import { assertDate } from '../dates.ts';
 import { compileRules } from '../rules/compile.ts';
 import { generate, type ManifestCampaign } from '../rules/generate.ts';
-import { parseRules, RuleProblems } from '../rules/load.ts';
+import { parseRules, RuleProblems, type RuleSet } from '../rules/load.ts';
 import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { datasetAsOf } from '../synth/generate.ts';
 import { devStack, startFuseki, startOntop, stopJava, type Stack } from './processes.ts';
@@ -33,7 +33,10 @@ function writeFiles(directory: string, files: Files): void {
 }
 
 /** 工作目录里要存进发布的全部文件。 */
-const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules'), ...readFiles('actions') });
+const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules'), ...readFiles('functions'), ...readFiles('actions') });
+
+/** 工作目录里的函数。起草出来的口径要放进工作目录，引用对着这里的写。 */
+export const workingFunctions = (): RuleSet['functions'] => parseRules(readFiles('functions')).functions;
 
 /** 临时起一个 Fuseki 把本体读出来，读完就停。正在运行的那个装的是已经生效的发布。 */
 async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semantics> {
@@ -48,17 +51,16 @@ async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semanti
 export type Signatures = { createdBy: string; reviewedBy: string };
 
 /** 把工作目录存成一个发布，要有经办和复核两个人。检查全部通过才存；内容和已有的发布相同，就用已有的。 */
-export async function createRelease(client: Client, names: Signatures, stack = devStack): Promise<{ id: number; isNew: boolean }> {
+export async function createRelease(client: Client, names: Signatures, stack = devStack, files = workingFiles()): Promise<{ id: number; isNew: boolean }> {
   const signed = { createdBy: names.createdBy.trim(), reviewedBy: names.reviewedBy.trim() };
   if (signed.createdBy === '' || signed.reviewedBy === '') throw new Error('发布要写明经办和复核');
   if (signed.createdBy === signed.reviewedBy) throw new Error('经办和复核不能是同一个人');
-  return saveWorkingFiles(client, signed, stack);
+  return saveFiles(client, signed, stack, files);
 }
 
-async function saveWorkingFiles(client: Client, names: Signatures | null, stack: Stack): Promise<{ id: number; isNew: boolean }> {
-  const files = workingFiles();
+async function saveFiles(client: Client, names: Signatures | null, stack: Stack, files: Files): Promise<{ id: number; isNew: boolean }> {
   const semantics = await readSemantics(stack, ONTOLOGY_DIR);
-  const rules = compileRules(parseRules(files), semantics, readFiles('campaign_docs'));
+  const rules = compileRules(parseRules(files, { callsOnly: true }), semantics, readFiles('campaign_docs'));
   const asOf = await datasetAsOf(client);
   const { campaigns } = generate(rules, semantics.vocabulary.enumValues, asOf);
   const refused = await rehearse(client, compileActions(files, semantics), { campaigns, asOf });
@@ -148,7 +150,7 @@ export async function currentRun(client: Client): Promise<{ releaseId: number; a
 /** 起用生效的那个发布和基准日。还没有生效过的，先把工作目录存成一个发布，这个发布没有经办和复核。 */
 export async function resume(client: Client, asOf?: string, stack = devStack): Promise<void> {
   const current = await currentRun(client);
-  const releaseId = current?.releaseId ?? (await saveWorkingFiles(client, null, stack)).id;
+  const releaseId = current?.releaseId ?? (await saveFiles(client, null, stack, workingFiles())).id;
   await activate(client, releaseId, asOf ?? current?.asOf ?? (await datasetAsOf(client)), stack);
 }
 

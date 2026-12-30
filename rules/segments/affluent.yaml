@@ -3,11 +3,4 @@ version: 1
 subject: Customer
 when:
   all:
-    - avg:
-        link: hasMonthlyAsset
-        path: avgAum
-        where:
-          all:
-            - {path: monthsAgo, op: between, value: [1, 3]}
-        op: ">="
-        value: 500000
+    - {function: average_assets, with: {months: 3}, op: ">=", value: 500000}

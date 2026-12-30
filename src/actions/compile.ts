@@ -1,7 +1,7 @@
 // 动作定义对照本体检查，顺带把属性换成表和列。有一处不对就把全部问题一起抛出（RuleProblems），和口径一样。
 import { QUERY_TOOLS } from '../api.ts';
 import { TYPES } from '../rules/compile.ts';
-import { parseFile, RuleProblems, showPath, type Problem, type RuleFile } from '../rules/load.ts';
+import { parseFile, RuleProblems, type Problem, type RuleFile } from '../rules/load.ts';
 import type { Path, Scalar } from '../rules/schema.ts';
 import { columnOf, type TableBinding } from '../semantic/bindings.ts';
 import type { Semantics } from '../semantic/semantics.ts';
@@ -49,7 +49,7 @@ export function compileActions(files: Record<string, string>, semantics: Semanti
   function compile(f: RuleFile<ActionRule>): Action | null {
     const { action, label, description, assistant = false, on } = f.rule;
     const report = (path: Path, message: string): null => {
-      problems.push({ file: f.file, line: f.lineOf(path), at: showPath(path), message });
+      problems.push({ file: f.file, ...f.locate(path), message });
       return null;
     };
     if (Object.hasOwn(QUERY_TOOLS, action)) report(['action'], `${action} 是查询工具的名字，换一个`);

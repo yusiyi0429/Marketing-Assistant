@@ -204,7 +204,7 @@ describe('必须披露语', () => {
   });
   test('没有披露语的活动不要求', () => expect(exitCheck('也可以提长辈存款关怀，到网点办理存取款优先叫号。', results, names)).toEqual([]));
   test('权益的文字分得出是哪个活动，条件、名字、披露语不会被当成在介绍', () => {
-    const texts = generate(compileRules(parseRules(readTree('rules')), semantics), semantics.vocabulary.enumValues, '2026-12-28')
+    const texts = generate(compileRules(parseRules(readTree('rules', 'functions')), semantics), semantics.vocabulary.enumValues, '2026-12-28')
       .campaigns.flatMap((c) => c.conditions.map((k) => k.text));
     const labels = (text: string) => introduced(text, names).map((c) => c.label);
     for (const { label, benefit, disclosure } of names.campaigns) {

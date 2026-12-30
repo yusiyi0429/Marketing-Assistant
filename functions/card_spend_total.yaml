@@ -1,0 +1,14 @@
+function: card_spend_total
+label: 近 {days} 天信用卡消费合计
+description: 信用卡消费的金额加起来，一笔都没有时是 0
+on: Customer
+params:
+  days: {type: integer, label: 天数, min: 1, max: 365}
+compute:
+  sum:
+    link: hasTransaction
+    path: txnAmount
+    where:
+      all:
+        - {path: kind, op: "=", value: card_spend}
+        - {path: daysSinceTxn, op: "<", value: $days}

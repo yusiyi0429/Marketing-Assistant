@@ -4,12 +4,5 @@ version: 1
 subject: Customer
 unless:
   any:
-    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}   # 适当性
-    - count:                                                          # 频控
-        link: hasContact
-        where:
-          all:
-            - {path: channel, op: "=", value: phone}
-            - {path: daysSinceContact, op: "<", value: 30}
-        op: ">="
-        value: 2
+    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}      # 适当性
+    - {function: phone_contacts, with: {days: 30}, op: ">=", value: 2}   # 频控

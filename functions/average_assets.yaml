@@ -1,0 +1,13 @@
+function: average_assets
+label: 近 {months} 个整月平均资产
+description: 几个整月的月日均资产再取平均，本月不算。库里只有近 6 个整月的；一个月都没有的客户没有这个数，按不满足处理
+on: Customer
+params:
+  months: {type: integer, label: 月数, min: 1, max: 6}
+compute:
+  avg:
+    link: hasMonthlyAsset
+    path: avgAum
+    where:
+      all:
+        - {path: monthsAgo, op: between, value: [1, $months]}

@@ -1,21 +1,22 @@
 // 写法对账：口径文件里能写的每种条件，由生成器写成规则、独立查询和证据查询，圈出的客户都要和手写 SQL 相同。
 // 每条用例三样东西：中文回读、条件、SQL。SQL 照回读的意思手写，不看生成的查询。
 // 新加一种写法，先在这里加一条，通过了才能用在口径里。
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { stringify } from 'yaml';
-import { BUILD_DIR, ONTOLOGY_DIR, ROOT } from '../../src/config.ts';
+import { BUILD_DIR, ONTOLOGY_DIR } from '../../src/config.ts';
 import { evidence } from '../../src/engine/evaluate.ts';
 import { stackOn, startOntop, stopJava } from '../../src/engine/processes.ts';
 import type { ActiveRun } from '../../src/engine/release.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import type { Condition, Group, Op, Scalar } from '../../src/rules/schema.ts';
+import type { Call, Condition, Group, Op, Scalar } from '../../src/rules/schema.ts';
 import type { Campaign, Policy } from '../../src/semantic/campaigns.ts';
 import { loadSemantics, type Semantics } from '../../src/semantic/semantics.ts';
+import { readTree } from '../fixtures.ts';
 import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -24,8 +25,11 @@ const AS_OF = '2026-12-28';
 
 const is = (path: string, op: Op, value: Scalar | Scalar[]) => ({ path, op, value });
 const product = (name: string) => ({ path: 'ofProduct', is_a: name });
-const all = (...items: Condition[]): Group => ({ all: items });
-const any = (...items: Condition[]): Group => ({ any: items });
+/** 函数引用读进来就展开，编译的时候没有这一种，所以类型里也没有。 */
+type Item = Condition | Call;
+const all = (...items: Item[]): Group => ({ all: items as Condition[] });
+const any = (...items: Item[]): Group => ({ any: items as Condition[] });
+const named = (name: string, params: Record<string, number>, op: Op, value: Scalar): Call => ({ function: name, with: params, op, value });
 const exists = (link: string, ...items: Condition[]): Condition => ({ exists: { link, where: all(...items) } });
 const notExists = (link: string, ...items: Condition[]): Condition => ({ not_exists: { link, where: all(...items) } });
 const phoneWithin = (days: number) => ({ link: 'hasContact', where: all(is('channel', '=', 'phone'), is('daysSinceContact', '<', days)) });
@@ -51,8 +55,8 @@ const payroll = `EXISTS ${txns('1', `t.kind = 'payroll' AND ${D} - t.txn_date < 
 const affluent = `coalesce(${averageAum} >= 500000, false)`;
 
 type Form = [readback: string, condition: { when?: Group; unless?: Group }, sql: string];
-const when = (...items: Condition[]) => ({ when: all(...items) });
-const unless = (...items: Condition[]) => ({ unless: any(...items) });
+const when = (...items: Item[]) => ({ when: all(...items) });
+const unless = (...items: Item[]) => ({ unless: any(...items) });
 const tooManyCalls: Condition = { count: { ...phoneWithin(30), op: '>=', value: 2 } };
 const capped = unless(tooManyCalls);
 
@@ -258,6 +262,16 @@ const FORMS: Form[] = [
   [`不属于${CONSERVATIVE}`, unless({ is_a: 'ConservativeCustomer' }), `NOT ${conservative}`],
   [`不属于${ACTIVE}`, unless({ is_a: 'ActiveConservativeCustomer' }), `NOT ${active}`],
   [`不属于${AFFLUENT}，或风险等级低于 4 级`, { unless: all({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 4)) }, `NOT ${affluent} OR c.risk_level < 4`],
+  // 引用函数，每个函数一条，频控也写成引用
+  ['近 90 天内电话触达为 0 次', unless(named('phone_contacts', { days: 90 }, '!=', 0)), `${calls(90)} = 0`],
+  ...([
+    ['近 90 天内信用卡消费为 0 笔', named('card_spend_count', { days: 90 }, '=', 0), `${txns('count(*)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 90`)} = 0`],
+    ['近 30 天内信用卡消费的交易金额合计不低于 5,000 元', named('card_spend_total', { days: 30 }, '>=', 5000), `${txns('coalesce(sum(t.amount), 0)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 30`)} >= 5000`],
+    ['活期存款的持有金额合计不低于 200,000 元', named('demand_deposit_total', {}, '>=', 200_000), `${demandTotal} >= 200000`],
+    ['近 2 个整月的月日均资产平均不低于 500,000 元', named('average_assets', { months: 2 }, '>=', 500_000), `${assets('avg(a.avg_aum)', `${MONTHS_AGO} BETWEEN 1 AND 2`)} >= 500000`],
+  ] as const).map(([readback, call, sql]): Form => [
+    `${readback}；近 30 天内电话触达少于 2 次`, { ...when(call), ...unless(named('phone_contacts', { days: 30 }, '>=', 2)) }, `${sql} AND ${calls(30)} < 2`,
+  ]),
 ];
 
 /**
@@ -286,8 +300,7 @@ const EXTRA_SEGMENTS: [name: string, label: string, when: Group][] = [
 ];
 
 function compileForms(semantics: Semantics) {
-  const files: Record<string, string> = {};
-  for (const name of readdirSync(join(ROOT, 'rules/segments'))) files[`rules/segments/${name}`] = readFileSync(join(ROOT, 'rules/segments', name), 'utf8');
+  const files = readTree('rules/segments', 'functions');
   const classTerms = new Map(semantics.vocabulary.classes);
   for (const [name, label, group] of EXTRA_SEGMENTS) {
     const definedIn = `rules/segments/${name}.yaml`;

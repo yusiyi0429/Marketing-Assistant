@@ -5,7 +5,7 @@ import { parseRules, RuleProblems } from '../../src/rules/load.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const rules = readTree('rules');
+const rules = readTree('rules', 'functions');
 const docs = readTree('campaign_docs');
 
 const PENSION = 'rules/campaigns/pension_week.yaml';
@@ -45,8 +45,8 @@ describe('结构不对', () => {
     ['没有这个比较符', PENSION, 'op: ">="', 'op: "=>"', '8 when.all[0].op 无效选项：期望以下之一 "="|"!="|"<"|"<="|">"|">="|"between"|"in"'],
     ['没有写常量', PENSION, ', value: 55', '', '8 when.all[0] value 和 value_from 要写一个，也只能写一个'],
     ['日期不存在', PENSION, 'to: 2027-01-31', 'to: 2027-02-30', '4 effective.to 无效ISO日期'],
-    ['聚合里的字段拼错', IDLE_CASH, 'link: holds', 'lnk: holds',
-      '9 when.all[0].sum.link 无效输入：期望 string，实际接收 undefined', '9 when.all[0].sum 出现未知的键(key): "lnk"'],
+    ['聚合里的字段拼错', IDLE_CASH, 'function: demand_deposit_total, op: ">=", value: 100000', 'sum: {lnk: holds, path: amount, where: {all: [{path: ofProduct, is_a: DemandDeposit}]}, op: ">=", value: 100000}',
+      '8 when.all[0].sum.link 无效输入：期望 string，实际接收 undefined', '8 when.all[0].sum 出现未知的键(key): "lnk"'],
     ['一组条件是空的', PAYROLL, 'all:\n            - {path: kind, op: "=", value: payroll}\n            - {path: daysSinceTxn, op: "<", value: 60}', 'all: []',
       '9 when.all[0].exists.where.all 数值过小：期望 array >=1 项'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
@@ -72,10 +72,11 @@ describe('名字、类型和本体对不上', () => {
     ['方向反了', PAYROLL, 'link: hasTransaction', 'link: transactionOf', '7 when.all[0].exists.link transactionOf（交易客户）是交易流水的属性，这里的对象是客户'],
     ['从关联记录又绕回客户', INSTALLMENT, '{path: ofProduct, is_a: CreditCard}', '{exists: {link: heldBy, where: {all: [{path: age, op: ">", value: 1}]}}}',
       '12 when.all[0].exists.where.all[0].exists.link heldBy（持有人）又回到了客户，客户自己的条件直接写在最外层'],
-    ['日期不能求和', INSTALLMENT, 'path: txnAmount', 'path: txnDate', '16 when.all[1].sum.path txnDate（交易日期）不能用在 sum 里'],
-    ['聚合放进了 where', INSTALLMENT, '{path: kind, op: "=", value: card_spend}', '{count: {link: transactionOf, where: {all: [{path: age, op: ">", value: 1}]}, op: ">", value: 1}}',
-      '19 when.all[1].sum.where.all[0].count count 只能直接写在客户这一层，不能放进 where',
-      '19 when.all[1].sum.where.all[0].count.link transactionOf（交易客户）又回到了客户，客户自己的条件直接写在最外层'],
+    ['日期不能求和', INSTALLMENT, 'function: card_spend_total, with: {days: 30}, op: ">=", value: 5000', 'sum: {link: hasTransaction, path: txnDate, where: {all: [{path: daysSinceTxn, op: "<", value: 30}]}, op: ">=", value: 5000}',
+      '14 when.all[1].sum.path txnDate（交易日期）不能用在 sum 里'],
+    ['聚合放进了 where', INSTALLMENT, '{path: ofProduct, is_a: CreditCard}', '{count: {link: heldBy, where: {all: [{path: age, op: ">", value: 1}]}, op: ">", value: 1}}',
+      '12 when.all[0].exists.where.all[0].count count 只能直接写在客户这一层，不能放进 where',
+      '12 when.all[0].exists.where.all[0].count.link heldBy（持有人）又回到了客户，客户自己的条件直接写在最外层'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
 });
 
@@ -83,7 +84,7 @@ describe('value_from', () => {
   test.each<Case>([
     ['活动口径里不能用', PENSION, 'value: 55', 'value_from: campaign.minRiskLevel', '8 when.all[0].value_from value_from 只能用在策略里'],
     ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '7 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
-    ['有的活动没有写这个值', DEPOSIT_POLICY, '    - count:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - count:',
+    ['有的活动没有写这个值', DEPOSIT_POLICY, '    - {function:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - {function:',
       ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
         .map((c) => `7 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));

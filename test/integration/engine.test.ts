@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { stringify } from 'yaml';
 import { BUILD_DIR } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
@@ -216,9 +217,11 @@ describe('规则体检', () => {
 
 // 下面的测试会切换发布和基准日，按先后跑，跑完回到最初的状态
 describe('发布和切换', () => {
+  const savedFiles = async () =>
+    (await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0]!.files;
   /** 存一个改过的发布，不经过检查。 */
   async function saveRelease(name: string, change: (files: Record<string, string>) => void): Promise<number> {
-    const { files } = (await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0]!;
+    const files = await savedFiles();
     change(files);
     const { rows } = await db.query<{ release_id: number }>('INSERT INTO app.rule_release (content_hash, files) VALUES ($1, $2) RETURNING release_id', [name, files]);
     return rows[0]!.release_id;
@@ -237,6 +240,13 @@ describe('发布和切换', () => {
     await expect(createRelease(db, { createdBy: '经办人', reviewedBy: ' 经办人 ' }, stack)).rejects.toThrow('经办和复核不能是同一个人');
     await expect(createRelease(db, { createdBy: '经办人', reviewedBy: ' ' }, stack)).rejects.toThrow('发布要写明经办和复核');
     await expect(createRelease(db, { createdBy: '', reviewedBy: '复核人' }, stack)).rejects.toThrow('发布要写明经办和复核');
+  });
+
+  test('口径里直接写着汇总的，不给发布', async () => {
+    const files = await savedFiles();
+    replace(files, 'rules/policies/deposit_campaign.yaml', '{function: phone_contacts, with: {days: 30}, op: ">=", value: 3}',
+      'count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: daysSinceContact, op: "<", value: 30}]}, op: ">=", value: 3}');
+    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('汇总要引用函数，写成 {function: phone_contacts, with: {days: 30}, op: ">=", value: 3}');
   });
 
   test('同一个发布和基准日再跑一次，校验和相同，运行记录只有一条', async () => {
@@ -278,6 +288,17 @@ describe('发布和切换', () => {
     const { suitable, conditions } = await explain(db, '900000271', 'FrequentSpenderCashback', stack);
     expect(suitable).toBe(false);
     expect(conditions[0]).toMatchObject({ text: '口径在 2026-12-01 至 2026-12-31 生效', status: 'not_met', shown: '基准日 2027-01-01' });
+  });
+
+  test('以前的发布没有函数，汇总直接写在口径里：照样切得过去，圈出的人相同', async () => {
+    const older = await saveRelease('older', (files) => {
+      const { campaigns, segments, policies } = parseRules(files);
+      for (const { file, rule } of [...campaigns, ...segments, ...policies]) files[file] = stringify(rule);
+      for (const path of Object.keys(files)) if (path.startsWith('functions/')) delete files[path];
+      expect(files['rules/policies/wealth_campaign.yaml']).toContain('link: hasContact');
+    });
+    await activate(db, older, AS_OF, stack);
+    expect(await runBatch(db, stack)).toMatchObject({ counts: batch.counts, checksum: batch.checksum });
   });
 
   test('换成改过的发布，口径和活动事实一起变；换回原来的，结果和最初相同', async () => {

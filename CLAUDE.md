@@ -9,7 +9,7 @@
 | 命令 | 作用 |
 |---|---|
 | `pnpm stack:up`、`stack:down`、`stack:status` | 起停 PostgreSQL、Fuseki、Ontop。库是空的时先生成默认数据，再把工作目录存成第一个发布 |
-| `pnpm release:create --by <经办> --reviewed-by <复核> --use` | 检查 ontology/、rules/ 和 actions/，每个动作照着写一遍再撤销，通过了存成一个发布并切过去。不带 `--use` 只存不切。两个名字必填，不能相同 |
+| `pnpm release:create --by <经办> --reviewed-by <复核> --use` | 检查 ontology/、rules/、functions/ 和 actions/，每个动作照着写一遍再撤销，通过了存成一个发布并切过去。不带 `--use` 只存不切。两个名字必填，不能相同 |
 | `pnpm release:use <发布号> --as-of 2027-01-01`、`release:list` | 切换发布或基准日，回滚也用它；列出全部发布 |
 | `pnpm draft:create campaign_docs/<活动>.md` | 从活动文档起草口径，草稿在 build/drafts/，评审报告在 build/review/。要密钥，每份 1 到 3 次调用 |
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检。中间提交过动作的，校验和本来就会不同，会写明提交过几个 |
@@ -36,13 +36,14 @@
 | `pnpm test` | 全部测试，要先 `pnpm stack:up` |
 | `pnpm exec vitest run --project integration reconcile` | 只跑一个集成测试文件 |
 
-引擎只从发布运行：改了 ontology/、rules/ 或 actions/ 下的文件，要 `pnpm release:create … --use` 才生效，没切之前集成测试会停下来提示。改了 ontology/，单元测试用的快照也要更新：`pnpm exec vitest run -u --project integration semantic`。日志在 .local/run/ 和 .local/pg/。
+引擎只从发布运行：改了 ontology/、rules/、functions/ 或 actions/ 下的文件，要 `pnpm release:create … --use` 才生效，没切之前集成测试会停下来提示。改了 ontology/，单元测试用的快照也要更新：`pnpm exec vitest run -u --project integration semantic`。日志在 .local/run/ 和 .local/pg/。
 
 ## 结构
 
 - 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务（src/server/）、坐席页面（web/）
 - 容器有四个：应用、Fuseki、Ontop 出自 Dockerfile，数据库用官方的 postgres:18，见 compose.yaml 和实施计划第 3.5 节。两个引擎容器里各有一个看护（src/engine/keeper.ts），应用把发布的文件发给它，由它起停引擎。DB_HOST、DB_PORT、DB_PASSWORD、FUSEKI_HOST、ONTOP_HOST、LISTEN_HOST 六个环境变量不写，就是本机开发的样子
 - 口径写在 rules/ 的 YAML 里。src/rules/ 把它编译成 Ontop 的规则和查询，src/engine/ 管发布、切换、批量、在线评估和草稿的影响预览。build/ 下都是生成物，不手改
+- 口径里的汇总（笔数、合计、平均）是有名字的函数，定义在 functions/，一个函数一个文件，写法见实施计划第 7.4 节。读文件时就展开（src/rules/functions.ts），后面的检查和生成不知道有函数
 - 起草流水线在 src/agents/，提示词在 prompts/draft/，模型调用只经过 src/llm/。单元测试用 src/llm/scripted.ts，不联网
 - 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
 - 坐席助手的对话循环、出口检查、固定话术也在 src/agents/，四个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
@@ -61,7 +62,8 @@
 - 改了 prompts/draft/，先用 `pnpm eval:draft` 重跑一遍再说好坏，数字记进实施计划第 20 节
 - 给坐席看的文字都要先过出口检查（src/agents/exit-check.ts）。改了检查规则，拿 app.message.drafts 里存着的稿子重放一遍，看有没有多拦或漏拦
 - 坐席页面的设计要求，用户定的：先看成熟产品怎么做再动手；组件优先用 shadcn/ui 现成的；用户的设计系统 Yoshi 只定基调，在它上面可以放开设计，要优美典雅；不用绿色；按钮圆润灵动，不要四四方方；不放引导性的说明文字；流程一条线，一个功能只放一处
-- 新加一种条件写法，先加对账用例。对账的 SQL 手写，不从绑定生成
+- 口径里的汇总一律引用函数，直接写着的存不了发布。没有现成的，先在 functions/ 里加一个
+- 新加一种条件写法或者一个函数，先加对账用例。对账的 SQL 手写，不从绑定生成
 - 活动的权益、披露语、起止日期在 ontology/campaigns.ttl 和 campaign_docs/ 里各有一份，要逐字一致，有测试管着
 - 20 个活动里实施计划没给的取值（最低风险等级、权益、披露语、优先级、互斥组、有效期）是 M0 拟的，用户 2026-12-29 定了就按这个来，以 ontology/campaigns.ttl 为准
 
@@ -83,4 +85,5 @@
 - 提示词里不要拿客户的具体情况举例，模型会当成事实说出来（实施计划第 17 节第 20 条）
 - 页面切换不要用浏览器的 View Transition，播放时按钮点不到（实施计划第 17 节第 24 条）
 - 在页面上提交动作会改开发库里的客户。读开发库的测试两边都要现查，不要和写死的数比（实施计划第 17 节第 28 条）
+- 在仓库的副本里核对东西，node_modules 要复制一份（`cp -Rc`），不能用符号链接指回来。在副本里跑 pnpm 会自动重装，把仓库自己的 node_modules 改成指向副本，副本一删就坏
 - app.match 刚写完时没有统计信息，自连接会选到很慢的执行计划（2 万行跑了 22 秒）。先按客户归拢再配对

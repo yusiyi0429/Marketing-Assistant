@@ -12,8 +12,8 @@ export const toJson = (semantics: Semantics): string =>
 export const readSemantics = (): Semantics =>
   JSON.parse(readFileSync(FIXTURE, 'utf8'), (_key, value) => (Array.isArray(value?.map) ? new Map(value.map) : value)) as Semantics;
 
-/** 目录下全部文件，路径（相对仓库根目录）到全文。 */
-export function readTree(directory: string): Record<string, string> {
-  const files = readdirSync(join(ROOT, directory), { recursive: true, encoding: 'utf8' }).filter((name) => /\.(yaml|md)$/.test(name));
-  return Object.fromEntries(files.map((name) => [`${directory}/${name}`, readFileSync(join(ROOT, directory, name), 'utf8')]));
+/** 几个目录下的全部文件，路径（相对仓库根目录）到全文。 */
+export function readTree(...directories: string[]): Record<string, string> {
+  const paths = directories.flatMap((directory) => readdirSync(join(ROOT, directory), { recursive: true, encoding: 'utf8' }).map((name) => `${directory}/${name}`));
+  return Object.fromEntries(paths.filter((path) => /\.(yaml|md)$/.test(path)).map((path) => [path, readFileSync(join(ROOT, path), 'utf8')]));
 }
