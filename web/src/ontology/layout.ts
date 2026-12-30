@@ -120,8 +120,8 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
 
   // ---------- 客户和树之间：一条关系一道，照树的先后从上往下。直接连到树的在前 ----------
   const lanes = trees.flatMap((t) => [
-    ...drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => rootOf(end) === t.name)).map(() => ({ tree: t, record: null })),
-    ...beside.filter((c) => treeOf(c.name) === t.name).map((c) => ({ tree: t, record: c })),
+    ...drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => rootOf(end) === t.name)).map((r) => ({ tree: t, record: null, relation: r.name })),
+    ...beside.filter((c) => treeOf(c.name) === t.name).map((c) => ({ tree: t, record: c, relation: null })),
   ]).map((lane, i, all) => ({ ...lane, y: all.length === 1 ? middle : middle - 80 + ((height - 154 - (middle - 80)) * i) / (all.length - 1) }));
   for (const { record, y: at } of lanes) if (record) records.push(spot(record, { x: x + RADIUS + (treeX - x - RADIUS) * 0.46, y: at })); // 到树那一头的说法更长，多留一点
 
@@ -165,7 +165,7 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     }
     let drawnCurve: ReturnType<typeof curve>;
     if (tree && near === SUBJECT) {
-      const end = atTree(tree, treeEnd!, lanes.find((l) => l.tree === tree && l.record === null)!.y);
+      const end = atTree(tree, treeEnd!, lanes.find((l) => l.relation === r.name)!.y);
       drawnCurve = curve(atSubject(end), end);
     } else if (tree) {
       const p = pillOf(near);

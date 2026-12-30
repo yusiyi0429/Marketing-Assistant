@@ -15,9 +15,9 @@ test('20 个活动的中文回读', () => {
 
 describe('养老理财体验周，也就是实施计划第 8.2 节的例子', () => {
   const { files, campaigns } = at('2026-12-28');
-  test('规则', () => {
-    const rule = files['rules.toml']!.split("'''").find((r) => r.includes('INSERT { ?c :suitableFor :PensionWeek . }'));
-    expect(rule).toMatchInlineSnapshot(`
+  test('规则：适合一条，能联系一条', () => {
+    const rules = files['rules.toml']!.split("'''").filter((r) => r.includes('For :PensionWeek . }')).join('');
+    expect(rules).toMatchInlineSnapshot(`
       "
       # R-12 第 1 版 养老理财体验周
       PREFIX : <https://example.org/bank-marketing#>
@@ -29,10 +29,18 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
         ?c :birthDate ?birthDate . FILTER(?birthDate <= "1971-12-28"^^xsd:date)
         # 属于临期定存客户（持有 0 至 30 天内到期的定期存款）
         ?c a :NearMaturityTimeDepositCustomer .
-        # 未谢绝营销
-        ?c :marketingOptOut ?marketingOptOut . FILTER(?marketingOptOut = false)
         # 风险等级不低于 2 级
         ?c :riskLevel ?riskLevel . FILTER(?riskLevel >= 2)
+      }
+
+      # R-12 第 1 版 养老理财体验周，能联系
+      PREFIX : <https://example.org/bank-marketing#>
+      PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+      INSERT { ?c :contactableFor :PensionWeek . }
+      WHERE {
+        ?c :suitableFor :PensionWeek .
+        # 未谢绝营销
+        ?c :marketingOptOut ?marketingOptOut . FILTER(?marketingOptOut = false)
         # 近 30 天内电话触达少于 2 次
         OPTIONAL { SELECT ?c (COUNT(?contact1) AS ?count2) WHERE { ?contact1 :contactOf ?c . ?contact1 :channel ?contact1_channel . FILTER(?contact1_channel = "phone") ?contact1 :contactDate ?contact1_contactDate . FILTER(?contact1_contactDate > "2026-11-28"^^xsd:date) } GROUP BY ?c } FILTER(COALESCE(?count2, 0) < 2)
       }
@@ -42,12 +50,12 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
   test('证据查询', () => expect(files['PensionWeek.evidence.rq']).toMatchInlineSnapshot(`
     "PREFIX : <https://example.org/bank-marketing#>
     PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-    SELECT ?birthDate ?count2 ?value2 ?marketingOptOut ?riskLevel ?count4 WHERE {
+    SELECT ?birthDate ?count2 ?value2 ?riskLevel ?marketingOptOut ?count4 WHERE {
       VALUES ?c { <https://example.org/bank-marketing/customer/{customer_id}> }
       OPTIONAL { ?c :birthDate ?birthDate }
       { SELECT (COUNT(?holding1_maturityDate) AS ?count2) (MIN(?holding1_maturityDate) AS ?value2) WHERE { ?holding1 :heldBy <https://example.org/bank-marketing/customer/{customer_id}> . ?holding1 :ofProduct ?holding1_ofProduct . ?holding1_ofProduct a :TimeDeposit . ?holding1 :maturityDate ?holding1_maturityDate . FILTER(?holding1_maturityDate >= "2026-12-28"^^xsd:date && ?holding1_maturityDate <= "2027-01-27"^^xsd:date) } }
-      OPTIONAL { ?c :marketingOptOut ?marketingOptOut }
       OPTIONAL { ?c :riskLevel ?riskLevel }
+      OPTIONAL { ?c :marketingOptOut ?marketingOptOut }
       { SELECT (COUNT(?contact3) AS ?count4) WHERE { ?contact3 :contactOf <https://example.org/bank-marketing/customer/{customer_id}> . ?contact3 :channel ?contact3_channel . FILTER(?contact3_channel = "phone") ?contact3 :contactDate ?contact3_contactDate . FILTER(?contact3_contactDate > "2026-11-28"^^xsd:date) } }
     }
     "

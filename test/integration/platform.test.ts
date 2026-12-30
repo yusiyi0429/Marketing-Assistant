@@ -142,7 +142,7 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
     MonthlyAsset: await counted('asset_monthly'), Feedback: 0, Product: await counted('product'),
     DemandDeposit: await held('DemandDeposit'), TimeDeposit: await held('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'), LumpSumDeposit: await held('LumpSumDeposit'),
     InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
-    Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 4,
+    Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 6,
     NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
     PayrollCustomer: await counted(`customer c WHERE EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`),
     AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),

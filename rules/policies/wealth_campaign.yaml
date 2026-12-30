@@ -1,8 +1,8 @@
 policy: WealthContactPolicy
 applies_to: WealthCampaign
-version: 1
+layer: contact
+version: 2
 subject: Customer
 unless:
   any:
-    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}      # 适当性
     - {function: phone_contacts, with: {days: 30}, op: ">=", value: 2}   # 频控

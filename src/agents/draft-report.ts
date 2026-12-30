@@ -67,7 +67,7 @@ function conditions({ rule, manifest }: CheckedDraft, base: Base): string {
     `## 口径\n\n${rule.rule} 第 ${rule.version} 版，${rule.effective.from} 至 ${rule.effective.to} 生效，出处是“${rule.source.section}”。下面几条都要满足。`,
     table(['文档原句', '回读（将要执行的内容）', '条件'], own.map((c, i) => [c.quote!, c.text, asWritten(written[i]!, base)])),
     released ? `正在运行的是第 ${released.version} 版：\n\n${list(released.conditions.filter((c) => c.layer === 'eligibility').map((c) => c.text))}` : null,
-    `活动类上继承到的策略，自动生效，不写在口径里：\n\n${list(manifest.conditions.filter((c) => c.layer === 'policy').map((c) => c.text))}`,
+    `活动类上继承到的策略，自动生效，不写在口径里：\n\n${list(manifest.conditions.filter((c) => c.layer !== 'eligibility').map((c) => c.text))}`,
   ].filter((s) => s !== null).join('\n\n');
 }
 
@@ -137,7 +137,7 @@ function impact({ total, hits, change, overlaps, samples }: Preview): string {
 
 function health({ manifest, rule }: CheckedDraft, { findings }: Preview, base: Base): string {
   const label = (name: string) => (name === manifest.campaign ? manifest.label : base.campaigns.find((c) => c.campaign === name)!.label);
-  const policies = manifest.conditions.filter((c) => c.layer === 'policy');
+  const policies = manifest.conditions.filter((c) => c.layer !== 'eligibility');
   const lines = [
     ...findings.map((f) => `${f.campaigns.map(label).join(' 和 ')}：${FINDING_TEXT[f.kind]}${f.kind === 'nobody' ? '' : `，${people(f.customers)}`}`),
     ...manifest.conditions.filter((c) => c.layer === 'eligibility' && policies.some((p) => p.text === c.text)).map((c) => `“${c.text}”和继承到的策略重复，可以去掉`),

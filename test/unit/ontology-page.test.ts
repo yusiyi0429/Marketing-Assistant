@@ -59,7 +59,7 @@ describe('图怎么摆', () => {
     const { subject, segments, records, trees, lines } = layoutOf(ontology, 984, 804);
     const placed = [subject.name, ...segments.map((s) => s.name), ...records.map((r) => r.name), ...trees.flatMap((t) => [t.name, ...t.rows.map((r) => r.name)])];
     expect(placed.sort()).toEqual(ontology.classes.map((c) => c.name).sort());
-    expect(lines.map((l) => l.relation).sort()).toEqual(['aboutCampaign', 'appliesTo', 'feedbackOf', 'hasContact', 'hasMonthlyAsset', 'hasTransaction', 'holds', 'ofProduct', 'suitableFor']);
+    expect(lines.map((l) => l.relation).sort()).toEqual(['aboutCampaign', 'appliesTo', 'contactableFor', 'feedbackOf', 'hasContact', 'hasMonthlyAsset', 'hasTransaction', 'holds', 'ofProduct', 'suitableFor']);
     expect(trees.map((t) => t.rows.map((r) => [r.name, r.depth]).slice(0, 4))).toEqual([
       [['DemandDeposit', 0], ['TimeDeposit', 0], ['LumpSumDeposit', 1], ['InstallmentDeposit', 1]], [['WealthCampaign', 0], ['PensionCampaign', 1], ['FundCampaign', 1], ['DepositCampaign', 0]],
     ]);

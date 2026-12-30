@@ -312,7 +312,7 @@ function compileForms(semantics: Semantics) {
     // 只试策略的，活动口径写一条人人都满足的
     const group = form.when ?? all(is('daysSinceOpen', '>=', 0));
     const quoted = (items: Condition[]) => items.map((c) => ({ ...c, quote: '-' }));
-    if (form.unless) files[policy.definedIn] = stringify({ policy: policy.name, applies_to: 'Campaign', version: 1, subject: 'Customer', unless: form.unless });
+    if (form.unless) files[policy.definedIn] = stringify({ policy: policy.name, applies_to: 'Campaign', layer: 'contact', version: 1, subject: 'Customer', unless: form.unless });
     files[`rules/campaigns/form${i}.yaml`] = stringify({
       rule: `R-${i}`, campaign: `Form${i}`, version: 1, effective: { from: AS_OF, to: AS_OF }, subject: 'Customer',
       when: 'all' in group ? { all: quoted(group.all) } : { any: quoted(group.any) }, source: { doc: '-', section: '-' },
@@ -352,22 +352,22 @@ afterAll(async () => {
 /** 均匀取 n 个左右。 */
 const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(ids.length / n) === 0);
 
-/** 规则、独立查询、证据查询，三条路都和手写 SQL 比。返回满足和不满足的各有多少人。 */
+/** 规则、独立查询、证据查询，三条路都和手写 SQL 比。比的是能联系的：策略都写成那一层，活动自己的口径也在里面。返回满足和不满足的各有多少人。 */
 async function reconcile(name: string, sql: string): Promise<[inside: number, outside: number]> {
   const { rows } = await db.query<{ customer_id: string; expected: boolean }>(`SELECT customer_id, coalesce(${sql}, false) AS expected FROM customer c ORDER BY customer_id`);
   const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
-  expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :suitableFor :${name} }`), inside, '规则');
+  expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :contactableFor :${name} }`), inside, '规则');
   expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');
   const sampled = [...sample(inside, 10), ...sample(outside, 10)];
-  const suitable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).suitable);
-  expectSameCustomers(sampled.filter((_, i) => suitable[i]), sample(inside, 10), '证据查询');
+  const contactable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).contactable);
+  expectSameCustomers(sampled.filter((_, i) => contactable[i]), sample(inside, 10), '证据查询');
   return [inside.length, outside.length];
 }
 
 test.each(FORMS.map(([readback, form, sql], i) => ({ readback, form, sql, name: `Form${i}` })))(
   '$readback', async ({ readback, form, sql, name }) => {
     const manifest = run.campaigns.find((c) => c.campaign === name)!;
-    expect(manifest.conditions.filter((c) => form.when || c.layer === 'policy').map((c) => c.text).join('；')).toBe(readback);
+    expect(manifest.conditions.filter((c) => form.when || c.layer === 'contact').map((c) => c.text).join('；')).toBe(readback);
     // 人人满足或者没人满足的用例，什么也对不出来
     for (const customers of await reconcile(name, sql)) expect(customers).toBeGreaterThan(0);
   },

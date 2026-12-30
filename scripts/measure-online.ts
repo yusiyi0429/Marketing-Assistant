@@ -1,7 +1,7 @@
 // 量在线评估和证据查询的耗时，依次发出，不并发。用法：pnpm online:measure [--samples 500]
 import { parseArgs } from 'node:util';
 import { connect } from '../src/db/client.ts';
-import { evidence, recommend, suitableCampaigns } from '../src/engine/evaluate.ts';
+import { campaignsFor, evidence, recommend } from '../src/engine/evaluate.ts';
 import { activeRun } from '../src/engine/release.ts';
 
 const { values } = parseArgs({ options: { samples: { type: 'string', default: '500' } } });
@@ -25,7 +25,7 @@ try {
     return { 内容: name, 次数: times.length, 中位毫秒: at(0.5), '95 分位毫秒': at(0.95), 最大毫秒: at(1) };
   };
   console.table([
-    await measure('在线评估：一位客户适合哪些活动', (id) => suitableCampaigns(run, id)),
+    await measure('在线评估：一位客户能联系哪些活动', (id) => campaignsFor(run, id, 'contactableFor')),
     await measure('证据查询：一位客户、一个活动', (id, i) => evidence(run, id, run.campaigns[i % run.campaigns.length]!.campaign)),
     await measure('推荐：评估、排序、前 3 个的证据', (id) => recommend(client, id)),
   ]);

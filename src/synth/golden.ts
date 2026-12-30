@@ -20,7 +20,7 @@ export type GoldenCustomer = {
   contacts: Contact[];
   txns: Txn[];
   assets: MonthlyAsset[];
-  /** 这位客户适合的全部活动，一个不多一个不少。 */
+  /** 这位客户能联系的全部活动，也就是适合和能联系两层都过的，一个不多一个不少。 */
   suitable: string[];
   /** 为哪个活动构造的，预期停在哪一层：适合；资格不满足；资格满足但被策略挡掉。 */
   focus?: { campaign: string; outcome: 'suitable' | 'ineligible' | 'blocked' };

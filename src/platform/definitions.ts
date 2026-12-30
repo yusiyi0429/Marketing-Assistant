@@ -5,7 +5,7 @@ import { compileActions, type Action, type Value } from '../actions/compile.ts';
 import type { Definition, FunctionCall, Ontology, OntologyClass, Usage } from '../api.ts';
 import { compileRules, type Compiled } from '../rules/compile.ts';
 import { callsIn } from '../rules/functions.ts';
-import { topLevel, type ManifestCampaign } from '../rules/generate.ts';
+import { INFERRED, topLevel, type ManifestCampaign } from '../rules/generate.ts';
 import { parseRules } from '../rules/load.ts';
 import { labelOf, readback } from '../rules/readback.ts';
 import type { Comparison, Condition, Group } from '../rules/schema.ts';
@@ -99,7 +99,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
   }
   for (const { segment, definition } of compiled.segments) note(['Customer', ...termsIn(definition)], 'segments', segment.name);
   for (const { campaign, eligibility } of compiled.campaigns) {
-    note(['Customer', ...termsIn(eligibility), 'suitableFor', ...classes.get(campaign.class)!.ancestors], 'campaigns', campaign.name);
+    note(['Customer', ...termsIn(eligibility), ...INFERRED, ...classes.get(campaign.class)!.ancestors], 'campaigns', campaign.name);
   }
   for (const { rule } of rules.policies) {
     const facts = [...JSON.stringify(rule.unless).matchAll(/"value_from":"campaign\.(\w+)"/g)].map((m) => m[1]!);
@@ -146,7 +146,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       const column = columnOf(b, inverseOf ?? name);
       if (column !== null) return `${b.table}.${column}`;
     }
-    if (name === 'suitableFor') return '由规则推出';
+    if (INFERRED.some((relation) => relation === name)) return '由规则推出';
     return ['Campaign', 'Policy'].includes(domain!) ? 'ontology/campaigns.ttl' : '没有数据';
   }
   function limitsOf(p: PropertyTerm): string[] {

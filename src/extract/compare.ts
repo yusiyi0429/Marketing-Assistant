@@ -1,6 +1,7 @@
 // 候选和手写的本体比：对上几条，定义哪里不同，多抽了什么，漏了什么、为什么漏。约定见实施计划第 16 节的 M7。
 // 表结构来的按绑定指向的表和列对，口径来的按写法对，都不看名字：默认的名字本来就和手写的不同。
 import { HOW } from '../platform/spread.ts';
+import { INFERRED } from '../rules/generate.ts';
 import { formatNumber } from '../rules/readback.ts';
 import type { RuleSet } from '../rules/load.ts';
 import { boundNames, columnOf } from '../semantic/bindings.ts';
@@ -237,7 +238,7 @@ export function coverageOf({ classes, properties }: Vocabulary, tables: ReturnTy
     if (missed.has(term.name)) return missed.get(term.name)!;
     if (belongsTo('Policy')) return '策略由人写，在 ontology/campaigns.ttl 里';
     if (belongsTo('Campaign')) return isClass ? '活动怎么分类由人定，写在 ontology/ 里，业务表里没有' : '活动的事实写在 ontology/campaigns.ttl 里，业务表里没有';
-    if (term.name === 'suitableFor') return '是口径推出来的结论，不是数据';
+    if (INFERRED.some((relation) => relation === term.name)) return '是口径推出来的结论，不是数据';
     return '没有绑定到表，也没有口径写到';
   }
   const terms = [...[...classes.values()].map((term) => ({ term, kind: 'class' as const })), ...[...properties.values()].map((term) => ({ term, kind: 'property' as const }))];

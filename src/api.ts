@@ -4,8 +4,8 @@
 export type Condition = {
   /** 清单里的条件编号。 */
   id: string;
-  /** 活动自己的资格，还是从活动类继承来的策略。 */
-  layer: 'eligibility' | 'policy';
+  /** 活动自己的资格，还是从活动类继承来的策略。contact 是只在主动联系时才看的策略。 */
+  layer: 'eligibility' | 'policy' | 'contact';
   /** 中文回读。 */
   text: string;
   status: 'met' | 'not_met' | 'no_data';

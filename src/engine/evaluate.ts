@@ -1,9 +1,9 @@
-// 在线评估：一位客户现在适合哪些活动，每个条件的实际值是多少。约定见实施计划第 8.4、9.3 节。
+// 在线评估：一位客户现在适合哪些活动，能为哪些活动联系，每个条件的实际值是多少。约定见实施计划第 8.4、9.3 节。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { DATA_NS } from '../config.ts';
-import type { ManifestCondition } from '../rules/generate.ts';
+import { relationIn, type Inferred, type ManifestCondition } from '../rules/generate.ts';
 import { CUSTOMER_ID } from '../rules/render.ts';
 import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { select, shorten } from '../sparql.ts';
@@ -17,7 +17,15 @@ export type CheckedCondition = Omit<ManifestCondition, 'judgement' | 'quote'> & 
   /** 展示值，例如“57 周岁”。缺数据时为空。 */
   shown: string | null;
 };
-export type Explanation = { campaign: string; label: string; suitable: boolean; conditions: CheckedCondition[] };
+export type Explanation = {
+  campaign: string;
+  label: string;
+  /** 适合：除了能联系那一层，都满足。 */
+  suitable: boolean;
+  /** 能联系：两层都满足。 */
+  contactable: boolean;
+  conditions: CheckedCondition[];
+};
 export type Recommendation = {
   asOf: string;
   release: number;
@@ -34,9 +42,9 @@ function assertCustomerId(customerId: string): string {
   return customerId;
 }
 
-/** 这位客户适合的全部活动，没有排序。客户不存在时是空的，存不存在要另查。 */
-export async function suitableCampaigns(run: ActiveRun, customerId: string): Promise<string[]> {
-  const rows = await select(run.endpoint, `SELECT ?k WHERE { <${DATA_NS}customer/${assertCustomerId(customerId)}> :suitableFor ?k }`);
+/** 这位客户适合的，或者能联系的全部活动，没有排序。客户不存在时是空的，存不存在要另查。 */
+export async function campaignsFor(run: ActiveRun, customerId: string, relation: Inferred): Promise<string[]> {
+  const rows = await select(run.endpoint, `SELECT ?k WHERE { <${DATA_NS}customer/${assertCustomerId(customerId)}> :${relationIn(run.campaigns, relation)} ?k }`);
   return rows.map((r) => shorten(r.k!));
 }
 
@@ -56,12 +64,13 @@ export async function evidence(run: ActiveRun, customerId: string, campaign: str
       source: `${c.rule} 第 ${c.version} 版`, status: 'not_met', shown: `基准日 ${run.asOf}`,
     });
   }
-  return { campaign, label: c.label, suitable: conditions.every((k) => k.status === 'met'), conditions };
+  const failed = conditions.filter((k) => k.status !== 'met');
+  return { campaign, label: c.label, suitable: failed.every((k) => k.layer === 'contact'), contactable: failed.length === 0, conditions };
 }
 
-/** 规则判定适合的，排序后取前 N 个，其余的说明为什么不推。 */
+/** 规则判定能联系的，排序后取前 N 个，其余的说明为什么不推。 */
 export async function ranking(run: ActiveRun, customerId: string, topN: number) {
-  const names = await suitableCampaigns(run, customerId);
+  const names = await campaignsFor(run, customerId, 'contactableFor');
   return rank(run.campaigns.filter((c) => names.includes(c.campaign)), topN);
 }
 
@@ -69,8 +78,8 @@ export async function ranking(run: ActiveRun, customerId: string, topN: number) 
 export async function recommendation(run: ActiveRun, customerId: string, topN: number): Promise<Recommendation> {
   const { chosen, suppressed } = await ranking(run, customerId, topN);
   const items = await Promise.all(chosen.map((c) => evidence(run, customerId, c.campaign)));
-  const contradicted = items.find((i) => !i.suitable);
-  if (contradicted) throw new Error(`规则判定客户 ${customerId} 适合 ${contradicted.campaign}，证据却不满足`);
+  const contradicted = items.find((i) => !i.contactable);
+  if (contradicted) throw new Error(`规则判定能为 ${contradicted.campaign} 联系客户 ${customerId}，证据却不满足`);
   return { asOf: run.asOf, release: run.releaseId, items: items.map((item, i) => ({ rank: i + 1, ...item })), suppressed };
 }
 

@@ -3,22 +3,22 @@
 exports[`20 个活动的中文回读 1`] = `
 "R-16 财富客户专属理财
   R-16.1 属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）
+  WealthSuitabilityPolicy.1 风险等级不低于 3 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 3 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-25 账单分期优惠
   R-25.1 持有信用卡
   R-25.2 近 30 天内信用卡消费的交易金额合计不低于 5,000 元
-  CardContactPolicy.1 年龄不低于 18 周岁
-  CardContactPolicy.2 年龄不高于 60 周岁
-  CardContactPolicy.3 近 30 天内电话触达少于 2 次
+  CardSuitabilityPolicy.1 年龄不低于 18 周岁
+  CardSuitabilityPolicy.2 年龄不高于 60 周岁
+  CardContactPolicy.1 近 30 天内电话触达少于 2 次
   MarketingOptOutPolicy.1 未谢绝营销
 R-26 信用卡消费唤醒
   R-26.1 持有信用卡
   R-26.2 近 90 天内信用卡消费为 0 笔
-  CardContactPolicy.1 年龄不低于 18 周岁
-  CardContactPolicy.2 年龄不高于 60 周岁
-  CardContactPolicy.3 近 30 天内电话触达少于 2 次
+  CardSuitabilityPolicy.1 年龄不低于 18 周岁
+  CardSuitabilityPolicy.2 年龄不高于 60 周岁
+  CardContactPolicy.1 近 30 天内电话触达少于 2 次
   MarketingOptOutPolicy.1 未谢绝营销
 R-31 睡眠客户唤醒
   R-31.1 开户天数不低于 365 天
@@ -27,34 +27,34 @@ R-31 睡眠客户唤醒
 R-24 首卡礼遇
   R-24.1 未持有信用卡
   R-24.2 属于代发工资客户（近 60 天内有代发工资入账）
-  CardContactPolicy.1 年龄不低于 18 周岁
-  CardContactPolicy.2 年龄不高于 60 周岁
-  CardContactPolicy.3 近 30 天内电话触达少于 2 次
+  CardSuitabilityPolicy.1 年龄不低于 18 周岁
+  CardSuitabilityPolicy.2 年龄不高于 60 周岁
+  CardContactPolicy.1 近 30 天内电话触达少于 2 次
   MarketingOptOutPolicy.1 未谢绝营销
 R-28 高频消费返现
   R-28.1 近 30 天内信用卡消费不少于 5 笔
-  CardContactPolicy.1 年龄不低于 18 周岁
-  CardContactPolicy.2 年龄不高于 60 周岁
-  CardContactPolicy.3 近 30 天内电话触达少于 2 次
+  CardSuitabilityPolicy.1 年龄不低于 18 周岁
+  CardSuitabilityPolicy.2 年龄不高于 60 周岁
+  CardContactPolicy.1 近 30 天内电话触达少于 2 次
   MarketingOptOutPolicy.1 未谢绝营销
 R-17 基金定投启航
   R-17.1 年龄在 25 至 45 周岁之间
   R-17.2 未持有基金
+  WealthSuitabilityPolicy.1 风险等级不低于 3 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 3 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-18 基金加仓季
   R-18.1 持有基金
   R-18.2 近 90 天内没有基金申购
+  WealthSuitabilityPolicy.1 风险等级不低于 3 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 3 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-14 活期闲钱理财
   R-14.1 活期存款的持有金额合计不低于 100,000 元
   R-14.2 未持有理财产品
+  WealthSuitabilityPolicy.1 风险等级不低于 2 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 2 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-19 大额存单专享
   R-19.1 活期存款的持有金额合计不低于 200,000 元
   DepositContactPolicy.1 近 30 天内电话触达少于 3 次
@@ -76,21 +76,21 @@ R-21 代发客户定存加息
 R-13 个人养老金开户礼
   R-13.1 年龄在 30 至 59 周岁之间
   R-13.2 属于代发工资客户（近 60 天内有代发工资入账）
+  WealthSuitabilityPolicy.1 风险等级不低于 2 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 2 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-12 养老理财体验周
   R-12.1 年龄不低于 55 周岁
   R-12.2 属于临期定存客户（持有 0 至 30 天内到期的定期存款）
+  WealthSuitabilityPolicy.1 风险等级不低于 2 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 2 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次
 R-27 白金卡升级
   R-27.1 持有信用卡
   R-27.2 属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）
-  CardContactPolicy.1 年龄不低于 18 周岁
-  CardContactPolicy.2 年龄不高于 60 周岁
-  CardContactPolicy.3 近 30 天内电话触达少于 2 次
+  CardSuitabilityPolicy.1 年龄不低于 18 周岁
+  CardSuitabilityPolicy.2 年龄不高于 60 周岁
+  CardContactPolicy.1 近 30 天内电话触达少于 2 次
   MarketingOptOutPolicy.1 未谢绝营销
 R-23 长辈存款关怀
   R-23.1 年龄不低于 60 周岁，或风险等级为 1 级
@@ -106,7 +106,7 @@ R-30 财富体检
   MarketingOptOutPolicy.1 未谢绝营销
 R-15 理财到期续接
   R-15.1 持有 0 至 15 天内到期的理财产品
+  WealthSuitabilityPolicy.1 风险等级不低于 2 级
   MarketingOptOutPolicy.1 未谢绝营销
-  WealthContactPolicy.1 风险等级不低于 2 级
-  WealthContactPolicy.2 近 30 天内电话触达少于 2 次"
+  WealthContactPolicy.1 近 30 天内电话触达少于 2 次"
 `;

@@ -147,7 +147,7 @@ function CampaignDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
       {term.definition && <Origin source={term.definition.file} definition={term.definition} />}
       <Part title={own[0]?.source ?? '条件'}><Points>{own.map(({ text, quote }) => <Point key={text} text={text}>{quote && `原文：${quote}`}</Point>)}</Points></Part>
       {policies.map((p) => {
-        const from = conditions.filter((c) => c.layer === 'policy' && c.source.startsWith(`${p.definition?.file} `));
+        const from = conditions.filter((c) => c.layer !== 'eligibility' && c.source.startsWith(`${p.definition?.file} `));
         return <Part key={p.name} title={<a href={termAt(p.name)} className={`inline-flex items-center gap-1 rounded-full hover:text-foreground ${FOCUS}`}>{p.label}<ChevronRight className="size-3" /></a>}><Points>{from.map(({ text }) => <Point key={text} text={text} />)}</Points></Part>;
       })}
     </>

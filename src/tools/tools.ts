@@ -5,8 +5,8 @@ import type { Pool } from 'pg';
 import * as z from 'zod';
 import type { Action } from '../actions/compile.ts';
 import { propose, schemaOf, submissions, submit } from '../actions/submit.ts';
-import type { Proposal, Recommendations, Results, Submission } from '../api.ts';
-import { evidence, onRelease, ranking, recommendation, TOP_N, type OnRelease } from '../engine/evaluate.ts';
+import type { Explained, Proposal, Recommendations, Results, Submission } from '../api.ts';
+import { evidence, onRelease, ranking, recommendation, TOP_N, type Explanation, type OnRelease } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
 import { Rejected } from '../rejected.ts';
 import type { Session } from '../session.ts';
@@ -33,6 +33,14 @@ export async function cardOf(release: Release, customerId: string, topN: number)
   };
 }
 
+/**
+ * 引擎分得出适合和能联系，这里先不分：suitable 仍然是两层都过，能联系那一层的条件也写成 policy，模型和页面拿到的和分层之前一样。
+ * 按客户来问和主动联系分开说，等 M8 第 3、4 步。
+ */
+const explained = ({ campaign, label, contactable, conditions }: Explanation): Explained => ({
+  campaign, label, suitable: contactable, conditions: conditions.map((c) => ({ ...c, layer: c.layer === 'eligibility' ? 'eligibility' : 'policy' })),
+});
+
 /** 活动名是枚举，取自正在运行的发布。 */
 function toolsFor(campaigns: string[]) {
   const campaign = z.enum(campaigns).describe('活动的英文名');
@@ -56,7 +64,7 @@ function toolsFor(campaigns: string[]) {
     explain: tool({
       description: '某个活动的每个条件，这位客户满不满足，实际值是多少，出处在哪里',
       args: z.strictObject({ campaign }),
-      run: async ({ campaign: name }, { session, run }): Promise<Results['explain']> => evidence(run, session.customerId, name),
+      run: async ({ campaign: name }, { session, run }): Promise<Results['explain']> => explained(await evidence(run, session.customerId, name)),
     }),
 
     why_not: tool({
@@ -64,7 +72,7 @@ function toolsFor(campaigns: string[]) {
       args: z.strictObject({ campaign }),
       run: async ({ campaign: name }, context): Promise<Results['why_not']> => {
         const { session, run } = context;
-        const { label, suitable, conditions } = await evidence(run, session.customerId, name);
+        const { label, suitable, conditions } = explained(await evidence(run, session.customerId, name));
         const held = suitable ? (await ranking(run, session.customerId, TOP_N)).suppressed.find((s) => s.campaign === name) : undefined;
         return {
           campaign: name, label, suitable, failed: conditions.filter((c) => c.status !== 'met'),

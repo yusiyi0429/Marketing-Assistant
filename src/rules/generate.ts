@@ -26,7 +26,8 @@ export type Judgement = Leaf | { all: Judgement[] } | { any: Judgement[] };
 export type ManifestCondition = {
   /** 口径编号或策略名，加上是第几条。 */
   id: string;
-  layer: 'eligibility' | 'policy';
+  /** 活动自己的资格；适合那一层的策略；能联系那一层的策略。以前的发布没有写明是哪一层，都是 policy。 */
+  layer: 'eligibility' | 'policy' | 'contact';
   /** 中文回读。 */
   text: string;
   source: string;
@@ -47,9 +48,17 @@ export type ManifestCampaign = {
 };
 export type Generated = {
   campaigns: ManifestCampaign[];
-  /** 文件名到内容：rules.toml、<活动>.match.rq、<活动>.evidence.rq。 */
+  /** 文件名到内容：rules.toml、<活动>.suitable.rq、<活动>.match.rq、<活动>.evidence.rq。 */
   files: Record<string, string>;
 };
+
+/** 由规则推出的两个关系：适合；能联系，也就是两层都过。 */
+export const INFERRED = ['suitableFor', 'contactableFor'] as const;
+export type Inferred = (typeof INFERRED)[number];
+
+const isLayered = (campaigns: Pick<ManifestCampaign, 'conditions'>[]) => campaigns.some((c) => c.conditions.some((k) => k.layer === 'contact'));
+/** 这个发布里该问哪个关系。没有分层的，全部策略都算在 suitableFor 里，两层是一回事，也没有 contactableFor 的规则。 */
+export const relationIn = (campaigns: Pick<ManifestCampaign, 'conditions'>[], relation: Inferred): Inferred => (isLayered(campaigns) ? relation : 'suitableFor');
 
 /** 名称里要是有换行，后半截会变成规则的内容，Ontop 就起不来了。 */
 const comment = (text: string) => `# ${squeeze(text)}`;
@@ -61,15 +70,22 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
   const files: Record<string, string> = {};
   const rules = compiled.segments.map((s) =>
     `${comment(s.segment.label)}\n${PREFIXES}INSERT { ?c a :${s.segment.name} . }\n${where(topLevel(s.definition), say, asOf)}`);
+  const contactable: string[] = [];
 
   const campaigns = compiled.campaigns.map((c): ManifestCampaign => {
     const { campaign, rule } = c;
     const conditions = conditionsOf(c);
     const nodes = conditions.map((k) => k.node);
+    const suitable = conditions.filter((k) => k.layer !== 'contact').map((k) => k.node);
+    const contact = conditions.filter((k) => k.layer === 'contact').map((k) => k.node);
     const inEffect = rule.effective.from <= asOf && asOf <= rule.effective.to;
     if (inEffect) {
-      rules.push(`${comment(`${rule.rule} 第 ${rule.version} 版 ${campaign.label}`)}\n${PREFIXES}INSERT { ?c :suitableFor :${campaign.name} . }\n${where(nodes, say, asOf)}`);
+      const title = `${rule.rule} 第 ${rule.version} 版 ${campaign.label}`;
+      rules.push(`${comment(title)}\n${PREFIXES}INSERT { ?c :suitableFor :${campaign.name} . }\n${where(suitable, say, asOf)}`);
+      contactable.push(`${comment(`${title}，能联系`)}\n${PREFIXES}INSERT { ?c :contactableFor :${campaign.name} . }\n${where(contact, say, asOf, `:suitableFor :${campaign.name}`)}`);
     }
+    // 两份独立查询各自把条件写全，不引用规则，才能拿来核对规则
+    files[`${campaign.name}.suitable.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(suitable.map(inline), say, asOf)}\n`;
     files[`${campaign.name}.match.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(nodes.map(inline), say, asOf)}\n`;
     const { query, judgements } = evidence(nodes.map(inline), asOf);
     files[`${campaign.name}.evidence.rq`] = query;
@@ -79,6 +95,7 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
       conditions: conditions.map(({ node, ...k }, i) => ({ ...k, text: say(node), judgement: judgements[i]! })),
     };
   });
+  if (isLayered(campaigns)) rules.push(...contactable);
   // 用单引号的多行字符串，里面的反斜杠和双引号都按原样
   files['rules.toml'] = `# 由程序生成，不手改。基准日 ${asOf}\nrules = [\n${rules.map((r) => `'''\n${r}\n'''`).join(',\n')}\n]\n`;
   return { campaigns, files };
@@ -86,21 +103,23 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
 
 export const topLevel = (node: Node): Node[] => (node.kind === 'all' ? node.items : [node]);
 
-function where(nodes: Node[], say: (node: Node) => string, asOf: string): string {
+/** among 是从哪些客户里挑，默认是全部。 */
+function where(nodes: Node[], say: (node: Node) => string, asOf: string, among = 'a :Customer'): string {
   const { clause } = renderer(asOf);
-  return `WHERE {\n  ?c a :Customer .\n${nodes.map((n) => `  ${comment(say(n))}\n  ${clause(n, '?c')}\n`).join('')}}`;
+  return `WHERE {\n  ?c ${among} .\n${nodes.map((n) => `  ${comment(say(n))}\n  ${clause(n, '?c')}\n`).join('')}}`;
 }
 
-/** 一个活动的全部条件：自己的口径在前，继承到的策略在后。 */
+/** 一个活动的全部条件：自己的口径在前，再是继承到的策略，适合的在前，能联系的在后。 */
 function conditionsOf({ rule, eligibility, policies }: CompiledCampaign) {
   const quotes = 'all' in rule.when ? rule.when.all.map((c) => c.quote!) : [rule.when.any.map((c) => c.quote!).join('；')];
+  const inherited = policies.flatMap(({ policy, layer, admission }) => topLevel(admission).map((node, i) => ({
+    id: `${policy.name}.${i + 1}`, layer: layer === 'contact' ? 'contact' as const : 'policy' as const, node, source: `${policy.definedIn} ${policy.label}`, quote: null,
+  })));
   return [
     ...topLevel(eligibility).map((node, i) => ({
       id: `${rule.rule}.${i + 1}`, layer: 'eligibility' as const, node, source: `${rule.source.doc} ${rule.source.section}`, quote: quotes[i] ?? null,
     })),
-    ...policies.flatMap(({ policy, admission }) => topLevel(admission).map((node, i) => ({
-      id: `${policy.name}.${i + 1}`, layer: 'policy' as const, node, source: `${policy.definedIn} ${policy.label}`, quote: null,
-    }))),
+    ...inherited.filter((k) => k.layer === 'policy'), ...inherited.filter((k) => k.layer === 'contact'),
   ];
 }
 

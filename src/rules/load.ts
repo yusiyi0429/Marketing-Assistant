@@ -78,9 +78,10 @@ export function parseFile<T>(
 
 /**
  * files 是路径到全文。只看 rules/ 和 functions/ 下的 .yaml，有问题就把全部问题一起抛出。
- * callsOnly 是口径里的聚合只能写成函数引用，存发布时用。以前的发布没有函数，起草的模型也不知道有函数，写着聚合一样读得进来。
+ * forRelease 是存发布时多守的两条：口径里的聚合只能写成函数引用，策略要写明属于哪一层。
+ * 以前的发布没有函数、没有分层，起草的模型也不知道有函数，一样读得进来。
  */
-export function parseRules(files: Record<string, string>, { callsOnly = false } = {}): RuleSet {
+export function parseRules(files: Record<string, string>, { forRelease = false } = {}): RuleSet {
   const problems: Problem[] = [];
   const own = (directory: string) => Object.keys(files).filter((f) => f.startsWith(`${directory}/`)).sort();
   const misplaced = (file: string, message: string) => { problems.push({ file, line: null, at: '', message }); };
@@ -112,7 +113,7 @@ export function parseRules(files: Record<string, string>, { callsOnly = false } 
     return functions.length < own('functions').length ? 'functions/ 里有没写对的，先改好' : 'functions/ 里没有算这个的，先加一个';
   }
   function rewrite(raw: unknown, report: (finding: Finding) => void): unknown {
-    for (const { path, condition } of callsOnly ? aggregatesIn(raw) : []) report({ path, message: `汇总要引用函数，${advice(condition)}` });
+    for (const { path, condition } of forRelease ? aggregatesIn(raw) : []) report({ path, message: `汇总要引用函数，${advice(condition)}` });
     return expand(raw, definitions, report);
   }
   const parse = <T>(directory: string, schema: ZodType<T>): RuleFile<T>[] =>
@@ -120,6 +121,9 @@ export function parseRules(files: Record<string, string>, { callsOnly = false } 
   const rules: RuleSet = {
     functions, campaigns: parse('campaigns', campaignRule), segments: parse('segments', segmentRule), policies: parse('policies', policyRule),
   };
+  for (const f of forRelease ? rules.policies : []) {
+    if (f.rule.layer === undefined) problems.push({ file: f.file, ...f.locate(['layer']), message: '策略要写明属于哪一层：suitability 是适合，两种情况都看；contact 是能联系，主动联系时才看' });
+  }
   if (problems.length > 0) throw new RuleProblems(problems);
   return rules;
 }

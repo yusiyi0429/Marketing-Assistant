@@ -1,6 +1,7 @@
 policy: DepositContactPolicy
 applies_to: DepositCampaign
-version: 1
+layer: contact
+version: 2
 subject: Customer
 unless:
   any:
