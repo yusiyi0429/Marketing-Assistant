@@ -47,7 +47,7 @@
 - 口径里的汇总（笔数、合计、平均）是有名字的函数，定义在 functions/，一个函数一个文件，写法见实施计划第 7.4 节。读文件时就展开（src/rules/functions.ts），后面的检查和生成不知道有函数
 - 起草流水线在 src/agents/，提示词在 prompts/draft/，模型调用只经过 src/llm/。单元测试用 src/llm/scripted.ts，不联网
 - 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
-- 助手的对话循环、出口检查、固定话术也在 src/agents/，六个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
+- 助手的对话循环、出口检查、固定话术也在 src/agents/，助手替客户填的需要由 needs-check.ts 核对，六个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
 - 主动联系的首页和名单在 src/outreach/：lists.ts 排名单，standing.ts 管规则管不到的约定、当天没接通几次和名额。推荐的先后在 src/engine/rank.ts
 - 客户来问在 src/inquiry/：fit.ts 判断一款产品能不能卖、合不合需要，products.ts 从库里取，shelf.ts 挂上正在做的活动。三样需要存在 app.session.needs，页面和助手填的是同一份
