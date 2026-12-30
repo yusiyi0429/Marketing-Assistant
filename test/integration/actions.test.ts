@@ -59,7 +59,7 @@ describe('提交', () => {
     await tools.submit(session, 'opt_out', { quote: '以后别再给我推销了' });
 
     expect(await recommended(customer)).toEqual([]);
-    expect((await explain(db, customer, 'PensionWeek', stack)).conditions.filter((c) => c.status !== 'met').map((c) => c.source)).toEqual(['rules/policies/campaign.yaml 谢绝营销的客户不触达']);
+    expect((await explain(db, customer, 'PensionWeek', stack)).conditions.filter((c) => c.status !== 'met').map((c) => c.source)).toEqual(['rules/policies/campaign.yaml 所有活动的联系限制']);
     expect(runningPid(stack.ontop)).toBe(engine);
     expect(await logged(session)).toEqual([{
       operator_id: '1002', action: 'opt_out', params: { quote: '以后别再给我推销了' }, release_id: releaseId, as_of: AS_OF, reply_seq: null,
@@ -78,12 +78,12 @@ describe('提交', () => {
 
     const [{ edits }] = await logged(session);
     const { rows } = await db.query('SELECT * FROM contact WHERE contact_id = $1', [edits[0].id]);
-    expect(rows).toEqual([{ contact_id: expect.stringMatching(/^1\d{12}$/), customer_id: customer, channel: 'phone', contact_date: AS_OF }]);
+    expect(rows).toEqual([{ contact_id: expect.stringMatching(/^1\d{12}$/), customer_id: customer, channel: 'phone', contact_date: AS_OF, connected: true }]);
     expect(edits).toEqual([{
       class: 'Contact', table: 'contact', id: rows[0].contact_id, created: true,
       set: {
         contactOf: { column: 'customer_id', from: null, to: customer }, channel: { column: 'channel', from: null, to: 'phone' },
-        contactDate: { column: 'contact_date', from: null, to: AS_OF },
+        contactDate: { column: 'contact_date', from: null, to: AS_OF }, connected: { column: 'connected', from: null, to: true },
       },
     }]);
 
@@ -98,13 +98,25 @@ describe('提交', () => {
     const { rows } = await db.query('SELECT * FROM feedback WHERE session_id = $1', [session.id]);
     expect(rows).toEqual([{
       feedback_id: expect.any(Number), customer_id: '900000121', session_id: session.id, campaign: 'PayrollTimeDeposit', rule_id: 'R-21', rule_version: 1,
-      outcome: 'callback', note: '下周再打', feedback_date: AS_OF, created_at: expect.any(Date),
+      outcome: 'callback', note: '下周再打', feedback_date: AS_OF, created_at: expect.any(Date), decline_reason: null,
     }]);
     const seen = await select(stack.ontop.endpoint, `SELECT * WHERE { ?f a :Feedback ; :feedbackOf <${DATA_NS}customer/900000121> ; :aboutCampaign ?campaign ; :outcome ?outcome ; :note ?note ;
       :feedbackDate ?date ; :inCall ?call ; :ruleId ?rule ; :ruleVersion ?version }`);
     expect(seen).toEqual([{
       f: `${DATA_NS}feedback/${rows[0].feedback_id}`, campaign: `${NS}PayrollTimeDeposit`, outcome: 'callback', note: '下周再打', date: AS_OF, call: session.id, rule: 'R-21', version: '1',
     }]);
+  });
+
+  test('婉拒了的活动不再推，别的照推；客户改成约时间，又能推了。没有提到的不改变前一条', async () => {
+    const customer = '900000011'; // 养老理财体验周和定期到期续存礼同组，前一个优先
+    expect(await recommended(customer)).toEqual(['PensionWeek']);
+    const answer = async (outcome: string) => tools.submit(await call(customer), 'log_feedback', { campaign: 'PensionWeek', outcome });
+    await answer('declined');
+    expect(await recommended(customer)).toEqual(['TimeDepositRenewal']);
+    await answer('not_mentioned');
+    expect(await recommended(customer)).toEqual(['TimeDepositRenewal']);
+    await answer('callback');
+    expect(await recommended(customer)).toEqual(['PensionWeek']);
   });
 
   test('批量圈客照改过的数据算，和上次不同时说得出中间提交过几个动作', async () => {
@@ -130,7 +142,7 @@ describe('提交', () => {
 
 describe('存发布之前，每个动作照着写一遍再撤销', () => {
   test.each([
-    ['记录没有自动编号', 'log_contact', 'create: Contact\n    set: {contactOf: $customer, channel: phone, contactDate: $today}',
+    ['记录没有自动编号', 'log_contact', 'create: Contact\n    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: true}',
       'create: Transaction\n    set: {transactionOf: $customer, txnAmount: 1, txnDate: $today, kind: transfer}', /txn_id/],
     ['会话号填了口径编号', 'log_feedback', 'inCall: $call', 'inCall: $campaign.rule', /uuid/],
     ['数字那一列放不下', 'log_feedback', 'ruleVersion: $campaign.version', 'ruleVersion: 99999999999', /integer/],

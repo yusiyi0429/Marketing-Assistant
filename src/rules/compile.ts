@@ -60,6 +60,8 @@ type Allowed = Pick<Constraint, 'oneOf' | 'min' | 'max'>;
 /** 按基准日折算的属性，往前往后最多推一千年。再远就算不出合法的日期，数据库会报错。 */
 const FARTHEST = { yearsSince: 1000, monthsSince: 12_000, daysSince: 365_000, daysUntil: 365_000 };
 
+const ONLY_IN_POLICY = 'value_from 只能用在策略里';
+const ONLY_WITH_CAMPAIGN = 'campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>';
 const UNDOCUMENTED = '只有活动口径能写 quote，这里没有可以核对的文档';
 
 /** 比较引文之前把连续的空白压成一个空格。 */
@@ -111,8 +113,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     };
     let value = c.value;
     if (c.value_from !== undefined) {
+      if (!scope.campaign) return fail('value_from', ONLY_IN_POLICY);
+      if (c.value_from === 'campaign') return fail('value_from', ONLY_WITH_CAMPAIGN);
       const name = c.value_from.slice('campaign.'.length);
-      if (!scope.campaign) return fail('value_from', 'value_from 只能用在策略里');
       if (properties.get(name)?.domain !== 'Campaign') return fail('value_from', `本体里活动没有 ${name} 这个属性`);
       const fact = (scope.campaign as Record<string, unknown>)[name] as Scalar | null | undefined;
       if (fact === null || fact === undefined) return fail('value_from', `活动 ${scope.campaign.name} 没有写 ${name}，这条策略对它生效，要用到`);
@@ -184,6 +187,18 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     return broken;
   }
 
+  /** 指向活动的属性，只能和正在判断的那个活动比。 */
+  function about(c: Comparison, property: PropertyTerm, path: Path, scope: Scope): Node {
+    const fail = (key: string, message: string): Node => {
+      report(scope.file, [...path, key], message);
+      return broken;
+    };
+    if (c.value_from !== 'campaign') return fail(c.value_from === undefined ? 'value' : 'value_from', `${property.name}（${property.label}）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign`);
+    if (!scope.campaign) return fail('value_from', ONLY_IN_POLICY);
+    if (c.op !== '=') return fail('op', '和正在判断的活动比，只能用 =');
+    return { kind: 'about', property, campaign: scope.campaign.name };
+  }
+
   function condition(c: Condition, path: Path, scope: Scope): Node {
     if ('all' in c || 'any' in c) return group(c, path, scope);
     if ('exists' in c || 'not_exists' in c) {
@@ -204,7 +219,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         return broken;
       }
       if (property.kind === 'data') return { kind: 'compare', property, ...compared(c, property.range!, allowedValues(property), path, scope) };
-      report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
+      if (property.range === 'Campaign') return about(c, property, path, scope);
+      if (c.value_from === 'campaign') report(scope.file, [...path, 'value_from'], ONLY_WITH_CAMPAIGN);
+      else report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
       return broken;
     }
     const fn = AGGREGATES.find((f) => f in c)!;

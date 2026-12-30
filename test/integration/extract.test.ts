@@ -64,7 +64,7 @@ const byOf = (table: string, column: string) => at('derived', table, column).by;
 
 test('每一列都有交代：要么抽成候选，要么说明为什么没有抽', async () => {
   const { rows } = await db.query<{ at: string }>(`SELECT table_name || '.' || column_name AS at FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name NOT IN ('report', 'log_2026') ORDER BY 1`);
+    WHERE table_schema = 'public' AND table_name <> 'log_2026' ORDER BY 1`);
   // 反方向和换算是同一列上另外加的，不重复数
   const covered = [...candidates.flatMap((c) => (c.kind === 'property' || c.kind === 'relation' ? [`${c.table}.${c.column}`] : [])), ...skipped.map((s) => `${s.table}.${s.column}`)];
   expect(covered.sort()).toEqual(rows.map((r) => r.at).sort());
@@ -81,7 +81,7 @@ test('只看 public 里的表，视图、分区、别的 schema 都不算；条�
 test('不抽的列，说得出原因', () => {
   expect(Object.fromEntries(skipped.map((s) => [`${s.table}.${s.column}`, s.reason]))).toEqual({
     'customer.customer_id': '主键，用来拼 IRI', 'doctor.doctor_id': '主键，用来拼 IRI', 'visit.visit_id': '主键，用来拼 IRI', 'empty_shelf.shelf_id': '主键，用来拼 IRI',
-    'doctor.photo': '不认识的类型 bytea', 'customer.blood_type': '取值是下级类', 'log.kind_type': '取值是下级类',
+    'doctor.photo': '不认识的类型 bytea', 'customer.blood_type': '取值是下级类', 'log.kind_type': '取值是下级类', 'report.customer_id': '在视图里，是从别的表算出来的',
   });
 });
 

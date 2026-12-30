@@ -42,12 +42,12 @@ describe('数据质量检查', () => {
   });
 
   test('拦住本体里没有的产品类名；只写到“产品”这一级也不行', () => withDirtyRows(
-    `INSERT INTO product VALUES (9001, 'GoldBar', '实物金条'), (9002, 'GoldBar', '金币'), (9003, 'Product', '未分类产品')`,
+    `INSERT INTO product (product_id, product_class, product_name, on_sale) VALUES (9001, 'GoldBar', '实物金条', true), (9002, 'GoldBar', '金币', true), (9003, 'Product', '未分类产品', true)`,
     (results) => expect(failures(results)).toEqual([['Product:class_name', 3, 'GoldBar × 2，Product × 1']]),
   ));
 
   test('拦住枚举以外的取值和超出范围的值', () => withDirtyRows(
-    `INSERT INTO customer VALUES (800000001, '1980-01-01', '2020-01-01', 9, false);
+    `INSERT INTO customer VALUES (800000001, '1980-01-01', '2020-01-01', 9, false, NULL, '1001');
      INSERT INTO contact VALUES (800000001, 800000001, 'fax', '2026-12-01');
      INSERT INTO holding VALUES (800000001, 800000001, 1, -5, NULL)`,
     (results) => expect(failures(results).sort()).toEqual([

@@ -143,12 +143,13 @@ function compileDraft({ campaign: c }: Draft, drafted: NonNullable<Draft['rule']
   // 活动类写错的已经报过，先按最上层的类往下查，口径里的问题好一次报全
   const cls = campaignClasses(base).includes(c.class) ? c.class : 'Campaign';
   const definedIn = ruleFileOf(doc);
-  // 改版时名字、编号、排序沿用原来的，版本加一
+  // 改版时名字、编号、排序沿用原来的，版本加一。卖哪几款、名额、同一通不讲哪类也沿用，模型不抽这几样
   const existing = existingCampaign(doc, base);
   const released = existing && base.campaigns.find((k) => k.campaign === existing.name)!;
   const facts: CampaignFacts = {
     name: existing?.name ?? c.name, label: c.label, class: cls, minRiskLevel: c.minRiskLevel, benefit: c.benefit, mandatoryDisclosure: c.mandatoryDisclosure,
-    priority: existing?.priority ?? null, exclusiveGroup: existing?.exclusiveGroup ?? null, validFrom: c.validFrom, validTo: c.validTo, definedIn,
+    priority: existing?.priority ?? null, exclusiveGroup: existing?.exclusiveGroup ?? null,
+    sells: existing?.sells ?? [], quota: existing?.quota ?? null, notAlongside: existing?.notAlongside ?? [], validFrom: c.validFrom, validTo: c.validTo, definedIn,
   };
   const rule: CampaignRule = {
     rule: released?.rule ?? `R-${Math.max(...base.campaigns.map((k) => Number(k.rule.slice(2)))) + 1}`,

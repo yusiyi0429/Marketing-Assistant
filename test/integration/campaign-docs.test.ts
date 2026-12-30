@@ -4,6 +4,8 @@ import { basename, join } from 'node:path';
 import { beforeAll, expect, test } from 'vitest';
 import { ROOT } from '../../src/config.ts';
 import { loadCampaigns, type Campaign } from '../../src/semantic/campaigns.ts';
+import { loadVocabulary } from '../../src/semantic/vocabulary.ts';
+import { PRODUCTS } from '../../src/synth/products.ts';
 
 const DOCS = join(ROOT, 'campaign_docs');
 let campaigns: Campaign[];
@@ -27,5 +29,27 @@ test('五节齐全；名称、起止日期、权益、必须披露语、最低�
       expect(text, c.name).toContain(fact);
     }
     if (c.minRiskLevel !== null) expect(text, c.name).toMatch(new RegExp(`${c.minRiskLevel} 级`));
+  }
+});
+
+test('卖哪几款、名额、同一通不讲哪类活动，文档和活动事实一致', async () => {
+  const { classes } = await loadVocabulary();
+  for (const c of campaigns) {
+    const text = readFileSync(join(DOCS, docName(c)), 'utf8');
+    expect(PRODUCTS.map((p) => p.name).filter((name) => text.includes(name)).sort(), c.name).toEqual(c.sells);
+    expect(text.match(/名额 ([\d,]+) 个/)?.[1] ?? null, c.name).toBe(c.quota?.toLocaleString('en-US') ?? null);
+    const apart = text.match(/([^，。]*)不和本活动放在同一次通话里讲/)?.[1]!.split('、') ?? [];
+    expect(apart.sort(), c.name).toEqual(c.notAlongside.map((cls) => classes.get(cls)!.label).sort());
+  }
+});
+
+test('活动卖的产品，目录里都有，都在售，等级不超过活动的最低风险等级', () => {
+  expect(campaigns.filter((c) => c.sells.length > 0)).toHaveLength(12);
+  for (const c of campaigns) {
+    for (const name of c.sells) {
+      const product = PRODUCTS.find((p) => p.name === name);
+      expect(product, `${c.name} ${name}`).toMatchObject({ onSale: true });
+      expect(product!.riskLevel ?? 0, `${c.name} ${name}`).toBeLessThanOrEqual(c.minRiskLevel ?? 0);
+    }
   }
 });

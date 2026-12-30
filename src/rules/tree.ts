@@ -27,6 +27,8 @@ export type Node =
   | { kind: 'all' | 'any'; items: Node[] }
   | Compare
   | { kind: 'class'; property: PropertyTerm; class: ClassTerm }
+  /** 记录说的是正在判断的那个活动，例如对它的答复。 */
+  | { kind: 'about'; property: PropertyTerm; campaign: string }
   | { kind: 'member'; negated: boolean; segment: ClassTerm; definition: Node }
   | Exists
   | Aggregated;
@@ -62,8 +64,9 @@ function invert(node: Node, keepMissing: boolean): Node {
     case 'member':
       return { ...node, negated: !node.negated };
     case 'class':
-      // 客户身上没有指向别的对象的单值属性，这种条件只会出现在 where 里，而 where 从不取反
-      throw new Error(`还不支持把 {path: ${node.property.name}, is_a: ${node.class.name}} 取反`);
+    case 'about':
+      // 客户身上没有能写进条件的、指向别的对象的单值属性，这两种条件只会出现在 where 里，而 where 从不取反
+      throw new Error(`还不支持把 ${node.property.name}（${node.property.label}）上的条件取反`);
   }
 }
 

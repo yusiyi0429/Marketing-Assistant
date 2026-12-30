@@ -1,18 +1,18 @@
-// 一通来电。坐席和客户都只在这里进来一次，之后的请求、工具和模型都只认会话号，见实施计划第 10.2 节。
+// 一次谈话。客户经理和客户都只在这里进来一次，之后的请求、工具和模型都只认会话号，见实施计划第 10.2 节。
 import type { Pool } from 'pg';
 import * as z from 'zod';
 import type { Operator } from './api.ts';
 import { Rejected } from './rejected.ts';
 
-/** operatorId 是接这通来电的坐席。2026-12-30 以前的来电没有记，是空的。 */
+/** operatorId 是客户经理的工号。2026-12-30 以前的来电没有记，是空的。 */
 export type Session = { id: string; customerId: string; operatorId: string | null };
 const COLUMNS = 'session_id AS id, customer_id AS "customerId", operator_id AS "operatorId"';
 
-/** 坐席名单。 */
+/** 可以签入的客户经理。 */
 export const operators = async (pool: Pool): Promise<Operator[]> =>
-  (await pool.query<Operator>('SELECT operator_id AS id, name FROM app.operator ORDER BY operator_id')).rows;
+  (await pool.query<Operator>('SELECT manager_id AS id, manager_name AS name FROM manager ORDER BY manager_id')).rows;
 
-/** 核对坐席和客户都存在，建一个会话。 */
+/** 核对客户经理和客户都存在，建一个会话。 */
 export async function openSession(pool: Pool, customerId: string, operatorId: string): Promise<Session> {
   if (!/^\d{1,18}$/.test(customerId)) throw new Rejected(400, '客户号是 1 到 18 位数字');
   if (!(await operators(pool)).some((o) => o.id === operatorId)) throw new Rejected(400, '没有这个工号，请重新签入');

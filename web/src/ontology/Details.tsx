@@ -123,6 +123,11 @@ function RelationDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
   );
 }
 
+/** 策略管哪一种情况。 */
+const Layer = ({ layer }: OntologyPolicy) => (
+  <Badge variant="outline" className="h-6 px-2.5">{layer === null ? '两种情况都拦' : layer === 'contact' ? '能联系' : '适合'}</Badge>
+);
+
 function PolicyDetails({ ontology, term }: { ontology: Ontology; term: OntologyPolicy }) {
   const { appliesTo, conditions, campaigns } = term;
   return (
@@ -130,6 +135,7 @@ function PolicyDetails({ ontology, term }: { ontology: Ontology; term: OntologyP
       <Heading ontology={ontology} trail={['Policy']} term={term} side="策略" />
       {term.definition && <Origin source={term.definition.file} definition={term.definition} />}
       <Part title="适用的活动类"><p className="mt-2.5"><Tag href={termAt(appliesTo)}>{labelIn(ontology, appliesTo)}</Tag></p></Part>
+      <Part title="属于哪一层"><p className="mt-2.5"><Layer {...term} /></p></Part>
       <Part title="条件"><Points>{conditions.map((text) => <Point key={text} text={text} />)}</Points></Part>
       <Part title={`管着 ${campaigns.length} 个活动`}><p className="mt-2.5 flex flex-wrap gap-1.5">{campaigns.map((name) => <Tag key={name} href={termAt(name)}>{labelIn(ontology, name)}</Tag>)}</p></Part>
     </>
@@ -148,7 +154,8 @@ function CampaignDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
       <Part title={own[0]?.source ?? '条件'}><Points>{own.map(({ text, quote }) => <Point key={text} text={text}>{quote && `原文：${quote}`}</Point>)}</Points></Part>
       {policies.map((p) => {
         const from = conditions.filter((c) => c.layer !== 'eligibility' && c.source.startsWith(`${p.definition?.file} `));
-        return <Part key={p.name} title={<a href={termAt(p.name)} className={`inline-flex items-center gap-1 rounded-full hover:text-foreground ${FOCUS}`}>{p.label}<ChevronRight className="size-3" /></a>}><Points>{from.map(({ text }) => <Point key={text} text={text} />)}</Points></Part>;
+        const title = <span className="flex flex-wrap items-center justify-between gap-2"><a href={termAt(p.name)} className={`inline-flex items-center gap-1 rounded-full hover:text-foreground ${FOCUS}`}>{p.label}<ChevronRight className="size-3" /></a><Layer {...p} /></span>;
+        return <Part key={p.name} title={title}><Points>{from.map(({ text }) => <Point key={text} text={text} />)}</Points></Part>;
       })}
     </>
   );

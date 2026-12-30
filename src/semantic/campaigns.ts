@@ -14,6 +14,12 @@ export type Campaign = {
   mandatoryDisclosure: string | null;
   priority: number;
   exclusiveGroup: string | null;
+  /** 卖哪几款产品，写的是产品名称。空的不卖产品。 */
+  sells: string[];
+  /** 全行一共多少个名额。没有写的不限。 */
+  quota: number | null;
+  /** 同一通不讲哪几类活动。 */
+  notAlongside: string[];
   validFrom: string;
   /** 含当天。 */
   validTo: string;
@@ -39,16 +45,19 @@ export async function loadCampaigns(endpoint = FUSEKI_SPARQL): Promise<Campaign[
   ]);
   const policyByName = new Map(policies.map((p) => [p.name, p]));
   return campaigns.map((r) => {
-    const minRiskLevel = r.optional('minRiskLevel');
+    const number = (property: string) => { const value = r.optional(property); return value === null ? null : Number(value); };
     return {
       name: r.name,
       label: r.required('rdfs:label'),
       class: r.required('rdf:type'),
-      minRiskLevel: minRiskLevel === null ? null : Number(minRiskLevel),
+      minRiskLevel: number('minRiskLevel'),
       benefit: r.required('benefit'),
       mandatoryDisclosure: r.optional('mandatoryDisclosure'),
       priority: Number(r.required('priority')),
       exclusiveGroup: r.optional('exclusiveGroup'),
+      sells: r.all('sells'),
+      quota: number('quota'),
+      notAlongside: r.all('notAlongside'),
       validFrom: r.required('validFrom'),
       validTo: r.required('validTo'),
       definedIn: r.required('definedIn'),

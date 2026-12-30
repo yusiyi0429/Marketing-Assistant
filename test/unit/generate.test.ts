@@ -31,6 +31,10 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
         ?c a :NearMaturityTimeDepositCustomer .
         # 风险等级不低于 2 级
         ?c :riskLevel ?riskLevel . FILTER(?riskLevel >= 2)
+        # 距测评年数低于 1 年
+        ?c :assessmentDate ?assessmentDate . FILTER(?assessmentDate > "2025-12-28"^^xsd:date)
+        # 年龄不低于 18 周岁
+        ?c :birthDate ?birthDate . FILTER(?birthDate <= "2008-12-28"^^xsd:date)
       }
 
       # R-12 第 1 版 养老理财体验周，能联系
@@ -41,8 +45,12 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
         ?c :suitableFor :PensionWeek .
         # 未谢绝营销
         ?c :marketingOptOut ?marketingOptOut . FILTER(?marketingOptOut = false)
-        # 近 30 天内电话触达少于 2 次
-        OPTIONAL { SELECT ?c (COUNT(?contact1) AS ?count2) WHERE { ?contact1 :contactOf ?c . ?contact1 :channel ?contact1_channel . FILTER(?contact1_channel = "phone") ?contact1 :contactDate ?contact1_contactDate . FILTER(?contact1_contactDate > "2026-11-28"^^xsd:date) } GROUP BY ?c } FILTER(COALESCE(?count2, 0) < 2)
+        # 近 90 天内没有对这个活动的采纳或婉拒
+        FILTER NOT EXISTS { ?answer1 :answerOf ?c . ?answer1 :answerAbout :PensionWeek . ?answer1 :answer ?answer1_answer . FILTER(?answer1_answer IN ("accepted", "declined")) ?answer1 :answerDate ?answer1_answerDate . FILTER(?answer1_answerDate > "2026-09-29"^^xsd:date) }
+        # 年龄不低于 18 周岁
+        ?c :birthDate ?birthDate . FILTER(?birthDate <= "2008-12-28"^^xsd:date)
+        # 近 30 天内接通的电话触达少于 2 次
+        OPTIONAL { SELECT ?c (COUNT(?contact2) AS ?count3) WHERE { ?contact2 :contactOf ?c . ?contact2 :channel ?contact2_channel . FILTER(?contact2_channel = "phone") ?contact2 :connected ?contact2_connected . FILTER(?contact2_connected = true) ?contact2 :contactDate ?contact2_contactDate . FILTER(?contact2_contactDate > "2026-11-28"^^xsd:date) } GROUP BY ?c } FILTER(COALESCE(?count3, 0) < 2)
       }
       "
     `);
@@ -50,13 +58,15 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
   test('证据查询', () => expect(files['PensionWeek.evidence.rq']).toMatchInlineSnapshot(`
     "PREFIX : <https://example.org/bank-marketing#>
     PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-    SELECT ?birthDate ?count2 ?value2 ?riskLevel ?marketingOptOut ?count4 WHERE {
+    SELECT ?birthDate ?count2 ?value2 ?riskLevel ?assessmentDate ?marketingOptOut ?count4 ?value4 ?count6 WHERE {
       VALUES ?c { <https://example.org/bank-marketing/customer/{customer_id}> }
       OPTIONAL { ?c :birthDate ?birthDate }
       { SELECT (COUNT(?holding1_maturityDate) AS ?count2) (MIN(?holding1_maturityDate) AS ?value2) WHERE { ?holding1 :heldBy <https://example.org/bank-marketing/customer/{customer_id}> . ?holding1 :ofProduct ?holding1_ofProduct . ?holding1_ofProduct a :TimeDeposit . ?holding1 :maturityDate ?holding1_maturityDate . FILTER(?holding1_maturityDate >= "2026-12-28"^^xsd:date && ?holding1_maturityDate <= "2027-01-27"^^xsd:date) } }
       OPTIONAL { ?c :riskLevel ?riskLevel }
+      OPTIONAL { ?c :assessmentDate ?assessmentDate }
       OPTIONAL { ?c :marketingOptOut ?marketingOptOut }
-      { SELECT (COUNT(?contact3) AS ?count4) WHERE { ?contact3 :contactOf <https://example.org/bank-marketing/customer/{customer_id}> . ?contact3 :channel ?contact3_channel . FILTER(?contact3_channel = "phone") ?contact3 :contactDate ?contact3_contactDate . FILTER(?contact3_contactDate > "2026-11-28"^^xsd:date) } }
+      { SELECT (COUNT(?answer3_answerDate) AS ?count4) (MAX(?answer3_answerDate) AS ?value4) WHERE { ?answer3 :answerOf <https://example.org/bank-marketing/customer/{customer_id}> . ?answer3 :answerAbout :PensionWeek . ?answer3 :answer ?answer3_answer . FILTER(?answer3_answer IN ("accepted", "declined")) ?answer3 :answerDate ?answer3_answerDate . FILTER(?answer3_answerDate > "2026-09-29"^^xsd:date) } }
+      { SELECT (COUNT(?contact5) AS ?count6) WHERE { ?contact5 :contactOf <https://example.org/bank-marketing/customer/{customer_id}> . ?contact5 :channel ?contact5_channel . FILTER(?contact5_channel = "phone") ?contact5 :connected ?contact5_connected . FILTER(?contact5_connected = true) ?contact5 :contactDate ?contact5_contactDate . FILTER(?contact5_contactDate > "2026-11-28"^^xsd:date) } }
     }
     "
   `));

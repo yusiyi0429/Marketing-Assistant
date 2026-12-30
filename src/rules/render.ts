@@ -72,6 +72,7 @@ export function renderer(asOf: string) {
         if (node.missing === 'fail') return `${value(subject, node.property)} . FILTER(${judge(node, variable(subject, node.property), node.property)})`;
         break;
       case 'class': return `${value(subject, node.property)} . ${variable(subject, node.property)} a :${node.class.name} .`;
+      case 'about': return `${subject} :${node.property.name} :${node.campaign} .`;
       case 'member': return node.negated ? `FILTER NOT EXISTS { ${subject} a :${node.segment.name} }` : `${subject} a :${node.segment.name} .`;
       case 'exists': return `FILTER ${existence(node, subject)}`;
       case 'aggregate': {
@@ -93,7 +94,8 @@ export function renderer(asOf: string) {
       case 'compare':
         optional.add(`OPTIONAL { ${value(subject, node.property)} }`);
         return `(${judge(node, variable(subject, node.property), node.property)})`;
-      case 'class': return `EXISTS { ${clause(node, subject)} }`;
+      case 'class':
+      case 'about': return `EXISTS { ${clause(node, subject)} }`;
       default: throw new Error(`where 里不该有 ${node.kind}`); // 关联记录身上不能再写关联、聚合和客群
     }
   }

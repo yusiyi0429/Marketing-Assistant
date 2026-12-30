@@ -1,5 +1,5 @@
 import type { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { connect, createAppTables } from '../../src/db/client.ts';
 import { generate, summarize } from '../../src/synth/generate.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
@@ -30,8 +30,46 @@ describe('生成器（在临时库里跑，不碰开发库的数据）', () => {
 
     await generate(db, { ...options, seed: 8 });
     const other = await summarize(db);
-    // 产品目录是固定的，不随种子变
-    for (const [i, t] of first.entries()) expect(other[i]!.checksum === t.checksum, t.table).toBe(t.table === 'product');
+    // 产品目录和客户经理名单是固定的，不随种子变
+    for (const [i, t] of first.entries()) expect(other[i]!.checksum === t.checksum, t.table).toBe(['product', 'manager'].includes(t.table));
+  });
+
+  test('客户平均分给客户经理，每位 500 位，黄金客户都归 1001；人少的也有前三位', async () => {
+    await generate(db, { customers: 2_000, seed: 7, asOf: '2026-12-28' });
+    const { rows } = await db.query(`SELECT m.*, count(*) FILTER (WHERE customer_id < 900000001)::int AS own, count(*) FILTER (WHERE customer_id > 900000000)::int AS golden
+      FROM manager m JOIN customer USING (manager_id) GROUP BY manager_id ORDER BY manager_id`);
+    expect(rows).toEqual([['1001', '林晓'], ['1002', '周宁'], ['1003', '陈默'], ['1004', expect.any(String)]].map(([id, name], i) =>
+      ({ manager_id: id, manager_name: name, own: 500, golden: i === 0 ? goldenCustomers('2026-12-28').length : 0 })));
+    await generate(db, { customers: 10, seed: 7, asOf: '2026-12-28' });
+    expect((await db.query('SELECT manager_id FROM manager ORDER BY 1')).rows.map((r) => r.manager_id)).toEqual(['1001', '1002', '1003']);
+  });
+
+  test('风险等级和测评日期一起有、一起空，测评不早于开户、不晚于基准日；理财和基金都不超过客户的等级，没有等级的一笔都没有', async () => {
+    await generate(db, { customers: 20_000, seed: 7, asOf: '2026-12-28' });
+    const { rows: [c] } = await db.query(`SELECT count(*) FILTER (WHERE (risk_level IS NULL) <> (assessment_date IS NULL))::int AS odd,
+        count(*) FILTER (WHERE assessment_date NOT BETWEEN open_date AND '2026-12-28')::int AS impossible,
+        avg((assessment_date <= DATE '2025-12-28')::int) FILTER (WHERE risk_level IS NOT NULL)::float AS expired
+      FROM customer WHERE customer_id < 900000001`);
+    expect(c).toMatchObject({ odd: 0, impossible: 0 });
+    expect(c.expired).toBeGreaterThan(0.14);
+    expect(c.expired).toBeLessThan(0.16);
+    const { rows: held } = await db.query(`SELECT c.risk_level AS customer, max(p.risk_level) AS product FROM holding JOIN customer c USING (customer_id) JOIN product p USING (product_id)
+      WHERE p.product_class IN ('WealthProduct', 'Fund') GROUP BY 1 ORDER BY 1`);
+    expect(held).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 4]].map(([customer, product]) => ({ customer, product })));
+  });
+
+  test('最近答复：每位客户对每个活动一行，取最后一条采纳、婉拒或约时间', async () => {
+    await generate(db, { customers: 1, seed: 1, asOf: '2026-12-28' });
+    await db.query('TRUNCATE feedback RESTART IDENTITY');
+    await db.query(`INSERT INTO feedback (customer_id, session_id, campaign, rule_id, rule_version, outcome, feedback_date)
+      SELECT c, gen_random_uuid(), campaign, 'R-0', 0, outcome, d::date FROM (VALUES
+        (1, 'A', 'declined', '2026-12-20'), (1, 'A', 'accepted', '2026-12-01'), (1, 'A', 'not_mentioned', '2026-12-27'), (1, 'B', 'callback', NULL),
+        (1, 'C', 'not_mentioned', '2026-12-27'), (900000001, 'A', 'declined', '2026-12-26'), (NULL, 'A', 'declined', '2026-12-26')) AS f (c, campaign, outcome, d)`);
+    expect((await db.query('SELECT feedback_id AS id, customer_id AS customer, campaign, outcome, feedback_date AS on FROM last_answer ORDER BY 1')).rows).toEqual([
+      { id: 2, customer: '1', campaign: 'A', outcome: 'accepted', on: '2026-12-01' }, // 后记的为准，不看日期
+      { id: 4, customer: '1', campaign: 'B', outcome: 'callback', on: null },
+      { id: 6, customer: '900000001', campaign: 'A', outcome: 'declined', on: '2026-12-26' },
+    ]);
   });
 
   // 换基准日时预期仍要成立：平年 2 月底、闰日、3 月 1 日最容易算错年龄和月份
@@ -69,7 +107,10 @@ describe('升级旧库', () => {
     admin = await connect();
     await admin.query(`CREATE DATABASE ${database}`);
     db = await connect(database);
+  });
+  beforeEach(async () => {
     await generate(db, { customers: 10, seed: 1, asOf: '2026-12-28' });
+    await db.query('TRUNCATE feedback RESTART IDENTITY'); // 黄金客户的，这里用不着
   });
   afterAll(async () => {
     await db.end();
@@ -77,19 +118,31 @@ describe('升级旧库', () => {
     await admin.end();
   });
 
-  /** 动作要写的两张表的样子：列、约束、索引。 */
+  /** 动作要写的两张表、客户经理和会话的样子：列、约束、索引。 */
   const shape = async () => (await db.query(`
     SELECT table_name, column_name AS what, concat_ws(' ', data_type, is_nullable, column_default, identity_generation, identity_start) AS how
-    FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('feedback', 'contact')
-    UNION ALL SELECT conrelid::regclass::text, 'constraint', pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('feedback'::regclass, 'contact'::regclass)
-    UNION ALL SELECT tablename, 'index', regexp_replace(indexdef, 'INDEX \\S+', 'INDEX') FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ('feedback', 'contact')
+    FROM information_schema.columns WHERE (table_schema, table_name) IN (('public', 'feedback'), ('public', 'contact'), ('public', 'manager'), ('app', 'session'))
+    UNION ALL SELECT conrelid::regclass::text, 'constraint', pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN ('feedback'::regclass, 'contact'::regclass, 'manager'::regclass, 'app.session'::regclass)
+    UNION ALL SELECT tablename, 'index', regexp_replace(indexdef, 'INDEX \\S+', 'INDEX') FROM pg_indexes WHERE schemaname = 'public' AND tablename IN ('feedback', 'contact', 'manager')
     ORDER BY 1, 2, 3`)).rows;
   /** 2026-12-30 以前的版本启动时建的表。 */
   const oldVersion = () => db.query(`CREATE TABLE IF NOT EXISTS app.feedback (
     feedback_id INTEGER PRIMARY KEY GENERATED ALWAYS AS IDENTITY, session_id UUID NOT NULL REFERENCES app.session, campaign TEXT NOT NULL, rule_id TEXT NOT NULL,
     rule_version INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('accepted', 'declined', 'callback', 'not_mentioned')), note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-  /** 那时候的业务表：没有 feedback，触达没有自动编号。 */
-  const withoutActions = () => db.query('DROP TABLE feedback; ALTER TABLE contact ALTER COLUMN contact_id DROP IDENTITY');
+  /** M8 第 1 步的库：没有客户经理，会话的工号指着 app.operator，触达和反馈没有后加的列。 */
+  const withoutManagers = () => db.query(`
+    DROP VIEW IF EXISTS last_answer;
+    DROP TABLE IF EXISTS appointment, inquiry;
+    ALTER TABLE customer DROP COLUMN manager_id, DROP COLUMN assessment_date;
+    DROP TABLE manager;
+    ALTER TABLE feedback DROP COLUMN decline_reason;
+    ALTER TABLE contact DROP COLUMN connected;
+    ALTER TABLE app.session DROP COLUMN kind, DROP COLUMN campaign, ADD FOREIGN KEY (operator_id) REFERENCES app.operator`);
+  /** 更早的业务表：没有 feedback，触达没有自动编号。 */
+  const withoutActions = async () => {
+    await withoutManagers();
+    await db.query('DROP TABLE feedback; ALTER TABLE contact ALTER COLUMN contact_id DROP IDENTITY');
+  };
   const record = (customer: string, campaign: string, at = 'now()') => db.query(
     `WITH s AS (INSERT INTO app.session (customer_id) VALUES (${customer}) RETURNING session_id)
      INSERT INTO app.feedback (session_id, campaign, rule_id, rule_version, outcome, created_at) SELECT session_id, $1, 'R-1', 1, 'accepted', ${at} FROM s`, [campaign]);
@@ -122,10 +175,27 @@ describe('升级旧库', () => {
     expect(await shape()).toEqual(fresh);
   });
 
+  test('M8 第 1 步的库：客户经理沿用以前的三位，记过的来电、触达和反馈都还在', async () => {
+    const fresh = await shape();
+    await withoutManagers();
+    await db.query(`INSERT INTO app.session (customer_id, operator_id) VALUES (1, '1002');
+      INSERT INTO contact (customer_id, channel, contact_date) VALUES (1, 'phone', '2026-12-20');
+      INSERT INTO feedback (customer_id, session_id, campaign, rule_id, rule_version, outcome) VALUES (1, gen_random_uuid(), 'A', 'R-1', 1, 'declined')`);
+    const kept = async () => (await db.query(`SELECT (SELECT count(*) FROM app.session) AS sessions, (SELECT count(*) FROM contact) AS contacts, (SELECT count(*) FROM feedback) AS feedbacks`)).rows;
+    const before = await kept();
+    await createAppTables(db);
+    await createAppTables(db); // 再执行一次也不出错
+    expect(await shape()).toEqual(fresh);
+    expect(await kept()).toEqual(before);
+    expect((await db.query('SELECT * FROM manager ORDER BY 1')).rows).toEqual([['1001', '林晓'], ['1002', '周宁'], ['1003', '陈默']].map(([id, name]) => ({ manager_id: id, manager_name: name })));
+    expect((await db.query('SELECT count(*)::int AS n FROM contact WHERE NOT connected')).rows).toEqual([{ n: 0 }]);
+    await generate(db, { customers: 10, seed: 1, asOf: '2026-12-28' }); // 接着重新造数也行
+  });
+
   test('列已经有了的，不用等正在用这几张表的事务', async () => {
     const reader = await connect(database);
     await reader.query('BEGIN');
-    await reader.query('SELECT FROM app.session, app.message, contact, feedback');
+    await reader.query('SELECT FROM app.session, app.message, contact, feedback, manager');
     await db.query("SET lock_timeout = '2s'");
     await createAppTables(db);
     await db.query('RESET lock_timeout');

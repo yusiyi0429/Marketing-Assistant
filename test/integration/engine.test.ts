@@ -113,28 +113,44 @@ describe('黄金客户', () => {
     expect(await explain(db, id, 'PensionWeek', stack)).toMatchObject({ suitable: true, contactable: false });
   });
 
+  // 没过的那几条，照 golden.ts 里每位客户的说明手写。证据里说得出是哪一天、几岁
+  test.each<[string, string, string, { suitable: boolean; failed: string[] }]>([
+    ['测评刚满 12 个月', '900000015', 'PensionWeek', { suitable: false, failed: ['WealthSuitabilityPolicy.2 1 年'] }],
+    ['测评差一天满', '900000014', 'PensionWeek', { suitable: true, failed: [] }],
+    ['89 天前婉拒', '900000016', 'PensionWeek', { suitable: true, failed: ['CampaignContactPolicy.2 1 条，最近一条 89 天前答复'] }],
+    ['89 天前婉拒，别的活动不停', '900000016', 'TimeDepositRenewal', { suitable: true, failed: [] }],
+    ['先婉拒后约时间', '900000019', 'PensionWeek', { suitable: true, failed: [] }],
+    ['先婉拒后未提及', '900000020', 'PensionWeek', { suitable: true, failed: ['CampaignContactPolicy.2 1 条，最近一条 20 天前答复'] }],
+    ['17 周岁，存款', '900000023', 'TimeDepositRenewal', { suitable: true, failed: ['CampaignContactPolicy.3 17 周岁'] }],
+    ['17 周岁，理财', '900000023', 'IdleCashToWealth', { suitable: false, failed: ['WealthSuitabilityPolicy.3 17 周岁', 'CampaignContactPolicy.3 17 周岁'] }],
+  ])('新加的三条：%s', async (_what, id, campaign, { suitable, failed }) => {
+    const seen = await explain(db, id, campaign, stack);
+    expect({ suitable: seen.suitable, contactable: seen.contactable }).toEqual({ suitable, contactable: failed.length === 0 });
+    expect(seen.conditions.filter((k) => k.status !== 'met').map((k) => `${k.id} ${k.shown ?? '缺数据'}`)).toEqual(failed);
+  });
+
   // 不适合的客户，恰好是这一条没过，实际值也对。照 golden.ts 里每位客户的说明手写
   const FAILED: Record<string, { ineligible: string; blocked: string }> = {
     PensionWeek: { ineligible: 'R-12.1 50 周岁', blocked: 'WealthSuitabilityPolicy.1 1 级' },
     PensionAccountGift: { ineligible: 'R-13.2 0 笔', blocked: 'WealthContactPolicy.1 2 次' },
-    IdleCashToWealth: { ineligible: 'R-14.1 99,999.99 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    WealthMaturityRenewal: { ineligible: 'R-15.1 0 笔', blocked: 'WealthSuitabilityPolicy.1 缺数据' },
+    IdleCashToWealth: { ineligible: 'R-14.1 99,999.99 元', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    WealthMaturityRenewal: { ineligible: 'R-15.1 0 笔', blocked: 'WealthSuitabilityPolicy.2 1 年' },
     AffluentWealthInvite: { ineligible: 'R-16.1 490,000 元', blocked: 'WealthSuitabilityPolicy.1 2 级' },
     FundAutoInvest: { ineligible: 'R-17.2 1 笔', blocked: 'WealthSuitabilityPolicy.1 2 级' },
     FundTopUp: { ineligible: 'R-18.2 1 笔，最近一笔 89 天前交易', blocked: 'WealthContactPolicy.1 2 次' },
     LargeCertificate: { ineligible: 'R-19.1 199,999.99 元', blocked: 'DepositContactPolicy.1 3 次' },
-    TimeDepositRenewal: { ineligible: 'R-20.1 0 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    TimeDepositRenewal: { ineligible: 'R-20.1 0 笔', blocked: 'CampaignContactPolicy.1 谢绝营销' },
     PayrollTimeDeposit: { ineligible: 'R-21.2 1 笔', blocked: 'DepositContactPolicy.1 3 次' },
-    NewCustomerDeposit: { ineligible: 'R-22.1 90 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    NewCustomerDeposit: { ineligible: 'R-22.1 90 天', blocked: 'CampaignContactPolicy.1 谢绝营销' },
     SeniorDepositCare: { ineligible: 'R-23.1 年龄 50 周岁；风险等级 2 级', blocked: 'DepositContactPolicy.1 3 次' },
     FirstCardOffer: { ineligible: 'R-24.1 1 笔', blocked: 'CardSuitabilityPolicy.2 61 周岁' },
-    CardInstallment: { ineligible: 'R-25.2 3,000 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    CardInstallment: { ineligible: 'R-25.2 3,000 元', blocked: 'CampaignContactPolicy.1 谢绝营销' },
     CardReactivation: { ineligible: 'R-26.2 1 笔', blocked: 'CardContactPolicy.1 2 次' },
     PlatinumUpgrade: { ineligible: 'R-27.2 100,000 元', blocked: 'CardSuitabilityPolicy.2 61 周岁' },
-    FrequentSpenderCashback: { ineligible: 'R-28.1 4 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    PayrollBenefits: { ineligible: 'R-29.2 364 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    WealthCheckup: { ineligible: 'R-30.2 1 次', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    DormantWakeup: { ineligible: 'R-31.2 1 笔，最近一笔 179 天前交易', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    FrequentSpenderCashback: { ineligible: 'R-28.1 4 笔', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    PayrollBenefits: { ineligible: 'R-29.2 364 天', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    WealthCheckup: { ineligible: 'R-30.2 1 次', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    DormantWakeup: { ineligible: 'R-31.2 1 笔，最近一笔 179 天前交易', blocked: 'CampaignContactPolicy.1 谢绝营销' },
   };
   test.each(CAMPAIGNS)('%s：能联系的逐条满足；其余的指得出是哪一条没过，是不适合还是不能联系', async (campaign) => {
     for (const c of golden.filter((g) => g.focus?.campaign === campaign)) {
@@ -275,9 +291,9 @@ describe('发布和切换', () => {
 
   test('口径里直接写着汇总的，不给发布', async () => {
     const files = await savedFiles();
-    replace(files, 'rules/policies/deposit_campaign.yaml', '{function: phone_contacts, with: {days: 30}, op: ">=", value: 3}',
-      'count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: daysSinceContact, op: "<", value: 30}]}, op: ">=", value: 3}');
-    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('汇总要引用函数，写成 {function: phone_contacts, with: {days: 30}, op: ">=", value: 3}');
+    replace(files, 'rules/policies/deposit_campaign.yaml', '{function: connected_calls, with: {days: 30}, op: ">=", value: 3}',
+      'count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: connected, op: "=", value: true}, {path: daysSinceContact, op: "<", value: 30}]}, op: ">=", value: 3}');
+    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('汇总要引用函数，写成 {function: connected_calls, with: {days: 30}, op: ">=", value: 3}');
   });
 
   test('策略没有写明属于哪一层的，不给发布', async () => {
@@ -347,7 +363,7 @@ describe('发布和切换', () => {
         into.rule.unless = { any: [...(from.rule.unless as { any: [] }).any, ...(into.rule.unless as { any: [] }).any] };
         delete files[from.file];
       }
-      for (const { file, rule: { layer: _, ...rule } } of [wealth!, card!, others.DepositContactPolicy!, others.MarketingOptOutPolicy!]) files[file] = stringify(rule);
+      for (const { file, rule: { layer: _, ...rule } } of [wealth!, card!, others.DepositContactPolicy!, others.CampaignContactPolicy!]) files[file] = stringify(rule);
       for (const [path, block] of [['ontology/campaigns.ttl', /^:(Wealth|Card)SuitabilityPolicy [^]*?" \.\n/gm], ['ontology/bank.ttl', /^:contactableFor [^]*?@zh \.\n/gm]] as const) {
         expect(files[path]).toMatch(block);
         files[path] = files[path]!.replace(block, '');
@@ -360,7 +376,8 @@ describe('发布和切换', () => {
     expect(new Set(then.campaigns.flatMap((c) => c.conditions.map((k) => k.layer)))).toEqual(new Set(['eligibility', 'policy']));
     const { conditions } = then.campaigns.find((c) => c.campaign === 'PensionWeek')!;
     expect(conditions.map((k) => `${k.id} ${k.text}`).slice(2)).toEqual([
-      'MarketingOptOutPolicy.1 未谢绝营销', 'WealthContactPolicy.1 风险等级不低于 2 级', 'WealthContactPolicy.2 近 30 天内电话触达少于 2 次',
+      'CampaignContactPolicy.1 未谢绝营销', 'CampaignContactPolicy.2 近 90 天内没有对这个活动的采纳或婉拒', 'CampaignContactPolicy.3 年龄不低于 18 周岁',
+      'WealthContactPolicy.1 风险等级不低于 2 级', 'WealthContactPolicy.2 距测评年数低于 1 年', 'WealthContactPolicy.3 年龄不低于 18 周岁', 'WealthContactPolicy.4 近 30 天内接通的电话触达少于 2 次',
     ]);
     for (const id of ['900000002', '900000111']) {
       const [suitable, contactable] = await Promise.all((['suitableFor', 'contactableFor'] as const).map(async (relation) => (await campaignsFor(then, id, relation)).sort()));

@@ -15,6 +15,7 @@ const SENIOR = 'rules/campaigns/senior_deposit_care.yaml';
 const PAYROLL = 'rules/segments/payroll.yaml';
 const WEALTH_POLICY = 'rules/policies/wealth_suitability.yaml';
 const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
+const CAMPAIGN_POLICY = 'rules/policies/campaign.yaml';
 
 /** 有问题时返回“行 位置 原因”，没有问题时是空的。只列第一个出问题的文件以外的文件名。 */
 function problemsOf(files: Record<string, string>, file: string): string[] {
@@ -87,6 +88,18 @@ describe('value_from', () => {
     ['有的活动没有写这个值', DEPOSIT_POLICY, '    - {function:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - {function:',
       ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
         .map((c) => `8 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
+    ['campaign 前后多了字', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaigns}', '13 unless.any[1].exists.where.all[0].value_from 要写成 campaign 或者 campaign.<属性>'],
+    ['和活动比，不能取反', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: "!=", value_from: campaign}', '13 unless.any[1].exists.where.all[0].op 和正在判断的活动比，只能用 ='],
+    ['指向活动的属性写了常量', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: PensionWeek}',
+      '13 unless.any[1].exists.where.all[0].value answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+    ['指向活动的属性和活动的事实比', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaign.quota}',
+      '13 unless.any[1].exists.where.all[0].value_from answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+    ['不指向活动的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{path: age, op: "=", value_from: campaign}',
+      '16 unless.any[2].value_from campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>'],
+    ['指向产品的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{exists: {link: holds, where: {all: [{path: ofProduct, op: "=", value_from: campaign}]}}}',
+      '16 unless.any[2].exists.where.all[0].value_from campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>'],
+    ['活动口径里不能和活动比', INSTALLMENT, '    - {function: card_spend_total', '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value_from: campaign}]}}, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}\n    - {function: card_spend_total',
+      '14 when.all[1].exists.where.all[0].value_from value_from 只能用在策略里'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
 });
 

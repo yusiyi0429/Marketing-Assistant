@@ -23,6 +23,23 @@
      }
     ],
     [
+     "Answer",
+     {
+      "name": "Answer",
+      "label": "最近答复",
+      "synonyms": [],
+      "comment": "一位客户对一个活动最后一次的采纳、婉拒或回拨，每个活动最多一条。没有提到的不算答复，不改变前一条。",
+      "unit": "条",
+      "ancestors": [
+       "Answer"
+      ],
+      "descendants": [
+       "Answer"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
      "Campaign",
      {
       "name": "Campaign",
@@ -269,6 +286,23 @@
       ],
       "descendants": [
        "LumpSumDeposit"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
+     "Manager",
+     {
+      "name": "Manager",
+      "label": "客户经理",
+      "synonyms": [],
+      "comment": null,
+      "unit": "位",
+      "ancestors": [
+       "Manager"
+      ],
+      "descendants": [
+       "Manager"
       ],
       "definedIn": null
      }
@@ -553,6 +587,70 @@
      }
     ],
     [
+     "answer",
+     {
+      "name": "answer",
+      "label": "最后的答复",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Answer",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": "{}"
+     }
+    ],
+    [
+     "answerAbout",
+     {
+      "name": "answerAbout",
+      "label": "答复的活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Answer",
+      "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "answerDate",
+     {
+      "name": "answerDate",
+      "label": "答复日期",
+      "synonyms": [],
+      "comment": "2026-12-30 之前记的反馈没有存日期，为空。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Answer",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "answerOf",
+     {
+      "name": "answerOf",
+      "label": "答复的客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Answer",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "appliesTo",
      {
       "name": "appliesTo",
@@ -563,6 +661,24 @@
       "kind": "object",
       "domain": "Policy",
       "range": null,
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "assessmentDate",
+     {
+      "name": "assessmentDate",
+      "label": "测评日期",
+      "synonyms": [
+       "风险测评日期"
+      ],
+      "comment": "最近一次风险测评是哪天做的。没有做过测评的客户为空。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:date",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -655,6 +771,22 @@
      }
     ],
     [
+     "connected",
+     {
+      "name": "connected",
+      "label": "接通",
+      "synonyms": [],
+      "comment": "电话打通了没有。短信和手机银行推送发出去就算接通。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Contact",
+      "range": "xsd:boolean",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "contactDate",
      {
       "name": "contactDate",
@@ -699,6 +831,25 @@
       "range": "Campaign",
       "inverseOf": null,
       "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "daysSinceAnswer",
+     {
+      "name": "daysSinceAnswer",
+      "label": "距答复天数",
+      "synonyms": [],
+      "comment": null,
+      "unit": "天",
+      "kind": "data",
+      "domain": "Answer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "answerDate",
+       "by": "daysSince"
+      },
       "recordName": null
      }
     ],
@@ -779,6 +930,22 @@
      }
     ],
     [
+     "declineReason",
+     {
+      "name": "declineReason",
+      "label": "婉拒原因",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "exclusiveGroup",
      {
       "name": "exclusiveGroup",
@@ -822,6 +989,22 @@
       "domain": "Feedback",
       "range": "Customer",
       "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "hasAnswer",
+     {
+      "name": "hasAnswer",
+      "label": "有最近答复",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Answer",
+      "inverseOf": "answerOf",
       "derived": null,
       "recordName": null
      }
@@ -941,6 +1124,38 @@
      }
     ],
     [
+     "managedBy",
+     {
+      "name": "managedBy",
+      "label": "所属客户经理",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Customer",
+      "range": "Manager",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "managerName",
+     {
+      "name": "managerName",
+      "label": "客户经理姓名",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Manager",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "mandatoryDisclosure",
      {
       "name": "mandatoryDisclosure",
@@ -986,6 +1201,22 @@
       "kind": "data",
       "domain": "Holding",
       "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "minAmount",
+     {
+      "name": "minAmount",
+      "label": "起购金额",
+      "synonyms": [],
+      "comment": "没有要求的为空。",
+      "unit": "元",
+      "kind": "data",
+      "domain": "Product",
+      "range": "xsd:decimal",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -1043,6 +1274,22 @@
      }
     ],
     [
+     "notAlongside",
+     {
+      "name": "notAlongside",
+      "label": "同一通不讲的活动类",
+      "synonyms": [],
+      "comment": "讲这个活动的那次谈话里，不讲这几类活动。",
+      "unit": null,
+      "kind": "object",
+      "domain": "Campaign",
+      "range": null,
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "note",
      {
       "name": "note",
@@ -1072,6 +1319,22 @@
       "inverseOf": null,
       "derived": null,
       "recordName": "{}"
+     }
+    ],
+    [
+     "onSale",
+     {
+      "name": "onSale",
+      "label": "在售",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Product",
+      "range": "xsd:boolean",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
      }
     ],
     [
@@ -1113,6 +1376,56 @@
       "label": "优先级",
       "synonyms": [],
       "comment": "数字大的排前面。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "productName",
+     {
+      "name": "productName",
+      "label": "产品名称",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Product",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "productRiskLevel",
+     {
+      "name": "productRiskLevel",
+      "label": "产品风险等级",
+      "synonyms": [],
+      "comment": "客户的风险等级不低于它才能买。存款和信用卡不分级，为空。",
+      "unit": "级",
+      "kind": "data",
+      "domain": "Product",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "quota",
+     {
+      "name": "quota",
+      "label": "活动名额",
+      "synonyms": [
+       "名额"
+      ],
+      "comment": "全行共用，采纳一位用掉一个。没有写的不限。",
       "unit": null,
       "kind": "data",
       "domain": "Campaign",
@@ -1174,6 +1487,22 @@
      }
     ],
     [
+     "sells",
+     {
+      "name": "sells",
+      "label": "活动产品",
+      "synonyms": [],
+      "comment": "卖哪几款产品，写产品名称，和产品目录里的逐字相同。没有写的活动不卖产品。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Campaign",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "suitableFor",
      {
       "name": "suitableFor",
@@ -1184,6 +1513,22 @@
       "kind": "object",
       "domain": "Customer",
       "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "termDays",
+     {
+      "name": "termDays",
+      "label": "产品期限",
+      "synonyms": [],
+      "comment": "活期、基金、信用卡没有期限，为空。",
+      "unit": "天",
+      "kind": "data",
+      "domain": "Product",
+      "range": "xsd:integer",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -1268,10 +1613,38 @@
       "derived": null,
       "recordName": null
      }
+    ],
+    [
+     "yearsSinceAssessment",
+     {
+      "name": "yearsSinceAssessment",
+      "label": "距测评年数",
+      "synonyms": [],
+      "comment": "满一周年的当天是 1。测评结果满 12 个月要重做。",
+      "unit": "年",
+      "kind": "data",
+      "domain": "Customer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": {
+       "from": "assessmentDate",
+       "by": "yearsSince"
+      },
+      "recordName": null
+     }
     ]
    ]
   },
   "enumValues": [
+   {
+    "name": "AcceptedOutcome",
+    "label": "采纳",
+    "synonyms": [],
+    "comment": "客户有意向。",
+    "unit": null,
+    "property": "answer",
+    "code": "accepted"
+   },
    {
     "name": "AcceptedOutcome",
     "label": "采纳",
@@ -1296,6 +1669,15 @@
     "synonyms": [],
     "comment": "客户要求以后再联系。",
     "unit": null,
+    "property": "answer",
+    "code": "callback"
+   },
+   {
+    "name": "CallbackOutcome",
+    "label": "回拨",
+    "synonyms": [],
+    "comment": "客户要求以后再联系。",
+    "unit": null,
     "property": "outcome",
     "code": "callback"
    },
@@ -1309,6 +1691,15 @@
     "unit": null,
     "property": "kind",
     "code": "card_spend"
+   },
+   {
+    "name": "DeclinedOutcome",
+    "label": "婉拒",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "answer",
+    "code": "declined"
    },
    {
     "name": "DeclinedOutcome",
@@ -1385,6 +1776,26 @@
  },
  "constraints": [
   {
+   "class": "Answer",
+   "property": "answer",
+   "required": true,
+   "oneOf": [
+    "accepted",
+    "callback",
+    "declined"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Answer",
+   "property": "answerDate",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
    "class": "Contact",
    "property": "channel",
    "required": true,
@@ -1398,8 +1809,24 @@
   },
   {
    "class": "Contact",
+   "property": "connected",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Contact",
    "property": "contactDate",
    "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Customer",
+   "property": "assessmentDate",
+   "required": false,
    "oneOf": null,
    "min": null,
    "max": null
@@ -1435,6 +1862,14 @@
    "oneOf": null,
    "min": 1,
    "max": 5
+  },
+  {
+   "class": "Feedback",
+   "property": "declineReason",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
   },
   {
    "class": "Feedback",
@@ -1498,6 +1933,14 @@
    "max": null
   },
   {
+   "class": "Manager",
+   "property": "managerName",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
    "class": "MonthlyAsset",
    "property": "avgAum",
    "required": true,
@@ -1511,6 +1954,46 @@
    "required": true,
    "oneOf": null,
    "min": null,
+   "max": null
+  },
+  {
+   "class": "Product",
+   "property": "minAmount",
+   "required": false,
+   "oneOf": null,
+   "min": 1,
+   "max": null
+  },
+  {
+   "class": "Product",
+   "property": "onSale",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Product",
+   "property": "productName",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Product",
+   "property": "productRiskLevel",
+   "required": false,
+   "oneOf": null,
+   "min": 1,
+   "max": 5
+  },
+  {
+   "class": "Product",
+   "property": "termDays",
+   "required": false,
+   "oneOf": null,
+   "min": 1,
    "max": null
   },
   {
@@ -1581,6 +2064,10 @@
       "channel"
      ],
      [
+      "connected",
+      "connected"
+     ],
+     [
       "contactDate",
       "contact_date"
      ]
@@ -1603,6 +2090,10 @@
    "columns": {
     "map": [
      [
+      "assessmentDate",
+      "assessment_date"
+     ],
+     [
       "birthDate",
       "birth_date"
      ],
@@ -1621,7 +2112,12 @@
     ]
    },
    "links": {
-    "map": []
+    "map": [
+     [
+      "managedBy",
+      "https://example.org/bank-marketing/manager/{manager_id}"
+     ]
+    ]
    },
    "classColumn": null
   },
@@ -1631,6 +2127,10 @@
    "key": "feedback_id",
    "columns": {
     "map": [
+     [
+      "declineReason",
+      "decline_reason"
+     ],
      [
       "feedbackDate",
       "feedback_date"
@@ -1702,11 +2202,79 @@
    "classColumn": null
   },
   {
+   "class": "Answer",
+   "table": "last_answer",
+   "key": "feedback_id",
+   "columns": {
+    "map": [
+     [
+      "answer",
+      "outcome"
+     ],
+     [
+      "answerDate",
+      "feedback_date"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "answerAbout",
+      "https://example.org/bank-marketing#{campaign}"
+     ],
+     [
+      "answerOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
+   "class": "Manager",
+   "table": "manager",
+   "key": "manager_id",
+   "columns": {
+    "map": [
+     [
+      "managerName",
+      "manager_name"
+     ]
+    ]
+   },
+   "links": {
+    "map": []
+   },
+   "classColumn": null
+  },
+  {
    "class": "Product",
    "table": "product",
    "key": "product_id",
    "columns": {
-    "map": []
+    "map": [
+     [
+      "minAmount",
+      "min_amount"
+     ],
+     [
+      "onSale",
+      "on_sale"
+     ],
+     [
+      "productName",
+      "product_name"
+     ],
+     [
+      "productRiskLevel",
+      "risk_level"
+     ],
+     [
+      "termDays",
+      "term_days"
+     ]
+    ]
    },
    "links": {
     "map": []
@@ -1754,13 +2322,18 @@
    "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
    "priority": 88,
    "exclusiveGroup": null,
+   "sells": [
+    "固收增强一年"
+   ],
+   "quota": 600,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-02-28",
    "definedIn": "rules/campaigns/affluent_wealth_invite.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -1787,10 +2360,19 @@
    "mandatoryDisclosure": "分期会产生利息，折算的年化利率以办理页面展示为准，请理性消费、按时还款。",
    "priority": 45,
    "exclusiveGroup": "card_spending",
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-01-31",
    "definedIn": "rules/campaigns/card_installment.yaml",
    "policies": [
+    {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
     {
      "name": "CardContactPolicy",
      "label": "信用卡类频控",
@@ -1802,12 +2384,6 @@
      "label": "信用卡类年龄限制",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_suitability.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -1820,10 +2396,19 @@
    "mandatoryDisclosure": "请理性消费、按时还款。",
    "priority": 40,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-11-15",
    "validTo": "2027-02-15",
    "definedIn": "rules/campaigns/card_reactivation.yaml",
    "policies": [
+    {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
     {
      "name": "CardContactPolicy",
      "label": "信用卡类频控",
@@ -1835,12 +2420,6 @@
      "label": "信用卡类年龄限制",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_suitability.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -1853,13 +2432,16 @@
    "mandatoryDisclosure": null,
    "priority": 30,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-11-01",
    "validTo": "2027-04-30",
    "definedIn": "rules/campaigns/dormant_wakeup.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     }
@@ -1874,10 +2456,23 @@
    "mandatoryDisclosure": "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。",
    "priority": 62,
    "exclusiveGroup": null,
+   "sells": [
+    "信用卡普卡",
+    "信用卡联名卡",
+    "信用卡金卡"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-09-01",
    "validTo": "2027-02-28",
    "definedIn": "rules/campaigns/first_card_offer.yaml",
    "policies": [
+    {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
     {
      "name": "CardContactPolicy",
      "label": "信用卡类频控",
@@ -1889,12 +2484,6 @@
      "label": "信用卡类年龄限制",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_suitability.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -1907,10 +2496,19 @@
    "mandatoryDisclosure": "请理性消费、按时还款。",
    "priority": 45,
    "exclusiveGroup": "card_spending",
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2026-12-31",
    "definedIn": "rules/campaigns/frequent_spender_cashback.yaml",
    "policies": [
+    {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
     {
      "name": "CardContactPolicy",
      "label": "信用卡类频控",
@@ -1922,12 +2520,6 @@
      "label": "信用卡类年龄限制",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_suitability.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -1940,13 +2532,21 @@
    "mandatoryDisclosure": "基金有风险，投资须谨慎；定投不能规避基金投资固有的风险，也不保证获得收益。",
    "priority": 50,
    "exclusiveGroup": null,
+   "sells": [
+    "债券基金乙",
+    "养老目标基金己",
+    "混合基金丙",
+    "货币基金甲"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-06-30",
    "definedIn": "rules/campaigns/fund_auto_invest.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -1973,13 +2573,21 @@
    "mandatoryDisclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
    "priority": 55,
    "exclusiveGroup": null,
+   "sells": [
+    "债券基金乙",
+    "养老目标基金己",
+    "混合基金丙",
+    "货币基金甲"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-20",
    "validTo": "2027-03-20",
    "definedIn": "rules/campaigns/fund_top_up.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -2006,13 +2614,18 @@
    "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
    "priority": 70,
    "exclusiveGroup": "idle_cash",
+   "sells": [
+    "稳健理财 30 天"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-15",
    "validTo": "2027-02-28",
    "definedIn": "rules/campaigns/idle_cash_to_wealth.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -2039,21 +2652,27 @@
    "mandatoryDisclosure": "大额存单额度有限，利率以购买当日公示为准。",
    "priority": 78,
    "exclusiveGroup": "idle_cash",
+   "sells": [
+    "大额存单一年",
+    "大额存单三年"
+   ],
+   "quota": 1200,
+   "notAlongside": [],
    "validFrom": "2026-12-10",
    "validTo": "2027-01-20",
    "definedIn": "rules/campaigns/large_certificate.yaml",
    "policies": [
     {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
      "name": "DepositContactPolicy",
      "label": "存款类频控",
      "appliesTo": "DepositCampaign",
      "definedIn": "rules/policies/deposit_campaign.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2066,21 +2685,31 @@
    "mandatoryDisclosure": null,
    "priority": 60,
    "exclusiveGroup": "first_time_deposit",
+   "sells": [
+    "整存整取一年",
+    "整存整取三个月",
+    "整存整取三年",
+    "整存整取二年",
+    "整存整取五年",
+    "整存整取六个月"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-07-01",
    "validTo": "2027-06-30",
    "definedIn": "rules/campaigns/new_customer_deposit.yaml",
    "policies": [
     {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
      "name": "DepositContactPolicy",
      "label": "存款类频控",
      "appliesTo": "DepositCampaign",
      "definedIn": "rules/policies/deposit_campaign.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2093,13 +2722,16 @@
    "mandatoryDisclosure": null,
    "priority": 35,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-01-01",
    "validTo": "2026-12-31",
    "definedIn": "rules/campaigns/payroll_benefits.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     }
@@ -2114,21 +2746,26 @@
    "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
    "priority": 65,
    "exclusiveGroup": "first_time_deposit",
+   "sells": [
+    "整存整取一年"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-03-31",
    "definedIn": "rules/campaigns/payroll_time_deposit.yaml",
    "policies": [
     {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
      "name": "DepositContactPolicy",
      "label": "存款类频控",
      "appliesTo": "DepositCampaign",
      "definedIn": "rules/policies/deposit_campaign.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2141,13 +2778,16 @@
    "mandatoryDisclosure": "个人养老金资金账户封闭运行，达到国家规定的领取条件前不能提前支取；投资产品不保证本金和收益。",
    "priority": 75,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-11-01",
    "validTo": "2027-03-31",
    "definedIn": "rules/campaigns/pension_account_gift.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -2174,13 +2814,19 @@
    "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
    "priority": 90,
    "exclusiveGroup": "maturing_deposit",
+   "sells": [
+    "养老理财二年",
+    "养老理财五年"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-01-31",
    "definedIn": "rules/campaigns/pension_week.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -2207,10 +2853,21 @@
    "mandatoryDisclosure": "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。",
    "priority": 68,
    "exclusiveGroup": null,
+   "sells": [
+    "信用卡白金卡"
+   ],
+   "quota": 300,
+   "notAlongside": [],
    "validFrom": "2026-12-01",
    "validTo": "2027-05-31",
    "definedIn": "rules/campaigns/platinum_upgrade.yaml",
    "policies": [
+    {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
     {
      "name": "CardContactPolicy",
      "label": "信用卡类频控",
@@ -2222,12 +2879,6 @@
      "label": "信用卡类年龄限制",
      "appliesTo": "CardCampaign",
      "definedIn": "rules/policies/card_suitability.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2240,21 +2891,26 @@
    "mandatoryDisclosure": null,
    "priority": 58,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [
+    "WealthCampaign"
+   ],
    "validFrom": "2026-10-15",
    "validTo": "2027-01-31",
    "definedIn": "rules/campaigns/senior_deposit_care.yaml",
    "policies": [
     {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
      "name": "DepositContactPolicy",
      "label": "存款类频控",
      "appliesTo": "DepositCampaign",
      "definedIn": "rules/policies/deposit_campaign.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2267,21 +2923,29 @@
    "mandatoryDisclosure": "定期存款提前支取的部分，按支取日活期存款利率计息。",
    "priority": 80,
    "exclusiveGroup": "maturing_deposit",
+   "sells": [
+    "整存整取一年",
+    "整存整取三年",
+    "整存整取二年",
+    "整存整取五年"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-10-01",
    "validTo": "2027-09-30",
    "definedIn": "rules/campaigns/time_deposit_renewal.yaml",
    "policies": [
     {
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
+     "appliesTo": "Campaign",
+     "definedIn": "rules/policies/campaign.yaml"
+    },
+    {
      "name": "DepositContactPolicy",
      "label": "存款类频控",
      "appliesTo": "DepositCampaign",
      "definedIn": "rules/policies/deposit_campaign.yaml"
-    },
-    {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
-     "appliesTo": "Campaign",
-     "definedIn": "rules/policies/campaign.yaml"
     }
    ]
   },
@@ -2294,13 +2958,20 @@
    "mandatoryDisclosure": null,
    "priority": 52,
    "exclusiveGroup": null,
+   "sells": [],
+   "quota": null,
+   "notAlongside": [
+    "CardCampaign",
+    "DepositCampaign",
+    "WealthCampaign"
+   ],
    "validFrom": "2026-12-01",
    "validTo": "2027-02-28",
    "definedIn": "rules/campaigns/wealth_checkup.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     }
@@ -2315,13 +2986,20 @@
    "mandatoryDisclosure": "理财非存款，产品有风险，投资须谨慎。",
    "priority": 85,
    "exclusiveGroup": null,
+   "sells": [
+    "稳健理财 180 天",
+    "稳健理财 30 天",
+    "稳健理财 90 天"
+   ],
+   "quota": null,
+   "notAlongside": [],
    "validFrom": "2026-10-01",
    "validTo": "2027-03-31",
    "definedIn": "rules/campaigns/wealth_maturity_renewal.yaml",
    "policies": [
     {
-     "name": "MarketingOptOutPolicy",
-     "label": "谢绝营销的客户不触达",
+     "name": "CampaignContactPolicy",
+     "label": "所有活动的联系限制",
      "appliesTo": "Campaign",
      "definedIn": "rules/policies/campaign.yaml"
     },
@@ -2342,6 +3020,12 @@
  ],
  "policies": [
   {
+   "name": "CampaignContactPolicy",
+   "label": "所有活动的联系限制",
+   "appliesTo": "Campaign",
+   "definedIn": "rules/policies/campaign.yaml"
+  },
+  {
    "name": "CardContactPolicy",
    "label": "信用卡类频控",
    "appliesTo": "CardCampaign",
@@ -2358,12 +3042,6 @@
    "label": "存款类频控",
    "appliesTo": "DepositCampaign",
    "definedIn": "rules/policies/deposit_campaign.yaml"
-  },
-  {
-   "name": "MarketingOptOutPolicy",
-   "label": "谢绝营销的客户不触达",
-   "appliesTo": "Campaign",
-   "definedIn": "rules/policies/campaign.yaml"
   },
   {
    "name": "WealthContactPolicy",

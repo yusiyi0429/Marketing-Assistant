@@ -16,18 +16,21 @@
 :derivedFrom a owl:AnnotationProperty ; rdfs:label "派生自"@zh ;
     rdfs:comment "派生属性从哪个基础属性推导。"@zh .
 :derivation  a owl:AnnotationProperty ; rdfs:label "推导方式"@zh ;
-    rdfs:comment "yearsSince 周岁；daysUntil 距将来某天的天数；daysSince 距过去某天的天数；monthsSince 距某月的整月数。都相对基准日。"@zh .
+    rdfs:comment "yearsSince 满几周年；daysUntil 距将来某天的天数；daysSince 距过去某天的天数；monthsSince 距某月的整月数。都相对基准日。"@zh .
 :valueOf     a owl:AnnotationProperty ; rdfs:label "枚举值所属属性"@zh .
 :code        a owl:AnnotationProperty ; rdfs:label "枚举值的编码"@zh ;
     rdfs:comment "数据列里实际存的值。可以取哪些值以 shapes.ttl 的 sh:in 为准，这里只给每个值配标签。"@zh .
 :unit        a owl:AnnotationProperty ; rdfs:label "计量单位"@zh ;
     rdfs:comment "中文回读用。写在属性上是取值的单位，写在类上是一条记录的量词。"@zh .
+:productDisclosure a owl:AnnotationProperty ; rdfs:label "产品类的必须披露语"@zh ;
+    rdfs:comment "介绍这一类产品时要向客户原文告知的话，写在产品类上。活动自己的写在 mandatoryDisclosure 里。"@zh .
 :recordName  a owl:AnnotationProperty ; rdfs:label "记录的叫法"@zh ;
     rdfs:comment "中文回读用。按这个属性的取值称呼一条记录时怎么说，{} 处填取值的标签，例如“电话触达”。"@zh .
 
 # ---------- 类：客户和业务记录 ----------
 
 :Customer     a owl:Class ; rdfs:label "客户"@zh .
+:Manager      a owl:Class ; rdfs:label "客户经理"@zh ; :unit "位"@zh .
 :Holding      a owl:Class ; rdfs:label "持有记录"@zh ; :unit "笔"@zh ;
     rdfs:comment "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。"@zh .
 :Contact      a owl:Class ; rdfs:label "触达记录"@zh ; skos:altLabel "营销触达"@zh ; :unit "次"@zh .
@@ -35,6 +38,8 @@
 :MonthlyAsset a owl:Class ; rdfs:label "月资产记录"@zh ; :unit "个月"@zh .
 :Feedback     a owl:Class ; rdfs:label "活动反馈"@zh ; :unit "条"@zh ;
     rdfs:comment "通话里客户对一个活动的答复，由坐席记下。一通来电里同一个活动有几条的，以最后一条为准。"@zh .
+:Answer       a owl:Class ; rdfs:label "最近答复"@zh ; :unit "条"@zh ;
+    rdfs:comment "一位客户对一个活动最后一次的采纳、婉拒或回拨，每个活动最多一条。没有提到的不算答复，不改变前一条。"@zh .
 
 # ---------- 类：产品 ----------
 
@@ -44,8 +49,10 @@
     rdfs:comment "大额存单直接归在这一类，不属于下面两个子类。"@zh .
 :LumpSumDeposit     a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "整存整取"@zh .
 :InstallmentDeposit a owl:Class ; rdfs:subClassOf :TimeDeposit ; rdfs:label "零存整取"@zh .
-:WealthProduct      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "理财产品"@zh ; skos:altLabel "理财"@zh .
-:Fund               a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "基金"@zh ;     skos:altLabel "公募基金"@zh .
+:WealthProduct      a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "理财产品"@zh ; skos:altLabel "理财"@zh ;
+    :productDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh .
+:Fund               a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "基金"@zh ;     skos:altLabel "公募基金"@zh ;
+    :productDisclosure "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。"@zh .
 :CreditCard         a owl:Class ; rdfs:subClassOf :Product ;     rdfs:label "信用卡"@zh ;   skos:altLabel "贷记卡"@zh .
 
 # ---------- 类：活动和策略 ----------
@@ -83,6 +90,24 @@
     skos:altLabel "风险承受能力"@zh , "风险测评等级"@zh ; rdfs:comment "1 级最保守，5 级最激进。没有做过测评的客户为空。"@zh .
 :marketingOptOut a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:boolean ; rdfs:label "谢绝营销"@zh ;
     skos:altLabel "拒绝营销"@zh , "营销免打扰"@zh .
+:assessmentDate  a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:date ;    rdfs:label "测评日期"@zh ;
+    skos:altLabel "风险测评日期"@zh ; rdfs:comment "最近一次风险测评是哪天做的。没有做过测评的客户为空。"@zh .
+:managedBy       a owl:ObjectProperty ;   rdfs:domain :Customer ; rdfs:range :Manager ;    rdfs:label "所属客户经理"@zh .
+
+# ---------- 属性：客户经理 ----------
+
+:managerName a owl:DatatypeProperty ; rdfs:domain :Manager ; rdfs:range xsd:string ; rdfs:label "客户经理姓名"@zh .
+
+# ---------- 属性：产品 ----------
+
+:productName      a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:string ;  rdfs:label "产品名称"@zh .
+:productRiskLevel a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:integer ; rdfs:label "产品风险等级"@zh ; :unit "级"@zh ;
+    rdfs:comment "客户的风险等级不低于它才能买。存款和信用卡不分级，为空。"@zh .
+:termDays         a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:integer ; rdfs:label "产品期限"@zh ; :unit "天"@zh ;
+    rdfs:comment "活期、基金、信用卡没有期限，为空。"@zh .
+:minAmount        a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:decimal ; rdfs:label "起购金额"@zh ; :unit "元"@zh ;
+    rdfs:comment "没有要求的为空。"@zh .
+:onSale           a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:boolean ; rdfs:label "在售"@zh .
 
 # ---------- 属性：持有记录 ----------
 
@@ -98,6 +123,8 @@
 :contactOf   a owl:ObjectProperty ;   rdfs:domain :Contact ; rdfs:range :Customer ;  rdfs:label "触达对象"@zh .
 :channel     a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:string ; rdfs:label "触达渠道"@zh ; skos:altLabel "渠道"@zh ; :recordName "{}触达"@zh .
 :contactDate a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:date ;   rdfs:label "触达日期"@zh .
+:connected   a owl:DatatypeProperty ; rdfs:domain :Contact ; rdfs:range xsd:boolean ; rdfs:label "接通"@zh ;
+    rdfs:comment "电话打通了没有。短信和手机银行推送发出去就算接通。"@zh .
 
 # ---------- 属性：交易流水 ----------
 
@@ -113,7 +140,7 @@
 :avgAum  a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:decimal ; rdfs:label "月日均资产"@zh ; :unit "元"@zh ;
     skos:altLabel "日均资产"@zh ; rdfs:comment "当月日均资产，信用卡额度不算在内。"@zh .
 
-# ---------- 属性：活动反馈。口径现在不看反馈，所以没有写从客户出发的方向 ----------
+# ---------- 属性：活动反馈。口径看的是下面的最近答复，所以没有写从客户出发的方向 ----------
 
 :feedbackOf    a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Customer ;   rdfs:label "反馈的客户"@zh .
 :aboutCampaign a owl:ObjectProperty ;   rdfs:domain :Feedback ; rdfs:range :Campaign ;   rdfs:label "反馈的活动"@zh .
@@ -124,6 +151,15 @@
 :ruleId        a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "口径编号"@zh ;
     rdfs:comment "推荐这个活动时用的是哪条口径。采纳率按口径的版本分开算。"@zh .
 :ruleVersion   a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:integer ; rdfs:label "口径版本"@zh .
+:declineReason a owl:DatatypeProperty ; rdfs:domain :Feedback ; rdfs:range xsd:string ;  rdfs:label "婉拒原因"@zh .
+
+# ---------- 属性：最近答复。从活动反馈里算出来的，见 src/synth/schema.sql 的视图 last_answer ----------
+
+:answerOf    a owl:ObjectProperty ;   rdfs:domain :Answer ; rdfs:range :Customer ;  rdfs:label "答复的客户"@zh .
+:answerAbout a owl:ObjectProperty ;   rdfs:domain :Answer ; rdfs:range :Campaign ;  rdfs:label "答复的活动"@zh .
+:answer      a owl:DatatypeProperty ; rdfs:domain :Answer ; rdfs:range xsd:string ; rdfs:label "最后的答复"@zh ; :recordName "{}"@zh .
+:answerDate  a owl:DatatypeProperty ; rdfs:domain :Answer ; rdfs:range xsd:date ;   rdfs:label "答复日期"@zh ;
+    rdfs:comment "2026-12-30 之前记的反馈没有存日期，为空。"@zh .
 
 # ---------- 从客户出发的方向。口径文件里写这一组，绑定只写上面那个方向 ----------
 
@@ -131,6 +167,7 @@
 :hasContact      a owl:ObjectProperty ; owl:inverseOf :contactOf ;     rdfs:domain :Customer ; rdfs:range :Contact ;      rdfs:label "有触达记录"@zh .
 :hasTransaction  a owl:ObjectProperty ; owl:inverseOf :transactionOf ; rdfs:domain :Customer ; rdfs:range :Transaction ;  rdfs:label "有交易"@zh .
 :hasMonthlyAsset a owl:ObjectProperty ; owl:inverseOf :assetOf ;       rdfs:domain :Customer ; rdfs:range :MonthlyAsset ; rdfs:label "有月资产记录"@zh .
+:hasAnswer       a owl:ObjectProperty ; owl:inverseOf :answerOf ;      rdfs:domain :Customer ; rdfs:range :Answer ;       rdfs:label "有最近答复"@zh .
 
 # ---------- 派生属性。没有绑定，由规则生成器按基准日折成对基础属性的条件 ----------
 
@@ -138,10 +175,15 @@
     :derivedFrom :birthDate ;    :derivation "yearsSince" .
 :daysSinceOpen    a owl:DatatypeProperty ; rdfs:domain :Customer ;     rdfs:range xsd:integer ; rdfs:label "开户天数"@zh ; :unit "天"@zh ;
     :derivedFrom :openDate ;     :derivation "daysSince" .
+:yearsSinceAssessment a owl:DatatypeProperty ; rdfs:domain :Customer ; rdfs:range xsd:integer ; rdfs:label "距测评年数"@zh ; :unit "年"@zh ;
+    rdfs:comment "满一周年的当天是 1。测评结果满 12 个月要重做。"@zh ;
+    :derivedFrom :assessmentDate ; :derivation "yearsSince" .
 :daysToMaturity   a owl:DatatypeProperty ; rdfs:domain :Holding ;      rdfs:range xsd:integer ; rdfs:label "距到期天数"@zh ; :unit "天"@zh ;
     :derivedFrom :maturityDate ; :derivation "daysUntil" .
 :daysSinceContact a owl:DatatypeProperty ; rdfs:domain :Contact ;      rdfs:range xsd:integer ; rdfs:label "距触达天数"@zh ; :unit "天"@zh ;
     :derivedFrom :contactDate ;  :derivation "daysSince" .
+:daysSinceAnswer  a owl:DatatypeProperty ; rdfs:domain :Answer ;       rdfs:range xsd:integer ; rdfs:label "距答复天数"@zh ; :unit "天"@zh ;
+    :derivedFrom :answerDate ;   :derivation "daysSince" .
 :daysSinceTxn     a owl:DatatypeProperty ; rdfs:domain :Transaction ;  rdfs:range xsd:integer ; rdfs:label "距交易天数"@zh ; :unit "天"@zh ;
     :derivedFrom :txnDate ;      :derivation "daysSince" .
 :monthsAgo        a owl:DatatypeProperty ; rdfs:domain :MonthlyAsset ; rdfs:range xsd:integer ; rdfs:label "距今整月数"@zh ; :unit "个月"@zh ;
@@ -157,7 +199,13 @@
 :exclusiveGroup      a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:string ;  rdfs:label "互斥组"@zh ; rdfs:comment "同一组的活动，一次只推荐排在最前的一个。"@zh .
 :validFrom           a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:date ;    rdfs:label "开始日期"@zh .
 :validTo             a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:date ;    rdfs:label "结束日期"@zh ; rdfs:comment "含当天。"@zh .
-# 宾语是活动类本身。不写 rdfs:range：写成 :Campaign 会把活动类推成活动个体
+:sells               a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:string ;  rdfs:label "活动产品"@zh ;
+    rdfs:comment "卖哪几款产品，写产品名称，和产品目录里的逐字相同。没有写的活动不卖产品。"@zh .
+:quota               a owl:DatatypeProperty ; rdfs:domain :Campaign ; rdfs:range xsd:integer ; rdfs:label "活动名额"@zh ; skos:altLabel "名额"@zh ;
+    rdfs:comment "全行共用，采纳一位用掉一个。没有写的不限。"@zh .
+# 下面两个的宾语是活动类本身。不写 rdfs:range：写成 :Campaign 会把活动类推成活动个体
+:notAlongside        a owl:ObjectProperty ;   rdfs:domain :Campaign ; rdfs:label "同一通不讲的活动类"@zh ;
+    rdfs:comment "讲这个活动的那次谈话里，不讲这几类活动。"@zh .
 :appliesTo           a owl:ObjectProperty ;   rdfs:domain :Policy ;   rdfs:label "适用的活动类"@zh .
 :suitableFor         a owl:ObjectProperty ;   rdfs:domain :Customer ; rdfs:range :Campaign ;   rdfs:label "适合的活动"@zh ;
     rdfs:comment "只看适不适合，不看能不能打扰。由规则推出，这里只做声明。"@zh .
@@ -173,7 +221,7 @@
 :CardSpendTxn    :valueOf :kind ;    :code "card_spend" ;    rdfs:label "信用卡消费"@zh ;   skos:altLabel "刷卡消费"@zh .
 :FundPurchaseTxn :valueOf :kind ;    :code "fund_purchase" ; rdfs:label "基金申购"@zh ;     skos:altLabel "申购基金"@zh .
 :TransferTxn     :valueOf :kind ;    :code "transfer" ;      rdfs:label "转账"@zh .
-:AcceptedOutcome     :valueOf :outcome ; :code "accepted" ;      rdfs:label "采纳"@zh ;   rdfs:comment "客户有意向。"@zh .
-:DeclinedOutcome     :valueOf :outcome ; :code "declined" ;      rdfs:label "婉拒"@zh .
-:CallbackOutcome     :valueOf :outcome ; :code "callback" ;      rdfs:label "回拨"@zh ;   rdfs:comment "客户要求以后再联系。"@zh .
+:AcceptedOutcome     :valueOf :outcome , :answer ; :code "accepted" ;      rdfs:label "采纳"@zh ;   rdfs:comment "客户有意向。"@zh .
+:DeclinedOutcome     :valueOf :outcome , :answer ; :code "declined" ;      rdfs:label "婉拒"@zh .
+:CallbackOutcome     :valueOf :outcome , :answer ; :code "callback" ;      rdfs:label "回拨"@zh ;   rdfs:comment "客户要求以后再联系。"@zh .
 :NotMentionedOutcome :valueOf :outcome ; :code "not_mentioned" ; rdfs:label "未提及"@zh ; rdfs:comment "这次没有提到。"@zh .

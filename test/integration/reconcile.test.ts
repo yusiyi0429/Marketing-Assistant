@@ -42,11 +42,13 @@ const PRODUCT_CLASSES: Record<string, string> = {
 
 const CLASSES: Record<string, string> = {
   Customer: 'SELECT count(*) FROM customer',
+  Manager: 'SELECT count(*) FROM manager',
   Holding: 'SELECT count(*) FROM holding',
   Contact: 'SELECT count(*) FROM contact',
   Transaction: 'SELECT count(*) FROM txn',
   MonthlyAsset: 'SELECT count(*) FROM asset_monthly',
   Feedback: 'SELECT count(*) FROM feedback',
+  Answer: 'SELECT count(*) FROM last_answer',
   ...Object.fromEntries(Object.entries(PRODUCT_CLASSES).map(([c, where]) => [c, `SELECT count(*) FROM product WHERE ${where}`])),
 };
 
@@ -55,6 +57,12 @@ const DATA_PROPERTIES: Record<string, string> = {
   birthDate: 'SELECT count(birth_date), min(birth_date), max(birth_date) FROM customer',
   openDate: 'SELECT count(open_date), min(open_date), max(open_date) FROM customer',
   riskLevel: 'SELECT count(risk_level), min(risk_level), max(risk_level) FROM customer',
+  assessmentDate: 'SELECT count(assessment_date), min(assessment_date), max(assessment_date) FROM customer',
+  managerName: 'SELECT count(manager_name), min(manager_name), max(manager_name) FROM manager',
+  productName: 'SELECT count(product_name), min(product_name), max(product_name) FROM product',
+  productRiskLevel: 'SELECT count(risk_level), min(risk_level), max(risk_level) FROM product',
+  termDays: 'SELECT count(term_days), min(term_days), max(term_days) FROM product',
+  minAmount: 'SELECT count(min_amount), min(min_amount), max(min_amount) FROM product',
   amount: 'SELECT count(amount), min(amount), max(amount) FROM holding',
   maturityDate: 'SELECT count(maturity_date), min(maturity_date), max(maturity_date) FROM holding',
   channel: 'SELECT count(channel), min(channel), max(channel) FROM contact',
@@ -70,12 +78,18 @@ const DATA_PROPERTIES: Record<string, string> = {
   inCall: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM feedback',
   ruleId: 'SELECT count(rule_id), min(rule_id), max(rule_id) FROM feedback',
   ruleVersion: 'SELECT count(rule_version), min(rule_version), max(rule_version) FROM feedback',
+  declineReason: 'SELECT count(decline_reason), min(decline_reason), max(decline_reason) FROM feedback',
+  answer: 'SELECT count(outcome), min(outcome), max(outcome) FROM last_answer',
+  answerDate: 'SELECT count(feedback_date), min(feedback_date), max(feedback_date) FROM last_answer',
 };
 const BOOLEAN_PROPERTIES: Record<string, string> = {
   marketingOptOut: 'SELECT count(*) FILTER (WHERE marketing_opt_out), count(*) FILTER (WHERE NOT marketing_opt_out) FROM customer',
+  onSale: 'SELECT count(*) FILTER (WHERE on_sale), count(*) FILTER (WHERE NOT on_sale) FROM product',
+  connected: 'SELECT count(*) FILTER (WHERE connected), count(*) FILTER (WHERE NOT connected) FROM contact',
 };
 // 对象属性：条数，以及指向多少个不同的对象
 const OBJECT_PROPERTIES: Record<string, string> = {
+  managedBy: 'SELECT count(*), count(DISTINCT manager_id) FROM customer',
   heldBy: 'SELECT count(*), count(DISTINCT customer_id) FROM holding',
   ofProduct: 'SELECT count(*), count(DISTINCT product_id) FROM holding',
   contactOf: 'SELECT count(*), count(DISTINCT customer_id) FROM contact',
@@ -83,6 +97,8 @@ const OBJECT_PROPERTIES: Record<string, string> = {
   assetOf: 'SELECT count(*), count(DISTINCT customer_id) FROM asset_monthly',
   feedbackOf: 'SELECT count(customer_id), count(DISTINCT customer_id) FROM feedback',
   aboutCampaign: 'SELECT count(*), count(DISTINCT campaign) FROM feedback',
+  answerOf: 'SELECT count(*), count(DISTINCT customer_id) FROM last_answer',
+  answerAbout: 'SELECT count(*), count(DISTINCT campaign) FROM last_answer',
 };
 
 describe('有绑定的类和属性', () => {
