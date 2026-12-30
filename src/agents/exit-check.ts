@@ -228,14 +228,33 @@ function claimsIn(clause: string, { campaigns }: Names): Claim[] {
     ({ about, outcome: (clause.slice(at, found[i + 1]?.at).match(OUTCOME) ?? (found.length === 1 ? clause.match(OUTCOME) : null))?.at(-1) }));
 }
 
-/** 这通来电里提交过的动作，和客户现在是不是谢绝营销。 */
-export type Standing = { submitted: Submission[]; optedOut: boolean };
+/** 这通来电里提交过的动作，和客户现在是不是谢绝营销。waiting 是前面几轮提议了、还没有确认的，卡片还在屏幕上。 */
+export type Standing = { submitted: Submission[]; optedOut: boolean; waiting: Proposal[] };
+
+/** 请人点卡片上的确认。“要跟网点确认”“四点八去确认”不是。 */
+const ASKS_TO_CONFIRM = /(?<![网几\d零一二两三四五六七八九十])点(?:一下|击|个)?[^，。；：！？\n]{0,6}确认|确认(?:之?后|了)?才(?:会|能|算)?[^，。；：！？\n]{0,4}(?:[写记]|登记|提交|生效)/;
+/** 念给客户的：引号里的，“可以这样说：”往后的。“您在手机屏幕上点确认”不是请人点卡片。 */
+const SCRIPT = new RegExp(`“[^”\\n]*您[^”\\n]*”|(?<=${LEAD_IN.source}).*您.*`, 'g');
+const NO_CARD = /(?:没有|不用|不必|不需要|无需)[^，。；：！？\n]{0,10}确认/;
+
+/** 请人点确认，屏幕上却没有这张卡片的句子。说了是哪个活动的，要有那个活动的卡片；自己没有说的，看整段回复说到哪些。 */
+function withoutCard(text: string, cards: Proposal[], { campaigns }: Names): string[] {
+  const labelsIn = (part: string) => campaigns.map((c) => c.label).filter((label) => part.includes(label));
+  // 登记谢绝营销这样的，卡片上没有活动
+  const isShown = (labels: string[]) => cards.some(({ fields }) => !fields.some((f) => f.label === '活动') || labels.length === 0 || fields.some((f) => labels.includes(f.value)));
+  const spoken = text.replace(SCRIPT, '');
+  return spoken.split(/[。；！？\n]/).filter((sentence) => {
+    if (!ASKS_TO_CONFIRM.test(sentence) || NO_CARD.test(sentence)) return false;
+    const own = labelsIn(sentence);
+    return !isShown(own.length > 0 ? own : labelsIn(spoken));
+  });
+}
 
 /**
- * 没有写下，却说写下了；客户谢绝营销了，却还在对客户介绍活动。proposals 是这一轮刚提议的，一定还没有写下。
+ * 没有写下，却说写下了；没有提议，却请人点确认；客户谢绝营销了，却还在对客户介绍活动。proposals 是这一轮刚提议的，一定还没有写下。
  * 按小句看：说到谢绝营销的，看客户的数据；说到活动的，看它最后一次提交的是不是这个答复；都没有说到的，看这通来电有没有提交过什么。
  */
-export function contradicts(text: string, { submitted, optedOut }: Standing, proposals: Proposal[], names: Names): string[] {
+export function contradicts(text: string, { submitted, optedOut, waiting }: Standing, proposals: Proposal[], names: Names): string[] {
   // 约了下次联系的，答复就是“约时间”，填的几样里没有这三个字
   const has = ({ action, fields }: Proposal, value: string) => fields.some((f) => f.value === value) || (action === 'schedule_contact' && value === OUTCOMES.callback);
   const isTrue = ({ about, outcome }: Claim) => {
@@ -260,12 +279,23 @@ export function contradicts(text: string, { submitted, optedOut }: Standing, pro
   const early = text.split(/[。；！？\n]/).filter(isEarly);
   return [
     ...early.map((sentence) => `“${sentence.trim()}”说早了，还没有写下，客户经理确认后才算`),
+    ...withoutCard(text, [...proposals, ...waiting], names).map((sentence) => `“${sentence.trim()}”请人点确认，可是屏幕上没有这张卡片：要记就先调工具提议，不记就不要说确认`),
     ...(optedOut && toCustomer(text, proposals.length > 0).some((part) => introduced(part, names).length > 0) ? ['客户已经谢绝营销，不能再对客户介绍活动'] : []),
   ];
 }
 
-/** 问题列表，没有问题就是空的。results 是发给模型的工具结果，JSON 文本；scope 说明它们是什么，写在问题里。proposing 见 toCustomer。 */
-export function exitCheck(text: string, results: string[], names: Names, { scope = '工具结果', proposing = false } = {}): string[] {
+/** 称呼，连同前面的姓。“这位先生”“客户先生”前面那个字不是姓。 */
+const TITLED = /(\p{Script=Han}?)(先生|女士|小姐|阿姨|叔叔|大爷|大妈)/gu;
+const NOT_SURNAME = /[这那位问请跟和对让给向的把说是有户好您]/;
+/** 编出来的称呼。客户叫什么、是男是女，模型都查不到，只能跟着客户经理叫。 */
+const madeUpTitles = (text: string, heard: string): string[] => [...text.matchAll(TITLED)]
+  .map(([, before, title]) => (NOT_SURNAME.test(before!) ? title! : before! + title!)).filter((name) => !heard.includes(name));
+
+/**
+ * 问题列表，没有问题就是空的。results 是发给模型的工具结果，JSON 文本；scope 说明它们是什么，写在问题里。proposing 见 toCustomer。
+ * heard 是客户经理说过的话，只用来查称呼。
+ */
+export function exitCheck(text: string, results: string[], names: Names, { scope = '工具结果', proposing = false, heard = [] as string[] } = {}): string[] {
   if (text.trim() === '') return ['回复是空的'];
   const seen = results.join('\n');
   const known = keysIn(seen);
@@ -276,6 +306,7 @@ export function exitCheck(text: string, results: string[], names: Names, { scope
     ...names.products.filter(({ covers }) => !covers.some((w) => seen.includes(w)))
       .flatMap(({ words }) => words.filter((w) => text.includes(w)).map((w) => `产品“${w}”不在${scope}里`)),
     ...[...text.matchAll(BANNED)].map(([word]) => `“${word}”是禁语`),
+    ...madeUpTitles(text, [seen, ...heard].join('\n')).map((name) => `“${name}”这个称呼没有依据，没有查到客户叫什么，只称呼“您”`),
     ...undisclosed(text, names, proposing).map(missing),
     ...leaks(toCustomer(text, proposing), results, names),
   ])];

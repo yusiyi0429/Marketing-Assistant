@@ -27,7 +27,7 @@ const ASK_DETAIL: Line = { calls: [['campaign_detail', { campaign: 'PensionWeek'
 const GOOD = `养老理财体验周到 1 月 31 日截止。${RISK}`;
 
 const BEFORE: ChatCompletionMessageParam[] = [{ role: 'user', content: '之前问的' }, { role: 'assistant', content: '之前答的' }];
-const QUESTION = { messages: [{ role: 'user' as const, content: '这个活动什么时候截止？' }], uses: [], opening: null, caller: null, standing: { submitted: [], optedOut: false } };
+const QUESTION = { messages: [{ role: 'user' as const, content: '这个活动什么时候截止？' }], uses: [], opening: null, caller: null, standing: { submitted: [], optedOut: false, waiting: [] } };
 
 /** 坐席问一句，模型照脚本答。 */
 async function ask(lines: Line[], callTool: Tools['call'] = async () => detail) {
@@ -89,6 +89,16 @@ test('前面几轮查到的，后面可以接着说', async () => {
   const { messages: [, ...looked] } = await ask([ASK_DETAIL, GOOD]);
   const { fixed } = await converse(scripted(['1 月 31 日截止。']).llm, catalog, queries(async () => detail), [...BEFORE, ...looked], QUESTION);
   expect(fixed).toBeNull();
+});
+
+test('称呼只能跟着客户经理叫，这一轮和前面几轮说过的都算', async () => {
+  const asked = (content: string) => ({ ...QUESTION, messages: [{ role: 'user' as const, content }] });
+  const say = (history: ChatCompletionMessageParam[], content: string) => converse(scripted(['王先生您好。', '您好。']).llm, catalog, queries(async () => detail), history, asked(content));
+  expect((await say(BEFORE, '王先生在问，怎么回？')).text).toBe('王先生您好。');
+  expect((await say([{ role: 'user', content: '王先生在问' }, { role: 'assistant', content: '好' }], '怎么回？')).text).toBe('王先生您好。');
+  expect((await say(BEFORE, '怎么回？')).text).toBe('您好。');
+  // 助手自己叫过的不算
+  expect((await say([{ role: 'user', content: '在吗' }, { role: 'assistant', content: '王先生您好' }], '怎么回？')).text).toBe('您好。');
 });
 
 test('回复没有写完，当成没有通过', async () => {
@@ -159,6 +169,12 @@ describe('提议动作', () => {
     expect({ text, first: drafts[0]!.problems }).toEqual({ text: '请确认。', first: ['“养老理财体验周已经记下婉拒”说早了，还没有写下，客户经理确认后才算'] });
     expect(await ask([PROPOSE, '已经记下。', '记好了。'])).toMatchObject({ fixed: 'check_failed', text: '记反馈等你确认：养老理财体验周，婉拒，收益 4.2% 太低。', proposals: [proposal] });
   });
+  test('只说请人确认，没有提议的，打回去；重写时可以补上提议', async () => {
+    const said = '请你点一下确认：养老理财体验周，婉拒。';
+    const { text, fixed, proposals, drafts } = await ask([said, PROPOSE, said]);
+    expect({ text, fixed, proposals }).toEqual({ text: said, fixed: null, proposals: [proposal] });
+    expect(drafts[0]!.problems).toContainEqual(expect.stringContaining('没有这张卡片'));
+  });
   test('约下次联系：算好的日期和几点还给模型，念出来过得了检查；事由不还', async () => {
     const params = { date: '2027-01-09', time: '15:30', campaign: 'PensionWeek', reason: '到时有 8 万元到账' };
     const booking: Proposal = {
@@ -184,7 +200,7 @@ describe('提议动作', () => {
     ];
     expect(withSubmitted('那天约的几点？', submitted)).toBe('（客户经理已经提交：登记联系，接通了；记反馈，财富体检，婉拒，收益或利率不满意；约下次联系，2027-01-09，养老理财体验周）\n那天约的几点？');
     expect(withSubmitted('打了吗？', [submit('log_contact', '登记联系', { connected: false }, [['接通', '否']])])).toBe('（客户经理已经提交：登记联系，没有接通）\n打了吗？');
-    const say = (text: string) => converse(scripted([text, '没有查到。']).llm, catalog, queries(async () => detail), BEFORE, { ...QUESTION, standing: { submitted, optedOut: false } });
+    const say = (text: string) => converse(scripted([text, '没有查到。']).llm, catalog, queries(async () => detail), BEFORE, { ...QUESTION, standing: { submitted, optedOut: false, waiting: [] } });
     expect((await say('养老理财体验周已经记下约时间，1 月 9 日再联系。')).fixed).toBeNull();
     expect((await say('他说有 8 万元。')).drafts[0]!.problems).toEqual(['数字“8 万元”不在工具结果里']);
   });
@@ -203,7 +219,7 @@ describe('开场', () => {
   const result = { recommendation_id: 1, as_of: '2026-12-28', release: 1, items, suppressed: [] };
   const open = (lines: Line[], callTool: () => Promise<unknown> = async () => detail) => converse(scripted(lines).llm, catalog, queries(callTool), [], {
     messages: [{ role: 'user', content: openingPrompt(items) }, { role: 'tool', tool_call_id: 'opening', content: forModel(result) }],
-    uses: [{ name: 'recommend', args: {}, result }], opening: result, caller: null, standing: { submitted: [], optedOut: false },
+    uses: [{ name: 'recommend', args: {}, result }], opening: result, caller: null, standing: { submitted: [], optedOut: false, waiting: [] },
   });
   const PITCH = `您好，您有一笔定期存款 10 天后到期。${label}，${benefit}。${RISK}您想了解一下吗？`;
 
@@ -228,7 +244,7 @@ describe('开场', () => {
       const { llm, requests } = scripted(lines);
       return converse(llm, catalog, queries(async () => detail), [], {
         messages: [{ role: 'user', content: openingPrompt(items, caller) }, { role: 'tool', tool_call_id: 'opening', content: forModel(result) }],
-        uses: [{ name: 'recommend', args: {}, result }], opening: result, caller, standing: { submitted: [], optedOut: false },
+        uses: [{ name: 'recommend', args: {}, result }], opening: result, caller, standing: { submitted: [], optedOut: false, waiting: [] },
       }).then((turn) => ({ ...turn, requests }));
     };
     const REST = `您有一笔定期存款 10 天后到期。${label}，${benefit}。${RISK}您愿意了解一下吗？`;

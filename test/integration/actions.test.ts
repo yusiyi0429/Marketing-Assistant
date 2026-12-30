@@ -258,8 +258,10 @@ describe('助手提议，坐席确认', () => {
     for (const [params, reply] of [[{ ...DECLINED, outcome: 'accepted' }, seq], [DECLINED, seq - 1], [DECLINED, 99]] as const) {
       await expect(tools.submit(session, 'log_feedback', params, reply)).rejects.toMatchObject({ status: 409 });
     }
+    expect((await tools.standing(session)).waiting).toEqual(proposals);
     await tools.submit(session, 'log_feedback', DECLINED, seq);
     expect(await logged(session)).toMatchObject([{ action: 'log_feedback', params: DECLINED, reply_seq: seq }]);
+    expect((await tools.standing(session)).waiting).toEqual([proposals[1]]);
 
     expect((await bot.ask(session, '刚才的记了吗？')).fixed).toBeNull();
     expect(requests.at(-1)!.messages.at(-1)).toEqual({ role: 'user', content: '（客户经理已经提交：记反馈，大额存单专享，婉拒）\n刚才的记了吗？' });

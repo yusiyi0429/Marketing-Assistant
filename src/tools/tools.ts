@@ -135,10 +135,14 @@ export function toolbox(pool: Pool, stack = devStack) {
     submit: (session: Session, name: string, args: unknown, replySeq: number | null = null): Promise<number> =>
       within((context) => submit({ ...context, session }, name, args, replySeq)),
 
-    /** 这通来电里提交过什么，客户现在是不是谢绝营销。 */
-    standing: (session: Session): Promise<{ submitted: Submission[]; optedOut: boolean }> => within(async (context) => {
+    /** 这通来电里提交过什么，提议过、还没有确认的有哪些，客户现在是不是谢绝营销。 */
+    standing: (session: Session): Promise<{ submitted: Submission[]; optedOut: boolean; waiting: Proposal[] }> => within(async (context) => {
       const { rows } = await context.client.query<{ optedOut: boolean }>('SELECT marketing_opt_out AS "optedOut" FROM customer WHERE customer_id = $1', [session.customerId]);
-      return { submitted: await submissions({ ...context, session }), optedOut: rows[0]?.optedOut ?? false };
+      const { rows: waiting } = await context.client.query<{ proposal: Proposal }>(
+        `SELECT p AS proposal FROM app.message m, jsonb_array_elements(m.proposals) WITH ORDINALITY AS e (p, n)
+         WHERE m.session_id = $1 AND NOT EXISTS (SELECT FROM app.action_log l WHERE l.session_id = m.session_id AND l.action = p->>'action' AND l.params = p->'params')
+         ORDER BY m.seq, n`, [session.id]);
+      return { submitted: await submissions({ ...context, session }), optedOut: rows[0]?.optedOut ?? false, waiting: waiting.map((w) => w.proposal) };
     }),
   };
 }

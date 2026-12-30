@@ -65,6 +65,8 @@ const saidOf = ({ label, value }: Proposal['fields'][number]) => (value === '是
 export const withSubmitted = (text: string, submitted: Submission[]): string => (submitted.length === 0 ? text
   : `（客户经理已经提交：${submitted.map((s) => [s.label, ...checkedFields(s).map(saidOf)].join('，')).join('；')}）\n${text}`);
 
+/** 客户经理说过的话。 */
+const saidIn = (messages: ChatCompletionMessageParam[]): string[] => messages.filter((m) => m.role === 'user').map((m) => m.content as string);
 const resultsIn = (messages: ChatCompletionMessageParam[]): string[] =>
   messages.filter((m): m is ChatCompletionToolMessageParam => m.role === 'tool').map((m) => m.content as string);
 
@@ -113,7 +115,7 @@ export async function converse(
     ({ messages: [...kept, { role: 'assistant', content: text }], text, fixed, uses, proposals, drafts });
   const giveUp = (reason: FixedReason) => finish(fixedReply(reason, uses, names, start.opening !== null, proposals, start.caller), reason);
   const check = (text: string) => {
-    if (start.opening === null) return [...exitCheck(text, results(), names, { proposing: proposals.length > 0 }), ...contradicts(text, start.standing, proposals, names)];
+    if (start.opening === null) return [...exitCheck(text, results(), names, { proposing: proposals.length > 0, heard: saidIn([...history, ...kept]) }), ...contradicts(text, start.standing, proposals, names)];
     const first = start.opening.items[0]!.campaign;
     const details = uses.filter((u) => u.name === 'campaign_detail' && u.result.campaign === first);
     return openingCheck(text, start.opening, details.map((u) => forModel(u.result)), names, start.caller);
@@ -264,7 +266,7 @@ export function assistant(pool: Pool, toolbox: Toolbox, llm: Llm) {
         }
         const propose = async () => { throw new Rejected(409, '开场还没有念，客户还没有答复，没有要提议的'); };
         return converse(llm, catalog, { call: toolsOf(session).call, propose }, history,
-          { messages, uses, opening: result, caller, standing: { submitted: [], optedOut: false } });
+          { messages, uses, opening: result, caller, standing: { submitted: [], optedOut: false, waiting: [] } });
       });
     },
 
