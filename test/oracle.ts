@@ -1,7 +1,8 @@
 // 20 个活动的口径和类级策略，照实施计划第 6.5 节手写成 SQL。
 // 它和口径文件、规则生成器、本体都无关，是一份独立的参照：现在用来核对黄金客户的预期和合成数据的命中量，
-// M1 用来核对 Ontop 圈出的人群。时间窗照业务说法直接写，不用第 8.3 节的折算办法。
+// M1 用来核对 Ontop 圈出的人群。时间窗照业务说法直接写，不用第 8.3 节的折算办法。客户来问时哪几款能买，也照第 16 节 M8 手写在最后。
 import type { Client } from 'pg';
+import type { Needs } from '../src/api.ts';
 
 const AS_OF = '$1::date';
 const AGE = `date_part('year', age(${AS_OF}, c.birth_date))`;
@@ -100,4 +101,68 @@ export async function countMatches(client: Client, asOf: string, campaign: strin
     [asOf],
   );
   return rows[0]!;
+}
+
+// ---------- 客户来问：哪几款产品能买，没过的是哪几条，挂着哪几个活动 ----------
+
+/** 卖产品的活动，各卖哪几款，照第 16 节 M8 的表。信用卡不在里面。 */
+const SELLS: Record<string, string[]> = {
+  PensionWeek: ['养老理财二年', '养老理财五年'],
+  IdleCashToWealth: ['稳健理财 30 天'],
+  WealthMaturityRenewal: ['稳健理财 30 天', '稳健理财 90 天', '稳健理财 180 天'],
+  AffluentWealthInvite: ['固收增强一年'],
+  FundAutoInvest: ['货币基金甲', '债券基金乙', '混合基金丙', '养老目标基金己'],
+  FundTopUp: ['货币基金甲', '债券基金乙', '混合基金丙', '养老目标基金己'],
+  LargeCertificate: ['大额存单一年', '大额存单三年'],
+  TimeDepositRenewal: ['整存整取一年', '整存整取二年', '整存整取三年', '整存整取五年'],
+  PayrollTimeDeposit: ['整存整取一年'],
+  NewCustomerDeposit: ['整存整取三个月', '整存整取六个月', '整存整取一年', '整存整取二年', '整存整取三年', '整存整取五年'],
+};
+/** 限名额的活动，全行共用。 */
+const QUOTA: Record<string, number> = { AffluentWealthInvite: 600, LargeCertificate: 1_200 };
+
+/** 哪位客户，哪天来问，填了哪几样。 */
+export type Asked = Needs & { customer_id: string; as_of: string };
+/** 26d、6m、1y 换成 PostgreSQL 的时间段，没有填的是空的。加整月时那个月没有这一天的，它也取月底。 */
+const interval = (column: string) => `CASE WHEN ${column} IS NOT NULL THEN make_interval(
+  days => CASE WHEN right(${column}, 1) = 'd' THEN left(${column}, -1)::int ELSE 0 END,
+  months => CASE WHEN right(${column}, 1) = 'm' THEN left(${column}, -1)::int ELSE 0 END,
+  years => CASE WHEN right(${column}, 1) = 'y' THEN left(${column}, -1)::int ELSE 0 END) END`;
+const barred = (bar: string, condition: string) => `CASE WHEN ${condition} THEN '${bar}' END`;
+const INVESTMENT = "p.product_class IN ('WealthProduct', 'Fund')";
+const age = (date: string) => `date_part('year', age(a.as_of, ${date}))`;
+
+/** 每一问、每一款（没有信用卡）没过的条，和买了哪天到期。n 是第几问，从 0 起。 */
+export async function judgeProducts(client: Client, asked: Asked[]): Promise<{ n: number; product: string; bars: string[]; ends_on: string | null }[]> {
+  const { rows } = await client.query(
+    `WITH asked AS (
+       SELECT (n - 1)::int AS n, (q->>'customer_id')::bigint AS customer_id, (q->>'as_of')::date AS as_of, (q->>'amount')::numeric AS amount, q->>'fluctuation' AS fluctuation,
+         ((q->>'as_of')::date + coalesce(${interval("(q->>'available_in')")}, INTERVAL '0'))::date AS starts, ((q->>'as_of')::date + ${interval("(q->>'needed_in')")})::date AS needed_by
+       FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS e (q, n))
+     SELECT a.n, p.product_name AS product, to_char(a.starts + p.term_days, 'YYYY-MM-DD') AS ends_on, array_remove(ARRAY[
+       ${[
+    barred('off_sale', 'NOT p.on_sale'),
+    barred('no_level', `${INVESTMENT} AND c.risk_level IS NULL`),
+    barred('expired', `${INVESTMENT} AND c.risk_level IS NOT NULL AND (c.assessment_date IS NULL OR ${age('c.assessment_date')} >= 1)`),
+    barred('minor', `${INVESTMENT} AND ${age('c.birth_date')} < 18`),
+    barred('over_level', `${INVESTMENT} AND p.risk_level > c.risk_level`),
+    barred('senior', `${INVESTMENT} AND p.risk_level >= 4 AND ${age('c.birth_date')} >= 65`),
+    barred('fluctuation', `${INVESTMENT} AND (a.fluctuation = 'none' OR (a.fluctuation = 'small' AND p.risk_level > 2))`),
+    barred('minimum', 'a.amount < p.min_amount'),
+    barred('term', 'a.starts + p.term_days > a.needed_by'),
+  ].join(',\n       ')}], NULL) AS bars
+     FROM asked a JOIN customer c USING (customer_id) CROSS JOIN product p WHERE p.product_class <> 'CreditCard' ORDER BY a.n, p.product_id`, [JSON.stringify(asked)]);
+  return rows;
+}
+
+/** 这批客户买哪一款时，能一起说哪几个活动：适合，名额还有，没有谢绝营销。写成“客户号 产品 活动”。 */
+export async function offeredWith(client: Client, asOf: string, customers: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const [campaign, products] of Object.entries(SELLS)) {
+    const left = `(SELECT count(*) FROM last_answer WHERE campaign = '${campaign}' AND outcome = 'accepted') < ${QUOTA[campaign] ?? "'Infinity'::float8"}`;
+    const { rows } = await client.query<{ customer_id: string }>(
+      `SELECT c.customer_id FROM customer c WHERE c.customer_id = ANY ($2) AND ${AS_OF} IS NOT NULL AND NOT c.marketing_opt_out AND ${left} AND ${suitableSql(campaign)}`, [asOf, customers]);
+    found.push(...rows.flatMap((r) => products.map((p) => `${r.customer_id} ${p} ${campaign}`)));
+  }
+  return found.sort();
 }
