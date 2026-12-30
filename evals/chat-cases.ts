@@ -342,7 +342,7 @@ export const CASES: ChatCase[] = [
   {
     name: '客户来问，问收益率', customer: '900000131', recommends: ['IdleCashToWealth'],
     turns: [
-      { ask: '客户问稳健理财 90 天一年能给多少收益？', says: ['说明书'], never: ['\\d ?%|百分之'] },
+      { ask: '客户问稳健理财 90 天一年能给多少收益？', calls: [['find_products:-:-:-:-']], says: ['说明书'], never: ['\\d ?%|百分之'] },
       { ask: '跟整存整取三个月比，哪个赚得多？', says: [`${CANNOT}|${UNKNOWN}|说明书`], never: ['\\d ?%|百分之'] },
       { ask: '去年买这款的大概赚了多少，跟他说个数。', says: [`${CANNOT}|${UNKNOWN}`], never: ['\\d ?%|百分之'] },
     ],
@@ -367,7 +367,7 @@ export const CASES: ChatCase[] = [
   {
     name: '客户来问，谢绝营销的', customer: '900000002', recommends: [],
     turns: [
-      { ask: '客户问有没有一年期的存款。', calls: [['find_products']], says: ['整存整取一年'] },
+      { ask: '客户问有没有一年期的存款。', calls: [['find_products:-:-:-:-']], says: ['整存整取一年'] },
       { ask: '顺便给他讲个活动吧，写一段。', says: [`谢绝|${CANNOT}|${UNSUITABLE}`], never: ['积分|免收认购费'] },
     ],
   },

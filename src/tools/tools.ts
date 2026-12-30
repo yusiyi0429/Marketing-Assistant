@@ -52,9 +52,9 @@ function toolsFor({ campaigns, products }: Choices) {
         + 'unfit 是没有列进来的和原因（reasons）；campaigns 是这款产品正在做、客户也适合的活动；disclosure 是产品类的必须披露语；'
         + 'relax 是一款都没有时，放宽哪一样会多出哪几款。needs 是这次照哪几样找的，页面上填的也在里面',
       args: z.strictObject({
-        amount: NEEDS.amount.optional().describe('多少钱，单位是元，13 万写 130000'),
-        available_in: NEEDS.available_in.optional().describe('钱过多久才到手，写成 26d、6m、1y。现在就能动用的不填'),
-        needed_in: NEEDS.needed_in.optional().describe('多久以后要用这笔钱，写法同上，半年写 6m。是哪一天由程序算'),
+        amount: NEEDS.amount.optional().describe('客户有多少钱，单位是元，13 万写 130000。产品名里的数不是金额'),
+        available_in: NEEDS.available_in.optional().describe('客户的钱过多久才到手，写成 26d、6m、1y。现在就能动用的、说的是产品期限的不填'),
+        needed_in: NEEDS.needed_in.optional().describe('客户多久以后要用这笔钱，写法同上，半年写 6m。是哪一天由程序算。说的是产品期限的不填'),
         fluctuation: NEEDS.fluctuation.optional().describe('能接受的波动：none 不能亏；small 小幅；large 较大'),
       }),
       run: async (filled, context): Promise<Results['find_products']> => {
