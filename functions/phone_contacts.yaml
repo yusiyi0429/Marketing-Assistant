@@ -1,0 +1,13 @@
+function: phone_contacts
+label: 近 {days} 天电话触达次数
+description: 只数电话，短信和手机银行推送不算
+on: Customer
+params:
+  days: {type: integer, label: 天数, min: 1, max: 365}
+compute:
+  count:
+    link: hasContact
+    where:
+      all:
+        - {path: channel, op: "=", value: phone}
+        - {path: daysSinceContact, op: "<", value: $days}

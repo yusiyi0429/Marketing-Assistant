@@ -151,19 +151,31 @@ function inserts({ customers, seed, asOf }: DatasetOptions): string[] {
   ];
 }
 
-/** 重建业务表并装入数据。整个过程在一个事务里，中途失败时原来的数据还在。 */
+/** 重建业务表，用 fill 装数据。外键和索引等装完再加。 */
+export async function buildTables(client: Client, fill: () => Promise<void>): Promise<void> {
+  await client.query(sqlFile('schema.sql'));
+  await fill();
+  await client.query(sqlFile('constraints.sql'));
+}
+
+/**
+ * 重建业务表并装入合成数据。整个过程在一个事务里，中途失败时原来的数据还在。
+ * 先等正在做的查询、提交、批量和重放都做完，它们都在 app.active_run 上拿着锁；后来的等这里提交。
+ * 不等的话，查询拿着客户的锁在等 Ontop，Ontop 等这里换完表，这里又在等那把锁，谁都动不了，数据库也看不出来。
+ */
 export async function generate(client: Client, options: DatasetOptions): Promise<void> {
   validate(options);
   await client.query('BEGIN');
   try {
-    await client.query(sqlFile('schema.sql'));
-    for (const sql of inserts(options)) await client.query(sql);
-    await insertGolden(client, goldenCustomers(options.asOf));
-    await client.query(sqlFile('constraints.sql'));
-    await createAppTables(client);
+    await createAppTables(client); // 旧库的反馈要在重建业务表之前搬完
+    await client.query('LOCK TABLE app.active_run IN EXCLUSIVE MODE');
+    await buildTables(client, async () => {
+      for (const sql of inserts(options)) await client.query(sql);
+      await insertGolden(client, goldenCustomers(options.asOf));
+    });
     await client.query('TRUNCATE app.batch_run, app.match'); // 圈客结果是从原来的数据算出来的，作废
     await client.query('DELETE FROM app.dataset_info');
-    await client.query('INSERT INTO app.dataset_info VALUES ($1, $2, $3, now())', [options.asOf, options.seed, options.customers]);
+    await client.query('INSERT INTO app.dataset_info VALUES ($1, $2, $3, clock_timestamp())', [options.asOf, options.seed, options.customers]);
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');

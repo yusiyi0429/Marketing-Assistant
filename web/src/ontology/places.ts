@@ -1,0 +1,35 @@
+// 地址：# 后面写着打开的是哪一样。刷新、后退、把地址发给别人，看到的都一样。
+import type { Ontology } from '../../../src/api.ts';
+
+export const NAME = '本体平台';
+/** 口径都从客户出发，见 src/rules/compile.ts。它的下级就是客群。 */
+export const SUBJECT = 'Customer';
+
+export type Group = 'functions' | 'segments' | 'derived' | 'actions';
+export const GROUPS: Record<Group, string> = { functions: '汇总', segments: '客群', derived: '换算', actions: '动作' };
+
+/** 本体页上的 name 是类、属性、关系、策略、活动的名字，它们在一个命名空间里，不会重。没有选的是空的。 */
+export type Place =
+  | { page: 'ontology'; name: string | null }
+  | { page: 'functions'; group: Group | null; name: string | null; params: Record<string, number> };
+
+export function placeOf(hash: string): Place {
+  const [path = '', query] = hash.replace(/^#?\/?/, '').split('?');
+  const [first = '', name = ''] = path.split('/');
+  if (!Object.hasOwn(GROUPS, first)) return { page: 'ontology', name: first || null };
+  const params = Object.fromEntries([...new URLSearchParams(query)].map(([key, value]) => [key, Number(value)]));
+  return { page: 'functions', group: name === '' ? null : first as Group, name: name || null, params };
+}
+
+export const termAt = (name: string): string => `#/${name}`;
+export function itemAt(group: Group, name: string, params: Record<string, number> = {}): string {
+  const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])).toString();
+  return `#/${group}/${name}${query === '' ? '' : `?${query}`}`;
+}
+
+/** 函数的名称里留着参数的位置，例如“近 {days} 天电话触达次数”。列名字的时候写成 N，知道取值的填上。 */
+export const nameOf = (label: string, params: Record<string, number> = {}): string => label.replace(/\{(\w+)\}/g, (_, param: string) => String(params[param] ?? 'N'));
+
+/** 代码里的名字换成名称。类、属性、关系、策略、活动、函数、动作，互相都不重名。 */
+export const labelIn = ({ classes, properties, relations, functions, policies, campaigns, actions }: Ontology, name: string): string =>
+  nameOf([...classes, ...properties, ...relations, ...functions, ...policies, ...campaigns, ...actions].find((x) => x.name === name)?.label ?? name);

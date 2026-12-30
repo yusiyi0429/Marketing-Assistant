@@ -163,6 +163,23 @@
      }
     ],
     [
+     "Feedback",
+     {
+      "name": "Feedback",
+      "label": "活动反馈",
+      "synonyms": [],
+      "comment": "通话里客户对一个活动的答复，由坐席记下。一通来电里同一个活动有几条的，以最后一条为准。",
+      "unit": "条",
+      "ancestors": [
+       "Feedback"
+      ],
+      "descendants": [
+       "Feedback"
+      ],
+      "definedIn": null
+     }
+    ],
+    [
      "Fund",
      {
       "name": "Fund",
@@ -481,6 +498,22 @@
   "properties": {
    "map": [
     [
+     "aboutCampaign",
+     {
+      "name": "aboutCampaign",
+      "label": "反馈的活动",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Feedback",
+      "range": "Campaign",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "age",
      {
       "name": "age",
@@ -746,6 +779,38 @@
      }
     ],
     [
+     "feedbackDate",
+     {
+      "name": "feedbackDate",
+      "label": "反馈日期",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "feedbackOf",
+     {
+      "name": "feedbackOf",
+      "label": "反馈的客户",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "object",
+      "domain": "Feedback",
+      "range": "Customer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "hasContact",
      {
       "name": "hasContact",
@@ -823,6 +888,22 @@
       "domain": "Customer",
       "range": "Holding",
       "inverseOf": "heldBy",
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "inCall",
+     {
+      "name": "inCall",
+      "label": "来电编号",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:string",
+      "inverseOf": null,
       "derived": null,
       "recordName": null
      }
@@ -946,6 +1027,22 @@
      }
     ],
     [
+     "note",
+     {
+      "name": "note",
+      "label": "备注",
+      "synonyms": [],
+      "comment": "坐席补充的说明。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
      "ofProduct",
      {
       "name": "ofProduct",
@@ -972,6 +1069,22 @@
       "kind": "data",
       "domain": "Customer",
       "range": "xsd:date",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "outcome",
+     {
+      "name": "outcome",
+      "label": "客户的答复",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:string",
       "inverseOf": null,
       "derived": null,
       "recordName": null
@@ -1006,6 +1119,38 @@
       "unit": "级",
       "kind": "data",
       "domain": "Customer",
+      "range": "xsd:integer",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "ruleId",
+     {
+      "name": "ruleId",
+      "label": "口径编号",
+      "synonyms": [],
+      "comment": "推荐这个活动时用的是哪条口径。采纳率按口径的版本分开算。",
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
+      "range": "xsd:string",
+      "inverseOf": null,
+      "derived": null,
+      "recordName": null
+     }
+    ],
+    [
+     "ruleVersion",
+     {
+      "name": "ruleVersion",
+      "label": "口径版本",
+      "synonyms": [],
+      "comment": null,
+      "unit": null,
+      "kind": "data",
+      "domain": "Feedback",
       "range": "xsd:integer",
       "inverseOf": null,
       "derived": null,
@@ -1112,6 +1257,15 @@
   },
   "enumValues": [
    {
+    "name": "AcceptedOutcome",
+    "label": "采纳",
+    "synonyms": [],
+    "comment": "客户有意向。",
+    "unit": null,
+    "property": "outcome",
+    "code": "accepted"
+   },
+   {
     "name": "AppChannel",
     "label": "手机银行推送",
     "synonyms": [],
@@ -1119,6 +1273,15 @@
     "unit": null,
     "property": "channel",
     "code": "app"
+   },
+   {
+    "name": "CallbackOutcome",
+    "label": "回拨",
+    "synonyms": [],
+    "comment": "客户要求以后再联系。",
+    "unit": null,
+    "property": "outcome",
+    "code": "callback"
    },
    {
     "name": "CardSpendTxn",
@@ -1132,6 +1295,15 @@
     "code": "card_spend"
    },
    {
+    "name": "DeclinedOutcome",
+    "label": "婉拒",
+    "synonyms": [],
+    "comment": null,
+    "unit": null,
+    "property": "outcome",
+    "code": "declined"
+   },
+   {
     "name": "FundPurchaseTxn",
     "label": "基金申购",
     "synonyms": [
@@ -1141,6 +1313,15 @@
     "unit": null,
     "property": "kind",
     "code": "fund_purchase"
+   },
+   {
+    "name": "NotMentionedOutcome",
+    "label": "未提及",
+    "synonyms": [],
+    "comment": "这次没有提到。",
+    "unit": null,
+    "property": "outcome",
+    "code": "not_mentioned"
    },
    {
     "name": "PayrollTxn",
@@ -1240,6 +1421,51 @@
    "max": 5
   },
   {
+   "class": "Feedback",
+   "property": "feedbackDate",
+   "required": false,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Feedback",
+   "property": "inCall",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Feedback",
+   "property": "outcome",
+   "required": true,
+   "oneOf": [
+    "accepted",
+    "callback",
+    "declined",
+    "not_mentioned"
+   ],
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Feedback",
+   "property": "ruleId",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
+   "class": "Feedback",
+   "property": "ruleVersion",
+   "required": true,
+   "oneOf": null,
+   "min": null,
+   "max": null
+  },
+  {
    "class": "Holding",
    "property": "amount",
    "required": true,
@@ -1305,6 +1531,7 @@
   {
    "class": "MonthlyAsset",
    "table": "asset_monthly",
+   "key": null,
    "columns": {
     "map": [
      [
@@ -1330,6 +1557,7 @@
   {
    "class": "Contact",
    "table": "contact",
+   "key": "contact_id",
    "columns": {
     "map": [
      [
@@ -1355,6 +1583,7 @@
   {
    "class": "Customer",
    "table": "customer",
+   "key": "customer_id",
    "columns": {
     "map": [
      [
@@ -1381,8 +1610,55 @@
    "classColumn": null
   },
   {
+   "class": "Feedback",
+   "table": "feedback",
+   "key": "feedback_id",
+   "columns": {
+    "map": [
+     [
+      "feedbackDate",
+      "feedback_date"
+     ],
+     [
+      "inCall",
+      "session_id"
+     ],
+     [
+      "note",
+      "note"
+     ],
+     [
+      "outcome",
+      "outcome"
+     ],
+     [
+      "ruleId",
+      "rule_id"
+     ],
+     [
+      "ruleVersion",
+      "rule_version"
+     ]
+    ]
+   },
+   "links": {
+    "map": [
+     [
+      "aboutCampaign",
+      "https://example.org/bank-marketing#{campaign}"
+     ],
+     [
+      "feedbackOf",
+      "https://example.org/bank-marketing/customer/{customer_id}"
+     ]
+    ]
+   },
+   "classColumn": null
+  },
+  {
    "class": "Holding",
    "table": "holding",
+   "key": "holding_id",
    "columns": {
     "map": [
      [
@@ -1412,6 +1688,7 @@
   {
    "class": "Product",
    "table": "product",
+   "key": "product_id",
    "columns": {
     "map": []
    },
@@ -1423,6 +1700,7 @@
   {
    "class": "Transaction",
    "table": "txn",
+   "key": "txn_id",
    "columns": {
     "map": [
      [

@@ -1,13 +1,15 @@
 // 评审报告：文档原句、条件、中文回读逐条对照，加上活动事实、影响预览、规则体检、缺词和黄金用例。
 // 回读由程序从口径生成，评审人看到的就是将要执行的内容。见实施计划第 11 节第 5 步。
 import { basename, relative } from 'node:path';
-import { stringify } from 'yaml';
 import { ROOT } from '../config.ts';
 import type { Preview } from '../engine/preview.ts';
 import type { Status } from '../engine/evidence.ts';
 import { showCost, sumCost } from '../llm/price.ts';
+import { aggregatesIn, collapse } from '../rules/functions.ts';
 import { FINDING_TEXT } from '../rules/health.ts';
 import { formatNumber } from '../rules/readback.ts';
+import type { Condition } from '../rules/schema.ts';
+import { oneLine } from '../rules/write.ts';
 import { quotesOf, ruleFileOf, type ActivityDoc, type Base, type CheckedDraft, type Draft } from './draft-check.ts';
 import { quoteBlock } from './draft-prompt.ts';
 import type { DraftRun } from './draft.ts';
@@ -48,25 +50,22 @@ export function reviewReport(run: DraftRun, base: Base, preview: Preview | null,
     draft && draft.golden_cases.length > 0
       ? `## 建议的黄金用例\n\n${table(['客户', '预期'], draft.golden_cases.map((g) => [g.description, EXPECT[g.expect]]))}`
       : null,
-    run.status === 'ready' ? publishing(checked!, relative(ROOT, drafts)) : null,
+    run.status === 'ready' ? publishing(checked!, relative(ROOT, drafts), base) : null,
   ];
   return `${sections.filter((s) => s !== null).join('\n\n')}\n`;
 }
 
-/** 条件写成一行 YAML。引文在旁边一列，这里不重复。 */
-const oneLine = (condition: object) => {
-  const bare = JSON.parse(JSON.stringify(condition, (key, value: unknown) => (key === 'quote' ? undefined : value))) as object;
-  return `\`${stringify(bare, { collectionStyle: 'flow', lineWidth: 0, flowCollectionPadding: false }).trim()}\``;
-};
+/** 条件写成一行 YAML，和口径文件里写的一样。引文在旁边一列，这里不重复。 */
+const asWritten = (condition: Condition, base: Base) => `\`${oneLine(collapse(condition, base.functions))}\``;
 
 function conditions({ rule, manifest }: CheckedDraft, base: Base): string {
   const own = manifest.conditions.filter((c) => c.layer === 'eligibility');
   // 最外层是“或”时，整组是一条
-  const written: object[] = 'all' in rule.when ? rule.when.all : [rule.when];
+  const written: Condition[] = 'all' in rule.when ? rule.when.all : [rule.when];
   const released = base.campaigns.find((c) => c.campaign === rule.campaign);
   return [
     `## 口径\n\n${rule.rule} 第 ${rule.version} 版，${rule.effective.from} 至 ${rule.effective.to} 生效，出处是“${rule.source.section}”。下面几条都要满足。`,
-    table(['文档原句', '回读（将要执行的内容）', '条件'], own.map((c, i) => [c.quote!, c.text, oneLine(written[i]!)])),
+    table(['文档原句', '回读（将要执行的内容）', '条件'], own.map((c, i) => [c.quote!, c.text, asWritten(written[i]!, base)])),
     released ? `正在运行的是第 ${released.version} 版：\n\n${list(released.conditions.filter((c) => c.layer === 'eligibility').map((c) => c.text))}` : null,
     `活动类上继承到的策略，自动生效，不写在口径里：\n\n${list(manifest.conditions.filter((c) => c.layer === 'policy').map((c) => c.text))}`,
   ].filter((s) => s !== null).join('\n\n');
@@ -147,14 +146,14 @@ function health({ manifest, rule }: CheckedDraft, { findings }: Preview, base: B
   return lines.length === 0 ? '没有发现。' : list(lines);
 }
 
-function publishing({ facts: f, rule }: CheckedDraft, drafts: string): string {
+function publishing({ facts: f, rule }: CheckedDraft, drafts: string, base: Base): string {
   const file = basename(f.definedIn);
-  return [
-    '## 发布',
-    [
-      `1. 核对上面每一条，不对就改 ${drafts}/ 里的文件，或者改文档重新起草。`,
-      `2. 把 ${drafts}/${file} 放到 ${f.definedIn}；把 ${drafts}/campaign.ttl 放进 ontology/campaigns.ttl，${f.priority === null ? '补上优先级' : `替换原来 :${rule.campaign} 那一段`}。`,
-      '3. 执行 `pnpm release:create --by <经办> --reviewed-by <复核> --use`，两个名字不能相同。',
-    ].join('\n'),
-  ].join('\n\n');
+  const unnamed = [...aggregatesIn(collapse(rule.when, base.functions))].map(({ condition }) => `\`${oneLine(condition)}\``);
+  const steps = [
+    `核对上面每一条，不对就改 ${drafts}/ 里的文件，或者改文档重新起草。`,
+    ...(unnamed.length === 0 ? [] : [`这${unnamed.length === 1 ? '条' : '几条'}汇总和现有的函数都对不上：${unnamed.join('、')}。先看 functions/ 里有没有能用的，没有就加一个；只问有没有的，也可以改写成 not_exists。把 ${drafts}/${file} 里的换掉，不然过不了发布的检查。`]),
+    `把 ${drafts}/${file} 放到 ${f.definedIn}；把 ${drafts}/campaign.ttl 放进 ontology/campaigns.ttl，${f.priority === null ? '补上优先级' : `替换原来 :${rule.campaign} 那一段`}。`,
+    '执行 `pnpm release:create --by <经办> --reviewed-by <复核> --use`，两个名字不能相同。',
+  ];
+  return `## 发布\n\n${steps.map((step, i) => `${i + 1}. ${step}`).join('\n')}`;
 }

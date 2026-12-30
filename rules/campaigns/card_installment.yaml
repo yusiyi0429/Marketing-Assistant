@@ -11,14 +11,5 @@ when:
           all:
             - {path: ofProduct, is_a: CreditCard}
       quote: "持有我行信用卡"
-    - sum:
-        link: hasTransaction
-        path: txnAmount
-        where:
-          all:
-            - {path: kind, op: "=", value: card_spend}
-            - {path: daysSinceTxn, op: "<", value: 30}
-        op: ">="
-        value: 5000
-      quote: "最近 30 天的信用卡消费合计达到 5,000 元"
+    - {function: card_spend_total, with: {days: 30}, op: ">=", value: 5000, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}
 source: {doc: campaign_docs/card_installment.md, section: "二、目标客群"}

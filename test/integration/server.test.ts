@@ -1,11 +1,11 @@
-// 坐席接口的验收：卡片、话术、追问、反馈都有记录，别的客户查不到。用自己的一套进程和临时库；模型接口用假的 fetch，不联网。
+// 坐席接口的验收：卡片、话术、追问、动作都有记录，别的客户查不到。用自己的一套进程和临时库；模型接口用假的 fetch，不联网。
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChatCompletionMessageParam } from 'openai/resources';
 import type { Client, Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { assistant } from '../../src/agents/assistant.ts';
-import type { Customer, Recommendations, Reply } from '../../src/api.ts';
+import type { Customer, Operator, Recommendations, Reply } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { explain, recommend } from '../../src/engine/evaluate.ts';
@@ -68,8 +68,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const res = await app.request(path, { method, ...(body !== undefined && { body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }) });
   return { status: res.status, body: await res.json() as T };
 }
-async function call(customerId = CALLER): Promise<string> {
-  const { status, body } = await request<{ session_id: string }>('POST', '/api/sessions', { customer_id: customerId });
+async function call(customerId = CALLER, operatorId = '1001'): Promise<string> {
+  const { status, body } = await request<{ session_id: string }>('POST', '/api/sessions', { operator_id: operatorId, customer_id: customerId });
   expect(status).toBe(201);
   return `/api/sessions/${body.session_id}`;
 }
@@ -79,10 +79,20 @@ const idOf = (session: string) => session.split('/').at(-1)!;
 
 describe('来电和卡片', () => {
   test('客户号只在建会话时收，要是数字，客户要存在', async () => {
-    expect(await request('POST', '/api/sessions', { customer_id: '12a' })).toEqual({ status: 400, body: { error: '客户号是 1 到 18 位数字' } });
-    expect(await request('POST', '/api/sessions', { customer_id: '999999999999' })).toEqual({ status: 404, body: { error: '没有这位客户，核对一下客户号' } });
+    const open = (customerId: string) => request('POST', '/api/sessions', { operator_id: '1001', customer_id: customerId });
+    expect(await open('12a')).toEqual({ status: 400, body: { error: '客户号是 1 到 18 位数字' } });
+    expect(await open('999999999999')).toEqual({ status: 404, body: { error: '没有这位客户，核对一下客户号' } });
     expect((await request('POST', '/api/sessions', '{')).status).toBe(400);
     for (const id of ['00000000-0000-4000-8000-000000000000', 'x']) expect((await request('GET', `/api/sessions/${id}/recommendations`)).status).toBe(404);
+  });
+
+  test('签入的坐席要在名单里，来电记在这位名下', async () => {
+    const { body: operators } = await request<Operator[]>('GET', '/api/operators');
+    expect(operators).toEqual([{ id: '1001', name: '林晓' }, { id: '1002', name: '周宁' }, { id: '1003', name: '陈默' }]);
+    const session = await call(CALLER, '1002');
+    expect((await db.query('SELECT operator_id FROM app.session WHERE session_id = $1', [idOf(session)])).rows).toEqual([{ operator_id: '1002' }]);
+    expect((await request('POST', '/api/sessions', { customer_id: CALLER })).status).toBe(400);
+    expect(await request('POST', '/api/sessions', { operator_id: '9999', customer_id: CALLER })).toEqual({ status: 400, body: { error: '没有这个工号，请重新签入' } });
   });
 
   test('卡片就是引擎的推荐，加上权益和披露语。记录里有当时的发布、基准日和证据，重新评估还是一样', async () => {
@@ -118,7 +128,7 @@ describe('来电和卡片', () => {
   });
 
   test('进程的状态', async () => {
-    expect(await request('GET', '/healthz')).toEqual({ status: 200, body: { services: { postgres: true, fuseki: true, ontop: true }, release: releaseId, as_of: AS_OF } });
+    expect(await request('GET', '/healthz')).toEqual({ status: 200, body: { services: { postgres: true, fuseki: true, ontop: true }, release: releaseId, as_of: AS_OF, can_submit: true } });
   });
 });
 
@@ -214,21 +224,41 @@ describe('追问', () => {
 
   test('空的、太长的问题不收', async () => {
     const session = await call();
-    for (const text of ['  ', '问'.repeat(501)]) expect((await say(session, text)).status).toBe(400);
+    for (const text of ['  ', '问'.repeat(501), '问\0']) expect((await say(session, text)).status).toBe(400);
   });
 });
 
-test('反馈记下是哪条规则的哪一版。活动名不对时说有哪些', async () => {
-  const session = await call();
-  const recorded = await request('POST', `${session}/feedback`, { campaign: 'PensionWeek', outcome: 'callback', note: '下周再打' });
-  const { rows } = await db.query('SELECT feedback_id, campaign, rule_id, rule_version, outcome, note FROM app.feedback WHERE session_id = $1', [idOf(session)]);
-  expect(rows).toEqual([{ feedback_id: expect.any(Number), campaign: 'PensionWeek', rule_id: 'R-12', rule_version: 1, outcome: 'callback', note: '下周再打' }]);
-  expect(recorded).toEqual({ status: 201, body: { ok: true, feedback_id: rows[0].feedback_id, label: '养老理财体验周', outcome: 'callback' } });
+describe('动作', () => {
+  const submit = (session: string, name: string, body: unknown) => request<{ action_id?: number; error?: string }>('POST', `${session}/actions/${name}`, body);
 
-  const { status, body } = await request<{ error: string }>('POST', `${session}/feedback`, { campaign: 'X', outcome: 'callback' });
-  expect(status).toBe(400);
-  expect(body.error).toContain('PensionWeek');
-  expect((await request('POST', `${session}/feedback`, { campaign: 'PensionWeek', outcome: 'bought' })).status).toBe(400);
+  test('在卡片上记反馈，记下是哪条规则的哪一版。不合要求的说得出原因', async () => {
+    const session = await call();
+    expect(await submit(session, 'log_feedback', { params: { campaign: 'PensionWeek', outcome: 'callback', note: '下周再打' } })).toEqual({ status: 201, body: { action_id: expect.any(Number) } });
+    const { rows } = await db.query('SELECT campaign, rule_id, rule_version, outcome, note FROM feedback WHERE session_id = $1', [idOf(session)]);
+    expect(rows).toEqual([{ campaign: 'PensionWeek', rule_id: 'R-12', rule_version: 1, outcome: 'callback', note: '下周再打' }]);
+
+    expect(await submit(session, 'log_feedback', { params: { campaign: 'X', outcome: 'callback' } })).toMatchObject({ status: 400, body: { error: expect.stringContaining('PensionWeek') } });
+    expect((await submit(session, 'log_feedback', { params: { campaign: 'PensionWeek', outcome: 'bought' } })).status).toBe(400);
+    expect((await submit(session, 'log_feedback', { campaign: 'PensionWeek', outcome: 'callback' })).status).toBe(400);
+    expect((await submit(session, 'opt_out', { params: { quote: '别打了' }, reply_seq: 2 ** 31 })).status).toBe(400);
+    expect((await submit(session, 'drop_table', { params: {} })).status).toBe(404);
+    expect((await submit('/api/sessions/00000000-0000-4000-8000-000000000000', 'log_contact', { params: {} })).status).toBe(404);
+  });
+
+  test('助手提议的，确认后才写。客户谢绝营销以后，资料和推荐重新取就是新的', async () => {
+    const session = await call('900000131');
+    expect((await cards(session)).items.map((i) => i.campaign)).toEqual(['IdleCashToWealth']);
+    const quote = '以后别给我打电话推销了';
+    lines = [{ calls: [['opt_out', { quote }]] }, '请确认：登记谢绝营销。'];
+    const { body } = await say(session, `客户说${quote}`);
+    expect(body).toMatchObject({ text: '请确认：登记谢绝营销。', fixed: null, tools: [], proposals: [{ action: 'opt_out', label: '登记谢绝营销', fields: [{ label: '客户原话', value: quote }] }] });
+    expect((await request<Customer>('GET', `${session}/customer`)).body.opted_out).toBe(false);
+
+    expect((await submit(session, 'opt_out', { params: body.proposals[0]!.params, reply_seq: body.seq })).status).toBe(201);
+    expect((await request<Customer>('GET', `${session}/customer`)).body.opted_out).toBe(true);
+    expect((await cards(session)).items).toEqual([]);
+    expect(await submit(session, 'opt_out', { params: { quote } })).toEqual({ status: 409, body: { error: '这位客户已经登记过谢绝营销' } });
+  });
 });
 
 test('通话中切换了基准日，之后查到的按新的算', async () => {

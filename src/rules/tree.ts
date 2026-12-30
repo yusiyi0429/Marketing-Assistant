@@ -18,7 +18,9 @@ export type Compared = {
 export type Records = { link: PropertyTerm; record: ClassTerm; where: Node };
 
 export type Compare = { kind: 'compare'; property: PropertyTerm } & Compared;
-export type Aggregated = { kind: 'aggregate'; fn: Aggregate; /** count 没有。 */ property: PropertyTerm | null } & Records & Compared;
+/** 一批关联记录算成一个数：几条、合计、平均。 */
+export type Tallied = { fn: Aggregate; /** count 没有。 */ property: PropertyTerm | null } & Records;
+export type Aggregated = { kind: 'aggregate' } & Tallied & Compared;
 export type Exists = { kind: 'exists'; negated: boolean } & Records;
 
 export type Node =
@@ -29,8 +31,11 @@ export type Node =
   | Exists
   | Aggregated;
 
+/** 都要满足的几条，“且”里面套着的“且”也拆开。 */
+export const conjuncts = (node: Node): Node[] => (node.kind === 'all' ? node.items.flatMap(conjuncts) : [node]);
+
 /** 没有记录时按 0 算的聚合。平均、最小、最大没有记录时没有值。 */
-export const hasZero = (node: Aggregated): boolean => node.fn === 'count' || node.fn === 'sum';
+export const hasZero = (node: Tallied): boolean => node.fn === 'count' || node.fn === 'sum';
 
 const OPPOSITE: Record<NodeOp, NodeOp> = {
   '=': '!=', '!=': '=', '<': '>=', '>=': '<', '>': '<=', '<=': '>', between: 'not_between', not_between: 'between', in: 'not_in', not_in: 'in',

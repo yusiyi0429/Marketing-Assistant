@@ -20,7 +20,8 @@ beforeAll(async () => {
 });
 afterAll(() => db.end());
 
-const sqlRow = async (sql: string) => (await db.query({ text: sql, rowMode: 'array' })).rows[0]!.map(String) as string[];
+/** 没有值的写成 undefined，和 Ontop 那边一样：反馈表里可能还一条都没有。 */
+const sqlRow = async (sql: string) => (await db.query<(string | number | null)[]>({ text: sql, rowMode: 'array' })).rows[0]!.map((v) => (v === null ? undefined : String(v)));
 const ontopRow = async (query: string, names: string[]) => {
   const row = (await select(ONTOP_SPARQL, query))[0]!;
   return names.map((n) => row[n]);
@@ -45,6 +46,7 @@ const CLASSES: Record<string, string> = {
   Contact: 'SELECT count(*) FROM contact',
   Transaction: 'SELECT count(*) FROM txn',
   MonthlyAsset: 'SELECT count(*) FROM asset_monthly',
+  Feedback: 'SELECT count(*) FROM feedback',
   ...Object.fromEntries(Object.entries(PRODUCT_CLASSES).map(([c, where]) => [c, `SELECT count(*) FROM product WHERE ${where}`])),
 };
 
@@ -62,6 +64,12 @@ const DATA_PROPERTIES: Record<string, string> = {
   kind: 'SELECT count(kind), min(kind), max(kind) FROM txn',
   month: 'SELECT count(month), min(month), max(month) FROM asset_monthly',
   avgAum: 'SELECT count(avg_aum), min(avg_aum), max(avg_aum) FROM asset_monthly',
+  outcome: 'SELECT count(outcome), min(outcome), max(outcome) FROM feedback',
+  note: 'SELECT count(note), min(note), max(note) FROM feedback',
+  feedbackDate: 'SELECT count(feedback_date), min(feedback_date), max(feedback_date) FROM feedback',
+  inCall: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM feedback',
+  ruleId: 'SELECT count(rule_id), min(rule_id), max(rule_id) FROM feedback',
+  ruleVersion: 'SELECT count(rule_version), min(rule_version), max(rule_version) FROM feedback',
 };
 const BOOLEAN_PROPERTIES: Record<string, string> = {
   marketingOptOut: 'SELECT count(*) FILTER (WHERE marketing_opt_out), count(*) FILTER (WHERE NOT marketing_opt_out) FROM customer',
@@ -73,6 +81,8 @@ const OBJECT_PROPERTIES: Record<string, string> = {
   contactOf: 'SELECT count(*), count(DISTINCT customer_id) FROM contact',
   transactionOf: 'SELECT count(*), count(DISTINCT customer_id) FROM txn',
   assetOf: 'SELECT count(*), count(DISTINCT customer_id) FROM asset_monthly',
+  feedbackOf: 'SELECT count(customer_id), count(DISTINCT customer_id) FROM feedback',
+  aboutCampaign: 'SELECT count(*), count(DISTINCT campaign) FROM feedback',
 };
 
 describe('有绑定的类和属性', () => {
@@ -110,42 +120,45 @@ describe('有绑定的类和属性', () => {
   });
 });
 
+// 两边都查库，不拿造数时写死的值比：坐席提交的动作会改这些客户的数据。造得对不对在 synth.test.ts 里核对
 describe('黄金客户的事实逐条相同', () => {
-  const golden = () => goldenCustomers(asOf);
-  const iris = () => golden().map((c) => `<${DATA_NS}customer/${c.id}>`).join(' ');
+  const ids = () => goldenCustomers(asOf).map((c) => c.id);
+  const iris = () => ids().map((id) => `<${DATA_NS}customer/${id}>`).join(' ');
   /** 把一行拼成一段文字再排序，两边都按这个格式比。数字按数值写，空值写成 -。 */
   const line = (...values: (string | number | boolean | null | undefined)[]) =>
     values.map((v) => (v === null || v === undefined ? '-' : /^\d+\.\d+$/.test(String(v)) ? String(Number(v)) : String(v))).join(' ');
-  const compare = async (body: string, names: string[], expected: string[]) => {
+  /** sql 的第一列是客户号，后面的列和 names 对应。 */
+  const compare = async (body: string, names: string[], sql: string) => {
     const rows = await select(ONTOP_SPARQL, `SELECT ?c ${names.map((n) => `?${n}`).join(' ')} WHERE { VALUES ?c { ${iris()} } ${body} }`);
+    const { rows: expected } = await db.query<(string | number | boolean | null)[]>({ text: `${sql} WHERE customer_id = ANY($1)`, values: [ids()], rowMode: 'array' });
     expect(expected.length).toBeGreaterThan(0);
-    expect(rows.map((r) => line(customerId(r.c!), ...names.map((n) => r[n]))).sort()).toEqual(expected.sort());
+    expect(rows.map((r) => line(customerId(r.c!), ...names.map((n) => r[n]))).sort()).toEqual(expected.map((r) => line(...r)).sort());
   };
 
   test('客户', () => compare(
     '?c :birthDate ?birth ; :openDate ?open ; :marketingOptOut ?out . OPTIONAL { ?c :riskLevel ?risk }',
     ['birth', 'open', 'risk', 'out'],
-    golden().map((c) => line(c.id, c.birthDate, c.openDate, c.riskLevel, c.marketingOptOut)),
+    'SELECT customer_id, birth_date, open_date, risk_level, marketing_opt_out FROM customer',
   ));
   test('持有', () => compare(
     '?h :heldBy ?c ; :amount ?amount . OPTIONAL { ?h :maturityDate ?maturity }',
     ['amount', 'maturity'],
-    golden().flatMap((c) => c.holdings.map((h) => line(c.id, h.amount, h.maturityDate))),
+    'SELECT customer_id, amount, maturity_date FROM holding',
   ));
   test('触达', () => compare(
     '?t :contactOf ?c ; :channel ?channel ; :contactDate ?date .',
     ['channel', 'date'],
-    golden().flatMap((c) => c.contacts.map((t) => line(c.id, t.channel, t.date))),
+    'SELECT customer_id, channel, contact_date FROM contact',
   ));
   test('交易', () => compare(
     '?t :transactionOf ?c ; :kind ?kind ; :txnDate ?date ; :txnAmount ?amount .',
     ['kind', 'date', 'amount'],
-    golden().flatMap((c) => c.txns.map((t) => line(c.id, t.kind, t.date, t.amount))),
+    'SELECT customer_id, kind, txn_date, amount FROM txn',
   ));
   test('月资产', () => compare(
     '?a :assetOf ?c ; :month ?month ; :avgAum ?aum .',
     ['month', 'aum'],
-    golden().flatMap((c) => c.assets.map((a) => line(c.id, a.month, a.avgAum))),
+    'SELECT customer_id, month, avg_aum FROM asset_monthly',
   ));
 });
 

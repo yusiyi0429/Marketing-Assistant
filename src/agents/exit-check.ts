@@ -1,5 +1,5 @@
 // 出口检查：给坐席看的回复，先和本次会话的工具结果核对，见实施计划第 12.3 节。
-import type { RecommendedItem, Recommendations } from '../api.ts';
+import { OUTCOMES, type Proposal, type RecommendedItem, type Recommendations, type Submission } from '../api.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import { readPrompt } from './template.ts';
 
@@ -107,18 +107,39 @@ const squash = (text: string, digits: string) => text.replace(/[\s\p{P}]/gu, '')
 /** 说到这些，就是在说能得到什么。 */
 const GIVES = /[送赠免折返]|减金|加息|优惠|权益|优先预约|基础上加/;
 /** 对坐席说的“您”。提示词要求称呼坐席用“你”，模型有时还是会写“已经帮您记下”。 */
-export const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
+const TO_AGENT = /[帮给替为]您[记查看确]|您(?:说的|问的|要[查看确])/g;
+const addressed = (part: string) => part.replace(TO_AGENT, '').includes('您');
+
+/** 说的是等着确认的那张卡片。 */
+const CARD = /卡片|反馈|提议|拟[好了]|记[为下录]|写[下入]/;
+/** 请坐席确认时说的“您”，和只有这么一句的。 */
+const CONFIRMING = /您的?屏幕|[帮给替为]您[^，。；！？]{0,24}(?:屏幕|卡片|提议|拟好)|(?:请|麻烦|要|等)您[^，。；！？]{0,10}确认/g;
+const JUST_ASKING = /^[^，。；！？您]{0,6}您[^，。；！？]{0,10}确认(?:一下)?[。；！？\s]*$/;
+/** “可以这样说：”往后，是念给客户的。 */
+const LEAD_IN = /[说念回讲答][^，。]{0,4}：/;
+
+/**
+ * 去掉请坐席确认卡片的句子：“已经为您拟好，记为客户采纳”“还需要您在屏幕上点一下确认”。只在这一轮有提议时用。
+ * 还对客户说了别的，或者在引号里、在“可以这样说：”往后，就不是：“您在手机屏幕上点确认，就能参加”是念给客户的。
+ */
+const withoutCards = (text: string): string => text.split('\n').map((line) => {
+  const lead = LEAD_IN.exec(line)?.index ?? line.length;
+  // 引号里有句号，也不断开
+  return [...line.matchAll(/(?:“[^”]*”|[^。；！？])+[。；！？]*|[。；！？]+/g)].filter(({ 0: sentence, index }) =>
+    index + sentence.length > lead || /“[^”]*您/.test(sentence) || !(CARD.test(sentence) || JUST_ASKING.test(sentence)) || addressed(sentence.replace(CONFIRMING, '')),
+  ).map(([sentence]) => sentence).join('');
+}).join('\n');
 
 /**
  * 回复里念给客户的部分：引号里对“您”说的话；没有引号的，一行里从开始对“您”说话、或者“可以这样说：”往后都算。
+ * proposing 是这一轮提议了动作，还等着坐席确认。
  */
-export function toCustomer(text: string): string[] {
-  const addressed = (part: string) => part.replace(TO_AGENT, '').includes('您');
-  return text.split('\n').flatMap((line) => {
+export function toCustomer(text: string, proposing = false): string[] {
+  return (proposing ? withoutCards(text) : text).split('\n').flatMap((line) => {
     const quoted = [...line.matchAll(/“([^”]*)”/g)].map((m) => m[1]!).filter(addressed);
     if (quoted.length > 0) return quoted;
     const sentences = line.split(/(?<=[。！？；：])/);
-    const from = sentences.findIndex((s, i) => addressed(s) || /[说念回讲答][^，。]{0,4}：$/.test(sentences[i - 1] ?? ''));
+    const from = sentences.findIndex((s, i) => addressed(s) || LEAD_IN.test(sentences[i - 1] ?? ''));
     return from < 0 ? [] : [sentences.slice(from).join('')];
   });
 }
@@ -156,15 +177,16 @@ function leaks(said: string[], results: string[], names: Names): string[] {
  * 在介绍哪些活动：照着说了权益的；提到它的那句话在说能得到什么的；对客户说话（“您”）时提到的。
  * 坐席问条件、问时间、让记反馈时，回复里也会有活动名，那不是介绍。
  */
-export function introduced(text: string, { campaigns }: Names): Offer[] {
+export function introduced(text: string, { campaigns }: Names, proposing = false): Offer[] {
   // 名字里也有“优惠”“返现”“专属理财”，先拿掉
   const unnamed = (part: string) => campaigns.reduce((rest, { label }) => rest.replaceAll(label, ' '), part);
-  const toCustomer = unnamed(text).replace(TO_AGENT, '').includes('您');
+  const spoken = proposing ? withoutCards(text) : text;
+  const toCustomer = addressed(unnamed(spoken));
   const giving = text.split(/[。；！？\n]/).filter((sentence) => GIVES.test(unnamed(sentence)));
   // 两边的数字换成不同的符号，永远对不上
   const said = squash(unnamed(text), '+');
   return campaigns.filter(({ label, benefit }) => {
-    if (text.includes(label) && (toCustomer || giving.some((sentence) => sentence.includes(label)))) return true;
+    if ((toCustomer && spoken.includes(label)) || giving.some((sentence) => sentence.includes(label))) return true;
     const told = squash(benefit, '=');
     return Array.from({ length: told.length - SAME_RUN + 1 }, (_, i) => told.slice(i, i + SAME_RUN)).some((run) => said.includes(run));
   });
@@ -176,11 +198,68 @@ type Undisclosed = { label: string; disclosure: string };
 const missing = ({ label, disclosure }: Undisclosed) => `介绍了“${label}”，没有把它的必须披露语写全：${disclosure}`;
 
 /** 介绍了，却没有把必须披露语写全的活动。 */
-export const undisclosed = (text: string, names: Names): Undisclosed[] => introduced(text, names).flatMap(({ label, disclosure }) =>
+export const undisclosed = (text: string, names: Names, proposing = false): Undisclosed[] => introduced(text, names, proposing).flatMap(({ label, disclosure }) =>
   (disclosure === null || discloses(text, disclosure) ? [] : [{ label, disclosure }]));
 
-/** 问题列表，没有问题就是空的。results 是发给模型的工具结果，JSON 文本；scope 说明它们是什么，写在问题里。 */
-export function exitCheck(text: string, results: string[], names: Names, scope = '工具结果'): string[] {
+/** 说已经写下了：“已经帮你记下”“已把养老理财体验周记为婉拒”“登记好了”“已改成采纳”。“点了确认就记下了”“登记了以后”不算。 */
+const DONE = new RegExp([
+  '(?:已经?|刚刚?)(?:都|全部?)?(?:成功|正式)?(?:[帮给替为把将从][^，。；：！？\\n]{1,16}?)?(?:标?记(?:下|录|好|上|为)|登记(?!卡)|提交|更新|改(?:记|好|成|为|过来|(?=[：，])))',
+  '(?<!就|才|会|没|未|没有|[就才]算)(?:记(?:下|好|上|录)|登记|提交|改好)(?:好|完|成功)?了(?![^，。；：！？\\n]{0,12}(?:[以之]后|后(?=[，：]|$)|的话))',
+].join('|'));
+/** 说的是提议，或者是假设，不是写下了：“已经替你拟好一条反馈记录”“我已提交登记谢绝营销的提议”“一旦登记了”。 */
+const NOT_CLAIMED = /提议|拟[好了]|^(?:一旦|如果|要是|只要|等)/;
+const NOT_YET = /没有?(?:记|写|登记|提交|确认)|还没|尚未|不用|确认/;
+const ONLY_AFTER = /确认(?:之)?后才/;
+
+const OPT_OUT = '谢绝营销';
+const OUTCOME = new RegExp(Object.values(OUTCOMES).join('|'), 'g');
+/** 说的是哪个活动、什么答复。没有说答复的，outcome 是空的。 */
+type Claim = { about: string; outcome: string | undefined };
+
+/** 一小句话说到哪些活动，各是什么答复：“养老理财体验周从婉拒改成采纳”说的是采纳。谢绝营销也算一件事。 */
+function claimsIn(clause: string, { campaigns }: Names): Claim[] {
+  const found = [OPT_OUT, ...campaigns.map((c) => c.label)].flatMap((about) => (clause.includes(about) ? [{ about, at: clause.indexOf(about) }] : [])).sort((a, b) => a.at - b.at);
+  return found.map(({ about, at }, i) =>
+    ({ about, outcome: (clause.slice(at, found[i + 1]?.at).match(OUTCOME) ?? (found.length === 1 ? clause.match(OUTCOME) : null))?.at(-1) }));
+}
+
+/** 这通来电里提交过的动作，和客户现在是不是谢绝营销。 */
+export type Standing = { submitted: Submission[]; optedOut: boolean };
+
+/**
+ * 没有写下，却说写下了；客户谢绝营销了，却还在对客户介绍活动。proposals 是这一轮刚提议的，一定还没有写下。
+ * 按小句看：说到谢绝营销的，看客户的数据；说到活动的，看它最后一次提交的是不是这个答复；都没有说到的，看这通来电有没有提交过什么。
+ */
+export function contradicts(text: string, { submitted, optedOut }: Standing, proposals: Proposal[], names: Names): string[] {
+  const has = ({ fields }: Proposal, value: string) => fields.some((f) => f.value === value);
+  const isTrue = ({ about, outcome }: Claim) => {
+    if (about === OPT_OUT) return optedOut;
+    const last = submitted.findLast((s) => has(s, about));
+    return last !== undefined && (outcome === undefined ? !proposals.some((p) => has(p, about)) : has(last, outcome));
+  };
+  const isEarly = (sentence: string) => {
+    const clauses = sentence.split(/(?<=[，：])/);
+    const claims = clauses.map((c) => claimsIn(c, names));
+    return clauses.some((clause, i) => {
+      if (!DONE.test(clause) || NOT_CLAIMED.test(clause) || clauses.some((c, j) => j >= i && ONLY_AFTER.test(c) && claims[j]!.length === 0)) return false;
+      const outcome = clause.match(OUTCOME)?.at(-1);
+      // 自己没有说是哪件事的：冒号后面列着的，前面最近说到的，紧接着说的
+      const after = clauses.flatMap((c, j) => (j > i && (clause.endsWith('：') || j === i + 1) && !NOT_YET.test(c) ? claims[j]! : []));
+      const before = claims.slice(0, i).findLast((c) => c.length > 0) ?? [];
+      const about = [claims[i]!, clause.endsWith('：') ? after : before, after].find((c) => c.length > 0);
+      if (about) return !about.every((c) => isTrue(outcome === undefined ? c : { ...c, outcome: c.outcome ?? outcome }));
+      return submitted.length === 0 || proposals.length > 0 || (outcome !== undefined && !submitted.some((s) => has(s, outcome)));
+    });
+  };
+  const early = text.split(/[。；！？\n]/).filter(isEarly);
+  return [
+    ...early.map((sentence) => `“${sentence.trim()}”说早了，还没有写下，坐席确认后才算`),
+    ...(optedOut && toCustomer(text, proposals.length > 0).some((part) => introduced(part, names).length > 0) ? ['客户已经谢绝营销，不能再对客户介绍活动'] : []),
+  ];
+}
+
+/** 问题列表，没有问题就是空的。results 是发给模型的工具结果，JSON 文本；scope 说明它们是什么，写在问题里。proposing 见 toCustomer。 */
+export function exitCheck(text: string, results: string[], names: Names, { scope = '工具结果', proposing = false } = {}): string[] {
   if (text.trim() === '') return ['回复是空的'];
   const seen = results.join('\n');
   const known = keysIn(seen);
@@ -191,8 +270,8 @@ export function exitCheck(text: string, results: string[], names: Names, scope =
     ...names.products.filter(({ covers }) => !covers.some((w) => seen.includes(w)))
       .flatMap(({ words }) => words.filter((w) => text.includes(w)).map((w) => `产品“${w}”不在${scope}里`)),
     ...[...text.matchAll(BANNED)].map(([word]) => `“${word}”是禁语`),
-    ...undisclosed(text, names).map(missing),
-    ...leaks(toCustomer(text), results, names),
+    ...undisclosed(text, names, proposing).map(missing),
+    ...leaks(toCustomer(text, proposing), results, names),
   ])];
 }
 
@@ -219,7 +298,7 @@ export function openingCheck(text: string, { items }: Recommendations, details: 
   const due = dueFact(items);
   const own = [label, benefit].reduce((rest, quoted) => rest.replaceAll(quoted, ''), text);
   return [...new Set([
-    ...exitCheck(text, [JSON.stringify({ label, benefit, disclosure, due }), ...details], names, '可以念给客户的内容'),
+    ...exitCheck(text, [JSON.stringify({ label, benefit, disclosure, due }), ...details], names, { scope: '可以念给客户的内容' }),
     // 没有“您”的那几行也是念给客户的
     ...leaks([text], details, names),
     ...(disclosure !== null && !discloses(text, disclosure) ? [missing({ label, disclosure })] : []),

@@ -17,6 +17,7 @@ async function ensureDataset(client: Client): Promise<void> {
 }
 
 async function up(client: Client, postgresRestarted: boolean): Promise<void> {
+  await createAppTables(client);
   await ensureDataset(client);
   // 引擎在别的容器里时总要重新换一遍：它们用着的文件，可能是上一版应用生成的
   const isReady = fuseki.keeper === undefined && (await currentRun(client)) && (await isUp(fuseki)) && (await isUp(ontop));
@@ -27,8 +28,10 @@ async function up(client: Client, postgresRestarted: boolean): Promise<void> {
   console.log(`生成规则、启动 fuseki 和 ontop 用了 ${((performance.now() - started) / 1000).toFixed(1)} 秒`);
 }
 
+/** 只看不改：旧库缺的表和列由 up 和起服务的时候补。 */
 async function printRun(client: Client): Promise<void> {
-  const run = await currentRun(client);
+  const { rows } = await client.query<{ ready: boolean }>("SELECT to_regclass('app.active_run') IS NOT NULL AS ready");
+  const run = rows[0]!.ready ? await currentRun(client) : null;
   if (!run) return console.log('还没有生效的发布');
   console.log(`发布 ${run.releaseId}，基准日 ${run.asOf}`);
   const changed = await changedFiles(client);
@@ -52,7 +55,6 @@ async function status(): Promise<boolean> {
 async function withClient(work: (client: Client) => Promise<void>): Promise<void> {
   const client = await connect();
   try {
-    await createAppTables(client);
     await work(client);
   } finally {
     await client.end();

@@ -1,0 +1,11 @@
+function: demand_deposit_total
+label: 活期存款合计
+description: 名下全部活期账户的余额加起来，没有活期账户时是 0
+on: Customer
+compute:
+  sum:
+    link: holds
+    path: amount
+    where:
+      all:
+        - {path: ofProduct, is_a: DemandDeposit}

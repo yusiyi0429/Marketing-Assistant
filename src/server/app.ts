@@ -1,4 +1,4 @@
-// 坐席页面用的 HTTP 接口，见实施计划第 10.2 节。没有登录，默认只听 127.0.0.1（LISTEN_HOST）。
+// 坐席页面和本体平台用的 HTTP 接口，见实施计划第 10.2 节。签入只认人，没有口令，所以默认只听 127.0.0.1（LISTEN_HOST）。
 import { Hono, type Context } from 'hono';
 import type { Pool } from 'pg';
 import * as z from 'zod';
@@ -6,33 +6,50 @@ import type { Assistant } from '../agents/assistant.ts';
 import type { Health } from '../api.ts';
 import { customerOf } from '../customer.ts';
 import { devStack, isUp } from '../engine/processes.ts';
+import { platform } from '../platform/platform.ts';
 import { Rejected } from '../rejected.ts';
-import { findSession, openSession, type Session } from '../session.ts';
+import { findSession, openSession, operators, type Session } from '../session.ts';
 import type { Toolbox } from '../tools/tools.ts';
 
-const NewSession = z.strictObject({ customer_id: z.string() });
+const NewSession = z.strictObject({ operator_id: z.string(), customer_id: z.string() });
 /** 不写 text 是要开场话术，写了是坐席追问。 */
 const NewMessage = z.strictObject({ text: z.string().trim().min(1).max(500).optional() });
+/** params 照动作的定义核对。确认助手的提议时才有 reply_seq，是提议它的那条回复。 */
+const NewSubmission = z.strictObject({ params: z.record(z.string(), z.unknown()), reply_seq: z.int32().positive().optional() });
+
+/** 拿一位客户试算。客户号放在请求体里，不放在地址里：地址会进日志。 */
+const NewTrial = z.strictObject({ customer_id: z.string(), params: z.record(z.string(), z.unknown()).default({}) });
 
 async function bodyOf(c: Context): Promise<unknown> {
+  const text = await c.req.text();
   try {
-    return await c.req.json();
+    return JSON.parse(text, (_key, value: unknown) => {
+      if (typeof value === 'string' && value.includes('\0')) throw new Error('数据库存不下空字符');
+      return value;
+    });
   } catch {
-    throw new Rejected(400, '请求体不是合法的 JSON');
+    throw new Rejected(400, '请求体不是合法的 JSON，或者里面有空字符');
   }
 }
-async function read<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+async function read<T>(c: Context, schema: z.ZodType<T, unknown>): Promise<T> {
   const parsed = schema.safeParse(await bodyOf(c));
   if (!parsed.success) throw new Rejected(400, z.prettifyError(parsed.error));
   return parsed.data;
 }
 
 export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, stack = devStack) {
+  const pages = platform(pool, stack);
   /** 正在切换发布时也马上答，所以不去等那把锁。 */
   async function health(): Promise<Health> {
-    const active = await pool.query<{ release_id: number; as_of: string }>('SELECT release_id, as_of FROM app.active_run').then(({ rows }) => rows[0] ?? null, () => undefined);
+    const active = await pool.query<{ release_id: number; as_of: string; can_submit: boolean }>(
+      `SELECT release_id, as_of, EXISTS (SELECT FROM jsonb_object_keys(files) path WHERE path LIKE 'actions/%') AS can_submit
+       FROM app.active_run JOIN app.rule_release USING (release_id)`,
+    ).then(({ rows }) => rows[0] ?? null, () => undefined);
     const [fuseki, ontop] = await Promise.all([isUp(stack.fuseki), isUp(stack.ontop)]);
-    return { services: { postgres: active !== undefined, fuseki, ontop }, release: active?.release_id ?? null, as_of: active?.as_of ?? null };
+    return {
+      services: { postgres: active !== undefined, fuseki, ontop }, release: active?.release_id ?? null, as_of: active?.as_of ?? null,
+      can_submit: active?.can_submit ?? false,
+    };
   }
 
   return new Hono<{ Variables: { session: Session } }>()
@@ -47,9 +64,10 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
       const state = await health();
       return c.json(state, Object.values(state.services).every(Boolean) && state.release !== null ? 200 : 503);
     })
+    .get('/api/operators', async (c) => c.json(await operators(pool)))
     .post('/api/sessions', async (c) => {
-      const { customer_id: customerId } = await read(c, NewSession);
-      const { id } = await openSession(pool, customerId);
+      const { customer_id: customerId, operator_id: operatorId } = await read(c, NewSession);
+      const { id } = await openSession(pool, customerId, operatorId);
       return c.json({ session_id: id }, 201);
     })
     .use('/api/sessions/:id/*', async (c, next) => {
@@ -62,6 +80,17 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
       const { text } = await read(c, NewMessage);
       return c.json(await (text === undefined ? assistant.open(c.var.session) : assistant.ask(c.var.session, text)));
     })
-    // 参数和模型用的是同一份定义，由工具自己校验
-    .post('/api/sessions/:id/feedback', async (c) => c.json(await toolbox.call(c.var.session, 'log_feedback', await bodyOf(c)), 201));
+    .post('/api/sessions/:id/actions/:name', async (c) => {
+      const { params, reply_seq: replySeq } = await read(c, NewSubmission);
+      return c.json({ action_id: await toolbox.submit(c.var.session, c.req.param('name'), params, replySeq) }, 201);
+    })
+
+    // 本体平台，只读
+    .get('/api/ontology', async (c) => c.json(await pages.ontology()))
+    .get('/api/ontology/functions/:name/spread', async (c) => c.json(await pages.functionSpread(c.req.param('name'), c.req.query())))
+    .get('/api/ontology/derived/:name/spread', async (c) => c.json(await pages.derivedSpread(c.req.param('name'))))
+    .post('/api/ontology/:kind{functions|derived|segments}/:name/trial', async (c) => {
+      const { customer_id: customerId, params } = await read(c, NewTrial);
+      return c.json(await pages.trial(c.req.param('kind') as Parameters<typeof pages.trial>[0], c.req.param('name'), customerId, params));
+    });
 }

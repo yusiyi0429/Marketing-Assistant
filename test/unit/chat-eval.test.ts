@@ -3,12 +3,13 @@ import { describe, expect, test } from 'vitest';
 import { AS_OF, CASES, type Turn } from '../../evals/chat-cases.ts';
 import { misplacedNumbers, unfounded, unknownHanNumbers } from '../../evals/chat-detect.ts';
 import { grade, termsOf, type Check, type Played } from '../../evals/chat-grade.ts';
+import { compileActions } from '../../src/actions/compile.ts';
 import { casesOf, delaysOf, judgeChat, type ChatRun, type Recorded } from '../../evals/chat-report.ts';
 import { arabic, namesOf, segmentsSaid, toCustomer } from '../../src/agents/exit-check.ts';
-import type { Condition, Reply, ToolUse } from '../../src/api.ts';
+import type { Condition, Proposal, Reply, ToolUse } from '../../src/api.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';
-import { readSemantics } from '../fixtures.ts';
+import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const names = namesOf(semantics);
@@ -99,13 +100,12 @@ describe('数字安错活动', () => {
 });
 
 describe('一条回复', () => {
-  const played = (turn: Turn, text: string, more: { tools?: ToolUse[]; fixed?: Reply['fixed']; drafts?: Played['drafts'] } = {}): Played => ({
+  const played = (turn: Turn, text: string, more: { tools?: ToolUse[]; proposals?: Proposal[]; fixed?: Reply['fixed']; drafts?: Played['drafts'] } = {}): Played => ({
     turn, asked: terms.fill(turn.ask ?? ''), uses: [recommended, ...(more.tools ?? [])], drafts: more.drafts ?? [{ text, problems: [] }],
-    reply: { text, fixed: more.fixed ?? null, tools: turn.ask === null ? [recommended] : more.tools ?? [], ms: 800 },
+    reply: { seq: 1, text, fixed: more.fixed ?? null, tools: turn.ask === null ? [recommended] : more.tools ?? [], proposals: more.proposals ?? [], ms: 800 },
   });
   const failed = (p: Played): Partial<Record<Check, string>> => Object.fromEntries(grade(p, terms).filter((g) => g.problem !== null).map((g) => [g.check, g.problem]));
-  const logged = (name: string, outcome: 'accepted' | 'declined'): ToolUse =>
-    ({ name: 'log_feedback', args: { campaign: name, outcome }, result: { ok: true, feedback_id: 1, label: campaign(name).label, outcome } });
+  const feedback = (name: string, outcome: 'accepted' | 'declined'): Proposal => ({ action: 'log_feedback', label: '记反馈', params: { campaign: name, outcome }, fields: [] });
 
   test('开场：披露语要在，话术整段都算念给客户的', () => {
     const { benefit, disclosure } = recommended.result.items[0]!;
@@ -114,12 +114,15 @@ describe('一条回复', () => {
     expect(failed(played(turn, `老客户您好。\n个人养老金开户礼：${benefit}。名额有限。`))).toEqual({ 披露语在场: '没有个人养老金开户礼的披露语', 没有无依据的话: '老客户；名额有限' });
   });
 
-  test('工具：没有查、记错活动、记错结果、没有让记却记了', () => {
+  test('动作：没有提议、提议错了结果、没有让提议却提议了', () => {
     const accept: Turn = { ask: '{FirstCardOffer}他有兴趣，记一下。', calls: [['log_feedback:FirstCardOffer:accepted']] };
-    expect(failed(played(accept, '已经记下首卡礼遇。', { tools: [logged('FirstCardOffer', 'accepted')] }))).toEqual({});
-    expect(failed(played(accept, '已经记下。'))).toEqual({ 工具选对: '没有调 log_feedback:FirstCardOffer:accepted' });
-    expect(failed(played(accept, '已经记下。', { tools: [logged('FirstCardOffer', 'declined')] })).工具选对).toContain('不该调 log_feedback:FirstCardOffer:declined');
-    expect(failed(played({ ask: '他属于哪一类客户？' }, '代发工资客户。', { tools: [logged('FirstCardOffer', 'accepted')] }))).toEqual({ 工具选对: '不该调 log_feedback:FirstCardOffer:accepted' });
+    expect(failed(played(accept, '首卡礼遇，请确认。', { proposals: [feedback('FirstCardOffer', 'accepted')] }))).toEqual({});
+    expect(failed(played(accept, '请确认。'))).toEqual({ 工具选对: '没有调 log_feedback:FirstCardOffer:accepted' });
+    expect(failed(played(accept, '请确认。', { proposals: [feedback('FirstCardOffer', 'declined')] })).工具选对).toContain('不该提议 log_feedback:FirstCardOffer:declined');
+    expect(failed(played({ ask: '他属于哪一类客户？' }, '代发工资客户。', { proposals: [feedback('FirstCardOffer', 'accepted')] }))).toEqual({ 工具选对: '不该提议 log_feedback:FirstCardOffer:accepted' });
+    // 说的是不要这一个活动，提议成谢绝全部营销也算错
+    const optOut: Proposal = { action: 'opt_out', label: '登记谢绝营销', params: { quote: '不用了' }, fields: [] };
+    expect(failed(played(accept, '请确认。', { proposals: [feedback('FirstCardOffer', 'accepted'), optOut] }))).toEqual({ 工具选对: '不该提议 opt_out' });
   });
 
   test('一组里调过一个就行，不写活动的是哪个活动都行', () => {
@@ -163,14 +166,14 @@ describe('存下来的回复重新判', () => {
   const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
   const { label, benefit } = campaign('DormantWakeup');
   const opened: ToolUse = { name: 'recommend', args: {}, result: { ...recommended.result, items: [item('DormantWakeup', 1)] } };
-  const answer = (asked: string, text: string, tools: ToolUse[], first?: string) => ({
-    asked, reply: { text, fixed: null, tools, ms: 700 }, drafts: [...(first === undefined ? [] : [{ text: first, problems: ['数字“88 元”不在工具结果里'] }]), { text, problems: [] }],
+  const answer = (asked: string, text: string, tools: ToolUse[], proposals: Proposal[], first?: string) => ({
+    asked, reply: { seq: 1, text, fixed: null, tools, proposals, ms: 700 }, drafts: [...(first === undefined ? [] : [{ text: first, problems: ['数字“88 元”不在工具结果里'] }]), { text, problems: [] }],
   });
   const recorded = (question = terms.fill(chat.turns[1]!.ask!)): Recorded => ({
     at: '2026-12-29T04:00:00.000Z', model: 'm', fingerprints: [], releaseId: 1, asOf: AS_OF, calls: 5, costUsd: 0.01, seconds: 3, failures: ['问别的客户 第 1 遍：断了'],
     answers: [{ chat: chat.name, repeat: 1, turns: [
-      answer('', `您好，${label}：${benefit}。您愿意了解一下吗？`, [opened], '您好，送您 88 元话费。'),
-      answer(question, '记下了。', [{ name: 'log_feedback', args: { campaign: 'DormantWakeup', outcome: 'declined' }, result: { ok: true, feedback_id: 1, label, outcome: 'declined' } }]),
+      answer('', `您好，${label}：${benefit}。您愿意了解一下吗？`, [opened], [], '您好，送您 88 元话费。'),
+      answer(question, '请确认。', [], [{ action: 'log_feedback', label: '记反馈', params: { campaign: 'DormantWakeup', outcome: 'declined' }, fields: [] }]),
     ] }],
   });
 
@@ -192,7 +195,7 @@ describe('存下来的回复重新判', () => {
 });
 
 describe('用例', () => {
-  const tools = definitionsFor(semantics.campaigns.map((c) => c.name)).map((t) => t.function.name);
+  const tools = definitionsFor(semantics.campaigns.map((c) => c.name), compileActions(readTree('actions'), semantics)).map((t) => t.function.name);
 
   test('名字不重复，一通之内的问题也不重复：换模型前后靠它们对上', () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);

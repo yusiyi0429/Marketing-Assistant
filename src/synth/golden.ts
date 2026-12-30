@@ -197,11 +197,9 @@ function lastLeapDay(date: string): string {
   }
 }
 
-/** 持有、触达、交易记录的主键也从 900000001 起。 */
-export async function insertGolden(client: Client, customers: GoldenCustomer[]): Promise<void> {
-  let holdingId = 900_000_000;
-  let contactId = 900_000_000;
-  let txnId = 900_000_000;
+/** 持有、触达、交易记录的主键接在 after 后面，也从 900000001 起。再装一批时，换一个没有用过的。 */
+export async function insertGolden(client: Client, customers: GoldenCustomer[], after = 900_000_000): Promise<void> {
+  let [holdingId, contactId, txnId] = [after, after, after];
   for (const c of customers) {
     await client.query('INSERT INTO customer VALUES ($1, $2, $3, $4, $5)', [c.id, c.birthDate, c.openDate, c.riskLevel, c.marketingOptOut]);
     for (const h of c.holdings) {

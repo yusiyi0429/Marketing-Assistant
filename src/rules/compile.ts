@@ -1,14 +1,19 @@
 // 第 8.1 节的检查，顺带把口径编译成条件树：查到一个名字，就换成本体里的条目。
 // 有一处不对就不给结果，而是把全部问题一起抛出（RuleProblems）。
+import { isDeepStrictEqual } from 'node:util';
 import { assertDate } from '../dates.ts';
 import { boundNames, hasData } from '../semantic/bindings.ts';
 import type { Campaign, Policy } from '../semantic/campaigns.ts';
 import type { Constraint } from '../semantic/constraints.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm } from '../semantic/vocabulary.ts';
-import { RuleProblems, showPath, type Problem, type RuleFile, type RuleSet } from './load.ts';
-import { AGGREGATES, type Aggregate, type CampaignRule, type Comparison, type Condition, type Group, type Linked, type Path, type Scalar } from './schema.ts';
-import { negate, type Compared, type Node, type Records } from './tree.ts';
+import { fill, type Tally } from './functions.ts';
+import { RuleProblems, type Problem, type RuleFile, type RuleSet } from './load.ts';
+import {
+  AGGREGATES,
+  type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type Scalar,
+} from './schema.ts';
+import { negate, type Compared, type Node, type Records, type Tallied } from './tree.ts';
 
 export type CompiledCampaign = {
   campaign: Campaign;
@@ -20,6 +25,8 @@ export type CompiledCampaign = {
 export type Compiled = {
   segments: { segment: ClassTerm; definition: Node }[];
   campaigns: CompiledCampaign[];
+  /** 函数填上参数才能编译。取值在不在范围里，由调用的人先核对。 */
+  functions: { rule: FunctionRule; at: (values: Record<string, number>) => Tallied }[];
 };
 
 type Scope = {
@@ -53,6 +60,8 @@ type Allowed = Pick<Constraint, 'oneOf' | 'min' | 'max'>;
 /** 按基准日折算的属性，往前往后最多推一千年。再远就算不出合法的日期，数据库会报错。 */
 const FARTHEST = { yearsSince: 1000, monthsSince: 12_000, daysSince: 365_000, daysUntil: 365_000 };
 
+const UNDOCUMENTED = '只有活动口径能写 quote，这里没有可以核对的文档';
+
 /** 比较引文之前把连续的空白压成一个空格。 */
 export const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -71,7 +80,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     problems.set(JSON.stringify(problem), problem); // 一条策略会按每个适用的活动各编译一遍，同样的问题只报一次
   }
   function report(file: RuleFile<unknown>, path: Path, message: string): void {
-    add({ file: file.file, line: file.lineOf(path), at: showPath(path), message });
+    add({ file: file.file, ...file.locate(path), message });
   }
 
   // ---------- 条件 ----------
@@ -143,19 +152,27 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     return { link, record, where: group(c.where, [...path, 'where'], { ...scope, object: record, nested: true }) };
   }
 
-  function aggregate(fn: Aggregate, c: Linked & Comparison & { path?: string }, path: Path, scope: Scope): Node {
-    if (scope.nested) report(scope.file, path, `${fn} 只能直接写在客户这一层，不能放进 where`);
+  /** 聚合算的是哪些记录、哪个属性，算出来是什么类型、能取哪些值。 */
+  function tallied(fn: Aggregate, c: Tally, path: Path, scope: Scope): { records: Records; property: PropertyTerm | null; range: string; allowed: Allowed | null } | null {
     const records = linked(c, path, scope);
-    if (!records) return broken;
-    if (c.path === undefined) return { kind: 'aggregate', fn, property: null, ...records, ...compared(c, 'xsd:integer', null, path, scope) };
+    if (!records) return null;
+    if (c.path === undefined) return { records, property: null, range: 'xsd:integer', allowed: null };
     const property = findProperty(c.path, [...path, 'path'], { ...scope, object: records.record });
-    if (!property) return broken;
+    if (!property) return null;
     const additive = fn === 'sum' || fn === 'avg';
     if (property.kind !== 'data' || !TYPES[property.range!]!.ordered || (additive && (property.derived || property.range === 'xsd:date'))) {
       report(scope.file, [...path, 'path'], `${property.name}（${property.label}）不能用在 ${fn} 里`);
-      return broken;
+      return null;
     }
-    return { kind: 'aggregate', fn, property, ...records, ...compared(c, additive ? 'xsd:decimal' : property.range!, additive ? null : allowedValues(property), path, scope) };
+    return { records, property, range: additive ? 'xsd:decimal' : property.range!, allowed: additive ? null : allowedValues(property) };
+  }
+
+  function aggregate(fn: Aggregate, c: Tally & Comparison, path: Path, scope: Scope): Node {
+    if (scope.nested) report(scope.file, path, `${fn} 只能直接写在客户这一层，不能放进 where`);
+    const tally = tallied(fn, c, path, scope);
+    if (!tally) return broken;
+    const { records, property, range, allowed } = tally;
+    return { kind: 'aggregate', fn, property, ...records, ...compared(c, range, allowed, path, scope) };
   }
 
   function member(name: string, path: Path, scope: Scope): Node {
@@ -191,7 +208,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
       return broken;
     }
     const fn = AGGREGATES.find((f) => f in c)!;
-    return aggregate(fn, (c as Record<Aggregate, Linked & Comparison & { path?: string }>)[fn], [...path, fn], scope);
+    return aggregate(fn, (c as Record<Aggregate, Tally & Comparison>)[fn], [...path, fn], scope);
   }
 
   function group(g: Group, path: Path, scope: Scope): Node {
@@ -219,6 +236,31 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     }
     return definitions.get(name)!;
   }
+
+  // ---------- 函数：参数取最小和最大各查一遍，中间的就都成立 ----------
+
+  function flawsOf(f: RuleFile<FunctionRule>): Problem[] {
+    const { on, params = {}, compute } = f.rule;
+    const flawsAt = (end: 'min' | 'max') => {
+      const values = Object.entries(params).map(([param, range]) => [param, range[end]] as const);
+      const { fn, tally } = fill(compute, Object.fromEntries(values));
+      tallied(fn, tally, ['compute', fn], { file: f, object: classes.get(on)!, nested: false, campaign: null });
+      for (const { path } of quotes(tally.where, ['compute', fn, 'where'])) report(f, path, UNDOCUMENTED);
+      const found = [...problems.values()];
+      problems.clear();
+      const noted = (p: Problem): Problem => ({ ...p, message: `${p.message}（${values.map(([param, value]) => `${param} 取 ${value}`).join('、')} 时）` });
+      return { found, noted };
+    };
+    const [low, high] = [flawsAt('min'), flawsAt('max')];
+    // 两头报得一样的和参数无关。不一样的写明参数取了几，同一处只报一头
+    return [
+      ...low.found.map((p) => (high.found.some((q) => isDeepStrictEqual(p, q)) ? p : low.noted(p))),
+      ...high.found.filter((q) => !low.found.some((p) => p.at === q.at)).map(high.noted),
+    ];
+  }
+  // 函数有错就停在这里，不然每个引用它的地方都要跟着报一遍
+  const flaws = rules.functions.flatMap(flawsOf);
+  if (flaws.length > 0) throw new RuleProblems(flaws);
 
   // ---------- 本体和口径文件互相指认，一一对应 ----------
 
@@ -261,7 +303,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     for (const f of rules.campaigns) checkSource(f, docs);
     for (const f of [...rules.segments, ...rules.policies]) {
       for (const { path } of quotes('when' in f.rule ? f.rule.when : f.rule.unless, ['when' in f.rule ? 'when' : 'unless'])) {
-        report(f, path, '只有活动口径能写 quote，这里没有可以核对的文档');
+        report(f, path, UNDOCUMENTED);
       }
     }
   }
@@ -281,6 +323,14 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   // ---------- 汇总 ----------
 
   const compiled: Compiled = {
+    functions: rules.functions.map((file) => ({
+      rule: file.rule,
+      at: (values) => {
+        const { fn, tally } = fill(file.rule.compute, values);
+        const { records, property } = tallied(fn, tally, ['compute', fn], { file, object: classes.get(file.rule.on)!, nested: false, campaign: null })!;
+        return { fn, property, ...records };
+      },
+    })),
     segments: rules.segments.flatMap((file) => {
       const segment = classes.get(file.rule.segment);
       if (!segment) return [];

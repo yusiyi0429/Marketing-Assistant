@@ -1,6 +1,6 @@
 // 电话。没有来电时是页面中间的号码框，接通后缩成顶上的通话条，是同一个东西。
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Phone, PhoneOff } from 'lucide-react';
+import { Phone, PhoneOff, RotateCw } from 'lucide-react';
 import { Button } from '#ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '#ui/input-group';
 import type { Call, Desk } from './call.ts';
@@ -56,7 +56,8 @@ export function Dial({ desk: { connecting, refused, answer }, trouble }: { desk:
 }
 
 /** 唯一能挂断的地方。结果都记了，挂断就亮起来。 */
-export function Island({ call: { customerId, since, until, cards, outcomes }, desk }: { call: Call; desk: Desk }) {
+export function Island({ call, desk }: { call: Call; desk: Desk }) {
+  const { customerId, since, until, cards, outcomes } = call;
   const done = cards.items.every(({ campaign }) => outcomes[campaign] !== undefined);
   const box = useMorph();
   return (
@@ -69,6 +70,13 @@ export function Island({ call: { customerId, since, until, cards, outcomes }, de
     </div>
   );
 }
+
+/** 挂断以后还没有登记成的，在通话条下面说一声。 */
+export const Unregistered = ({ what, reason, onRetry }: { what: string; reason: string; onRetry: () => void }) => (
+  <p role="alert" className="mx-4 mb-4 flex max-w-xl animate-in items-center gap-3 self-center rounded-3xl bg-card py-1.5 pr-1.5 pl-4 text-sm text-destructive shadow-lg shadow-shade/8 duration-300 fade-in slide-in-from-top-2">
+    {what}没有登记：{reason}<Button variant="secondary" size="sm" onClick={onRetry}><RotateCw data-icon="inline-start" />重试</Button>
+  </p>
+);
 
 function Timer({ since, until }: { since: number; until: number | null }) {
   const [now, setNow] = useState(since);

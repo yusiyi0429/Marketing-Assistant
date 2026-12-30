@@ -55,6 +55,8 @@ test('展示值只有折算后的数，不带原始日期', () => {
     [maturing, { count2: '1', value2: '2027-01-07' }, '1 笔，最近一笔 10 天后到期'],
     [maturing, { count2: '2', value2: AS_OF }, '2 笔，最近一笔今天到期'],
     [recent, { count2: '1', value2: '2026-09-30' }, '1 笔，最近一笔 89 天前交易'],
+    // 条件直接拿日期比的，也只说离基准日多远
+    [{ column: 'latest', label: '到期日', unit: null, by: null, test: { op: '>=', value: '2027-01-01' }, missing: 'fail' }, { latest: '2027-01-07' }, '10 天后'],
     [{ all: [maturing] }, { count2: '0' }, '0 笔'],
     [{ any: [age, risk] }, { birthDate: '1961-12-20' }, '年龄 65 周岁；风险等级 缺数据'],
   ];

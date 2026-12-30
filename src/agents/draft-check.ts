@@ -29,13 +29,15 @@ export type Draft = z.infer<typeof draftSchema>;
 /** 一份活动文档：在仓库里的路径和全文。 */
 export type ActivityDoc = { path: string; text: string };
 
-/** 起草依据的那个发布。词汇、策略、客群和已有的活动都出自它。 */
+/** 起草依据的那个发布。词汇、策略、客群和已有的活动都出自它，只有函数不是。 */
 export type Base = {
   releaseId: number;
   asOf: string;
   semantics: Semantics;
   rules: RuleSet;
   campaigns: ManifestCampaign[];
+  /** 工作目录里的函数：草稿要放进工作目录，引用得对着那里的写。 */
+  functions: RuleSet['functions'];
 };
 
 export type CheckedDraft = {
@@ -153,17 +155,16 @@ function compileDraft({ campaign: c }: Draft, drafted: NonNullable<Draft['rule']
     campaign: facts.name, version: (released?.version ?? 0) + 1, effective: { from: c.validFrom, to: c.validTo }, subject: 'Customer',
     when: drafted.when, source: { doc: doc.path, section: drafted.section },
   };
-  const yaml = ruleYaml(rule);
-  // 只编译这一个活动：客群和策略用发布里的，别的活动有没有问题和它无关
+  // 只编译这一个活动：客群和策略用发布里的，别的活动有没有问题和它无关。编译的是模型的写法，报错才指得到它自己的输出
   const campaign = { ...facts, priority: facts.priority ?? 0, policies: inheritedPolicies(cls, base) };
   const compiled = compileRules(
-    { ...rules, campaigns: parseRules({ [definedIn]: yaml }).campaigns }, { ...semantics, campaigns: [campaign] }, { [doc.path]: doc.text },
+    { ...rules, campaigns: parseRules({ [definedIn]: ruleYaml(rule) }).campaigns }, { ...semantics, campaigns: [campaign] }, { [doc.path]: doc.text },
   );
   const { campaigns, files } = generate(compiled, semantics.vocabulary.enumValues, base.asOf);
   return {
     facts, rule, manifest: campaigns[0]!,
     files: {
-      [basename(definedIn)]: yaml, 'campaign.ttl': campaignTurtle(facts),
+      [basename(definedIn)]: ruleYaml(rule, base.functions), 'campaign.ttl': campaignTurtle(facts),
       ...Object.fromEntries(Object.entries(files).filter(([name]) => name.endsWith('.rq'))),
     },
   };

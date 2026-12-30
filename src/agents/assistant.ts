@@ -1,14 +1,15 @@
 // 坐席助手：开场话术和坐席追问，见实施计划第 12.1、12.2 节。
 // 一轮里的消息等有了回复再一次存进库，中途出错的不留下半截，接着问时上文总是完整的。
+import { isDeepStrictEqual } from 'node:util';
 import type { ChatCompletionMessageParam, ChatCompletionMessageToolCall, ChatCompletionToolMessageParam } from 'openai/resources';
 import type { Pool } from 'pg';
-import type { FixedReason, Recommendations, RecommendedItem, Reply, Results, ToolUse } from '../api.ts';
+import type { FixedReason, Proposal, Recommendations, RecommendedItem, Reply, Results, Submission, ToolUse } from '../api.ts';
 import { ASSISTANT_MODEL } from '../config.ts';
 import type { Llm } from '../llm/client.ts';
 import { Rejected } from '../rejected.ts';
 import type { Session } from '../session.ts';
 import type { Catalog, Toolbox } from '../tools/tools.ts';
-import { dueFact, exitCheck, namesOf, openingCheck } from './exit-check.ts';
+import { contradicts, dueFact, exitCheck, namesOf, openingCheck, type Standing } from './exit-check.ts';
 import { fixedReply } from './fixed-reply.ts';
 import { fill, readPrompt } from './template.ts';
 
@@ -30,10 +31,19 @@ export function openingPrompt(items: RecommendedItem[]): string {
 }
 
 /** 编号、排位、发布号这些模型用不着，留着的话，里面的数字会让出口检查放过编造的数。 */
-const HIDDEN = new Set(['id', 'rank', 'release', 'recommendation_id', 'feedback_id']);
+const HIDDEN = new Set(['id', 'rank', 'release', 'recommendation_id']);
 /** 发给模型的样子。数字都带着单位，出口检查才分得出 3 级和 3%。 */
 export const forModel = (result: unknown): string => JSON.stringify(result, (key, value: unknown) =>
   (HIDDEN.has(key) ? undefined : key === 'min_risk_level' && value !== null ? `${value} 级` : value));
+
+/** 提议的结果，写给模型看。照坐席的话抄来的文字不还给它，里面的数字也会让出口检查放过编造的数。 */
+const pending = ({ label, params, fields }: Proposal): string => JSON.stringify({
+  proposed: label, status: '等坐席确认，还没有写下', ...Object.fromEntries(fields.filter((f) => !Object.values(params).includes(f.value)).map((f) => [f.label, f.value])),
+});
+
+/** 坐席这通来电里提交过什么，写在问话前面。页面上自己点的，模型没有别的办法知道。 */
+const withSubmitted = (text: string, submitted: Submission[]): string => (submitted.length === 0 ? text
+  : `（坐席已经提交：${submitted.map((s) => [s.label, ...s.fields.map((f) => f.value)].join('，')).join('；')}）\n${text}`);
 
 const resultsIn = (messages: ChatCompletionMessageParam[]): string[] =>
   messages.filter((m): m is ChatCompletionToolMessageParam => m.role === 'tool').map((m) => m.content as string);
@@ -47,8 +57,13 @@ export type Turn = {
   text: string;
   fixed: FixedReason | null;
   uses: ToolUse[];
+  /** 提议的动作，还没有写。 */
+  proposals: Proposal[];
   drafts: Draft[];
 };
+
+/** 模型能调的：查询马上有结果；动作只能提议，坐席确认了由页面提交。 */
+export type Tools = { call: (name: string, args: unknown) => Promise<unknown>; propose: (name: string, args: unknown) => Promise<Proposal> };
 
 type Start = {
   /** 这一轮开头的消息。开场时还有代模型调的那次 recommend。 */
@@ -56,25 +71,26 @@ type Start = {
   uses: ToolUse[];
   /** 开场时是那次推荐，话术要按它查。追问时是空的。 */
   opening: Recommendations | null;
+  standing: Standing;
 };
 
 /** 跑一轮：模型要查什么就查，直到它写出通过检查的回复，或者改用固定话术。 */
 export async function converse(
-  llm: Llm, catalog: Catalog, callTool: (name: string, args: unknown) => Promise<unknown>,
-  history: ChatCompletionMessageParam[], start: Start,
+  llm: Llm, catalog: Catalog, tools: Tools, history: ChatCompletionMessageParam[], start: Start,
 ): Promise<Turn> {
   const names = namesOf(catalog.semantics);
   const kept = [...start.messages];
   const uses = [...start.uses];
+  const proposals: Proposal[] = [];
   const drafts: Draft[] = [];
   const messages: ChatCompletionMessageParam[] = [{ role: 'system', content: systemPrompt(catalog.campaigns) }, ...history, ...kept];
   const signal = AbortSignal.timeout(MODEL_TIMEOUT_MS);
   const results = () => resultsIn([...history, ...kept]);
   const finish = (text: string, fixed: FixedReason | null): Turn =>
-    ({ messages: [...kept, { role: 'assistant', content: text }], text, fixed, uses, drafts });
-  const giveUp = (reason: FixedReason) => finish(fixedReply(reason, uses, names, start.opening !== null), reason);
+    ({ messages: [...kept, { role: 'assistant', content: text }], text, fixed, uses, proposals, drafts });
+  const giveUp = (reason: FixedReason) => finish(fixedReply(reason, uses, names, start.opening !== null, proposals), reason);
   const check = (text: string) => {
-    if (start.opening === null) return exitCheck(text, results(), names);
+    if (start.opening === null) return [...exitCheck(text, results(), names, { proposing: proposals.length > 0 }), ...contradicts(text, start.standing, proposals, names)];
     const first = start.opening.items[0]!.campaign;
     const details = uses.filter((u) => u.name === 'campaign_detail' && u.result.campaign === first);
     return openingCheck(text, start.opening, details.map((u) => forModel(u.result)), names);
@@ -89,7 +105,11 @@ export async function converse(
       return { reply: reply(JSON.stringify({ error: '参数不是合法的 JSON' })) };
     }
     try {
-      const result = await callTool(name, args);
+      if (catalog.proposals.includes(name)) {
+        const proposal = await tools.propose(name, args);
+        return { reply: reply(pending(proposal)), proposal };
+      }
+      const result = await tools.call(name, args);
       return { reply: reply(forModel(result)), use: { name, args, result } as ToolUse };
     } catch (e) {
       // 参数不对的告诉模型，让它改；别的是系统出错，这一轮就不答了
@@ -110,6 +130,8 @@ export async function converse(
       if (calls === MAX_CALLS) break; // 查了也没有机会再答了
       const answers = await Promise.all(wanted.map(answer));
       uses.push(...answers.flatMap((a) => a.use ?? []));
+      // 同样的提议说了两遍，坐席只用确认一次
+      for (const { proposal } of answers) if (proposal && !proposals.some((p) => isDeepStrictEqual(p, proposal))) proposals.push(proposal);
       const round = [reply.message, ...answers.map((a) => a.reply)];
       kept.push(...round);
       messages.push(...round);
@@ -128,37 +150,41 @@ export async function converse(
 /** 开场时代模型调的那次 recommend 的编号，库里凭它认出哪一轮是开场。 */
 const OPENING = 'opening';
 /** 存着的一条消息。给坐席看的回复才有 ms。 */
-type Saved = { body: ChatCompletionMessageParam; fixed: FixedReason | null; ms: number | null };
+type Saved = { seq: number; body: ChatCompletionMessageParam; fixed: FixedReason | null; ms: number | null };
 
 /** 已经有的开场话术。它的依据就是卡片，不再带一遍。 */
 function openingIn(saved: Saved[]): Reply | null {
   const from = saved.findIndex(({ body }) => 'tool_calls' in body && body.tool_calls?.[0]?.id === OPENING);
   const said = from < 0 ? undefined : saved.slice(from).find((m) => m.ms !== null);
-  return said ? { text: said.body.content as string, fixed: said.fixed, tools: [], ms: said.ms! } : null;
+  return said ? { seq: said.seq, text: said.body.content as string, fixed: said.fixed, tools: [], proposals: [], ms: said.ms! } : null;
 }
 
 export function assistant(pool: Pool, toolbox: Toolbox, llm: Llm) {
+  const toolsOf = (session: Session): Tools => ({
+    call: (name, args) => toolbox.call(session, name as keyof Results, args), propose: (name, args) => toolbox.propose(session, name, args),
+  });
   const savedIn = async (session: Session): Promise<Saved[]> =>
-    (await pool.query<Saved>('SELECT body, fixed, duration_ms AS ms FROM app.message WHERE session_id = $1 ORDER BY seq', [session.id])).rows;
+    (await pool.query<Saved>('SELECT seq, body, fixed, duration_ms AS ms FROM app.message WHERE session_id = $1 ORDER BY seq', [session.id])).rows;
 
-  /** 存下这一轮，把推荐和念出它的那条回复连起来。 */
-  async function save(session: Session, after: number, turn: Turn, ms: number): Promise<void> {
+  /** 存下这一轮，把推荐和念出它的那条回复连起来。返回那条回复是第几条消息。 */
+  async function save(session: Session, after: number, turn: Turn, ms: number): Promise<number> {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       const last = turn.messages.length - 1;
       for (const [i, body] of turn.messages.entries()) {
         const about = i === last
-          ? [turn.fixed, turn.fixed === 'nothing_suitable' ? null : ASSISTANT_MODEL, JSON.stringify(turn.drafts), ms]
-          : [null, null, null, null];
+          ? [turn.fixed, turn.fixed === 'nothing_suitable' ? null : ASSISTANT_MODEL, JSON.stringify(turn.drafts), ms, JSON.stringify(turn.proposals)]
+          : [null, null, null, null, null];
         await client.query(
-          'INSERT INTO app.message (session_id, seq, body, fixed, model, drafts, duration_ms) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          'INSERT INTO app.message (session_id, seq, body, fixed, model, drafts, duration_ms, proposals) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
           [session.id, after + i + 1, JSON.stringify(body), ...about],
         );
       }
       const recommended = turn.uses.filter((u) => u.name === 'recommend').map((u) => u.result.recommendation_id);
       await client.query('UPDATE app.recommendation SET reply_seq = $1 WHERE recommendation_id = ANY($2)', [after + last + 1, recommended]);
       await client.query('COMMIT');
+      return after + last + 1;
     } catch (e) {
       await client.query('ROLLBACK');
       if ((e as { code?: string }).code === '23505') throw new Rejected(409, '这通来电还有一个问题没有答完，等它答完再问');
@@ -171,8 +197,8 @@ export function assistant(pool: Pool, toolbox: Toolbox, llm: Llm) {
   async function reply(session: Session, history: ChatCompletionMessageParam[], started: number, make: () => Promise<Turn>): Promise<Reply> {
     const turn = await make();
     const ms = Math.round(performance.now() - started);
-    await save(session, history.length, turn, ms);
-    return { text: turn.text, fixed: turn.fixed, tools: turn.uses, ms };
+    const seq = await save(session, history.length, turn, ms);
+    return { seq, text: turn.text, fixed: turn.fixed, tools: turn.uses, proposals: turn.proposals, ms };
   }
 
   return {
@@ -199,20 +225,21 @@ export function assistant(pool: Pool, toolbox: Toolbox, llm: Llm) {
         const catalog = await toolbox.catalog();
         if (!first) {
           const text = fixedReply('nothing_suitable', uses, namesOf(catalog.semantics), true);
-          return { messages: [...messages, { role: 'assistant', content: text }], text, fixed: 'nothing_suitable', uses, drafts: [] };
+          return { messages: [...messages, { role: 'assistant', content: text }], text, fixed: 'nothing_suitable', uses, proposals: [], drafts: [] };
         }
-        return converse(llm, catalog, (name, args) => toolbox.call(session, name as keyof Results, args), history,
-          { messages, uses, opening: result });
+        const propose = async () => { throw new Rejected(409, '电话刚接通，客户还没有答复，没有要提议的'); };
+        return converse(llm, catalog, { call: toolsOf(session).call, propose }, history,
+          { messages, uses, opening: result, standing: { submitted: [], optedOut: false } });
       });
     },
 
     /** 坐席追问。 */
     async ask(session: Session, text: string): Promise<Reply> {
       const started = performance.now();
-      const history = (await savedIn(session)).map((m) => m.body);
-      return reply(session, history, started, async () =>
-        converse(llm, await toolbox.catalog(), (name, args) => toolbox.call(session, name as keyof Results, args), history,
-          { messages: [{ role: 'user', content: text }], uses: [], opening: null }));
+      const [saved, standing] = await Promise.all([savedIn(session), toolbox.standing(session)]);
+      const history = saved.map((m) => m.body);
+      return reply(session, history, started, async () => converse(llm, await toolbox.catalog(), toolsOf(session), history,
+        { messages: [{ role: 'user', content: withSubmitted(text, standing.submitted) }], uses: [], opening: null, standing }));
     },
   };
 }

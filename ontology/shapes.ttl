@@ -26,3 +26,11 @@
 :MonthlyAssetShape a sh:NodeShape ; sh:targetClass :MonthlyAsset ;
     sh:property [ sh:path :month ;  sh:minCount 1 ] ;
     sh:property [ sh:path :avgAum ; sh:minCount 1 ; sh:minInclusive 0 ] .
+
+# 反馈日期没有写必填：2026-12-30 之前记的反馈没有存日期
+:FeedbackShape a sh:NodeShape ; sh:targetClass :Feedback ;
+    sh:property [ sh:path :outcome ;      sh:minCount 1 ; sh:in ( "accepted" "declined" "callback" "not_mentioned" ) ] ;
+    sh:property [ sh:path :inCall ;       sh:minCount 1 ] ;
+    sh:property [ sh:path :ruleId ;       sh:minCount 1 ] ;
+    sh:property [ sh:path :ruleVersion ;  sh:minCount 1 ] ;
+    sh:property [ sh:path :feedbackDate ] .

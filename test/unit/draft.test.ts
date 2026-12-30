@@ -15,10 +15,10 @@ import { parseRules } from '../../src/rules/load.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const sources = readTree('rules');
+const sources = readTree('rules', 'functions');
 const rules = parseRules(sources);
 const { campaigns } = generate(compileRules(rules, semantics), semantics.vocabulary.enumValues, '2026-12-28');
-const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns };
+const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns, functions: rules.functions };
 
 const docOf = (name: string): ActivityDoc => ({ path: `campaign_docs/${name}.md`, text: readTree('campaign_docs')[`campaign_docs/${name}.md`]! });
 const exampleOf = (name: string) => JSON.parse(readFileSync(join(PROMPTS_DIR, 'draft', `${name}.json`), 'utf8')) as Draft;
@@ -48,6 +48,9 @@ describe('提示词', () => {
     expect(prompt).not.toMatch(/\{\{|undefined|\[object/);
     const used = Object.values(sources).flatMap((text) => [...text.matchAll(/\b(?:path|link|is_a|class): (\w+)/g)].map((m) => m[1]!));
     for (const name of new Set([...used, ...semantics.campaigns.map((c) => c.class)])) expect(prompt).toContain(`- ${name} `);
+    // 模型不知道有函数：策略和客群里的汇总照展开的写，它写的由程序换成引用
+    expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
+    for (const { rule } of rules.functions) expect(prompt).not.toContain(rule.function);
   });
 
   test('除了两个示例，别的活动的答案不在里面', () => {
@@ -166,6 +169,26 @@ describe('带着报错重试', () => {
     const report = reviewReport(await draftRule(llm, 'm', docOf('senior_deposit_care'), base), base, null, 'build/drafts/senior_deposit_care');
     expect(report).toContain('| 年龄不低于 60 周岁，或风险等级为 1 级 | `{any: [{path: age, op: ">=", value: 60}, {path: riskLevel, op: =, value: 1}]}` |');
     expect(report).toContain('> - **60 周岁及以上的长辈客户**；\n> - **风险测评结果为 1 级，只适合存款类产品的客户**。');
+  });
+
+  test('评审报告：汇总照口径文件里的引用写；没有函数能算的，提醒先加一个', async () => {
+    const draft = exampleOf('wealth_checkup');
+    const report = async () => reviewReport(await draftRule(scripted([JSON.stringify(draft)]).llm, 'm', docOf('wealth_checkup'), base), base, null, 'build/drafts/wealth_checkup');
+    const named = await report();
+    expect(named).toContain('| 近 90 天内电话触达为 0 次 | `{function: phone_contacts, with: {days: 90}, op: =, value: 0}` |');
+    expect(named).not.toContain('都对不上');
+
+    // 不限电话，就没有现成的函数
+    (draft.rule!.when as { all: { count?: { where: { all: object[] } } }[] }).all[1]!.count!.where.all.shift();
+    const unnamed = await report();
+    expect(unnamed).toContain('\n2. 这条汇总和现有的函数都对不上：`{count: {link: hasContact, where: {all: [{path: daysSinceContact, op: <, value: 90}]}, op: =, value: 0}}`。先看 functions/ 里有没有能用的，没有就加一个；只问有没有的，也可以改写成 not_exists。把 build/drafts/wealth_checkup/wealth_checkup.yaml 里的换掉，不然过不了发布的检查。\n3. ');
+    expect(unnamed).toContain('\n4. 执行 `pnpm release:create');
+  });
+
+  test('正在运行的发布还没有函数，草稿也照工作目录里的写引用', () => {
+    const older = { ...base, rules: { ...rules, functions: [] } };
+    const { checked } = checkDraft(JSON.stringify(exampleOf('wealth_checkup')), docOf('wealth_checkup'), older);
+    expect(checked!.files['wealth_checkup.yaml']).toContain('- {function: phone_contacts, with: {days: 90}, op: "=", value: 0, quote:');
   });
 
   test('评审报告：引用过的每一处都加粗，两头是字才会生效；文档自己的加粗不留', async () => {

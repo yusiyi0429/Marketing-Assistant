@@ -1,10 +1,11 @@
 // 在线评估：一位客户现在适合哪些活动，每个条件的实际值是多少。约定见实施计划第 8.4、9.3 节。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Client } from 'pg';
+import type { Client, Pool } from 'pg';
 import { DATA_NS } from '../config.ts';
 import type { ManifestCondition } from '../rules/generate.ts';
 import { CUSTOMER_ID } from '../rules/render.ts';
+import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { select, shorten } from '../sparql.ts';
 import { judge, show, type Status } from './evidence.ts';
 import { devStack, type Stack } from './processes.ts';
@@ -92,6 +93,24 @@ export async function withRun<T>(client: Client, stack: Stack, work: (run: Activ
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
+}
+
+/** 正在运行的发布，连同它的语义层，和这一次用的连接。 */
+export type OnRelease = { client: Client; run: ActiveRun; semantics: Semantics };
+/** 每次取一个连接，在正在运行的发布上做一件事。语义层换了发布才重新读。 */
+export function onRelease(pool: Pool, stack: Stack) {
+  let known: { releaseId: number; semantics: Semantics } | null = null;
+  return async function within<T>(work: (context: OnRelease) => Promise<T> | T): Promise<T> {
+    const client = await pool.connect();
+    try {
+      return await withRun(client, stack, async (run) => {
+        if (known?.releaseId !== run.releaseId) known = { releaseId: run.releaseId, semantics: await loadSemantics(stack.fuseki.endpoint) };
+        return work({ client, run, semantics: known.semantics });
+      });
+    } finally {
+      client.release();
+    }
+  };
 }
 
 /** 某个活动为什么适合，或者哪一条没过。 */

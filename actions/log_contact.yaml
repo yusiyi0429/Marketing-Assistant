@@ -1,0 +1,11 @@
+# 挂断时由页面提交：有活动记了采纳、婉拒或回拨，这通电话才算一次触达。助手不提议
+action: log_contact
+label: 登记电话触达
+description: 这通电话里介绍过活动，记一次电话触达。近 30 天打过几次，频控从这里数
+by: 坐席
+on: Customer
+requires:
+  - {once_per: call, message: 这通来电已经登记过触达}
+effects:
+  - create: Contact
+    set: {contactOf: $customer, channel: phone, contactDate: $today}

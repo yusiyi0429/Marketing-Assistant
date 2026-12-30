@@ -1,0 +1,299 @@
+// 本体平台的只读接口：条数、分布、试算都和手写 SQL 相同。SQL 照说明的意思写，不看生成的查询。用自己的一套进程和临时库。
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Client, Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { Ontology, Spread, Trial } from '../../src/api.ts';
+import { BUILD_DIR } from '../../src/config.ts';
+import { openPool } from '../../src/db/client.ts';
+import { stackOn, stopJava } from '../../src/engine/processes.ts';
+import { activate, createRelease } from '../../src/engine/release.ts';
+import { createApp } from '../../src/server/app.ts';
+import { readTree } from '../fixtures.ts';
+import { inParallel, temporaryDatabase } from './helpers.ts';
+
+const AS_OF = '2026-12-28';
+const D = `DATE '${AS_OF}'`;
+const stack = stackOn('-platform-test', { fuseki: 33049, ontop: 38094, checker: 33050 }, join(BUILD_DIR, 'platform-test-releases'));
+let db: Client;
+let drop: () => Promise<void>;
+let pool: Pool;
+let releaseId: number;
+let app: ReturnType<typeof createApp>;
+
+/** 每张表的内容各算一个校验和。 */
+async function contentsOf(client: Client): Promise<Record<string, string>> {
+  const { rows } = await client.query<{ name: string }>("SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname IN ('public', 'app') ORDER BY 1");
+  const sums: Record<string, string> = {};
+  for (const { name } of rows) sums[name] = (await client.query<{ sum: string }>(`SELECT count(*) || ' ' || coalesce(sum(hashtextextended(t::text, 0)), 0) AS sum FROM ${name} t`)).rows[0]!.sum;
+  return sums;
+}
+let before: Record<string, string>;
+
+/** 现有的五个函数里没有的写法：换算过的属性取最小，where 里的“或”，“且”里面再套一层，直接拿日期算、拿日期比。 */
+const EXTRA = {
+  'functions/last_contact.yaml': `function: last_contact
+label: 最近一次触达是几天前
+description: 从来没有触达过的客户没有这个数
+on: Customer
+compute:
+  min: {link: hasContact, path: daysSinceContact, where: {all: [{path: channel, op: in, value: [phone, sms]}]}}
+`,
+  'functions/due_or_large.yaml': `function: due_or_large
+label: {days} 天内到期的，或者 10 万元以上的，有几笔
+description: 两样占一样就数
+on: Customer
+params:
+  days: {type: integer, label: 天数, min: 0, max: 720}
+compute:
+  count:
+    link: holds
+    where:
+      any:
+        - {path: daysToMaturity, op: between, value: [0, $days]}
+        - {path: amount, op: ">=", value: 100000}
+`.replace('label: {days}', 'label: "{days}').replace('有几笔', '有几笔"'),
+  'functions/recent_calls.yaml': `function: recent_calls
+label: 近 10 天电话触达次数
+description: 条件多套了一层
+on: Customer
+compute:
+  count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {all: [{path: daysSinceContact, op: "<", value: 10}]}]}}
+`,
+  'functions/latest_maturity.yaml': `function: latest_maturity
+label: 2027 年以后最晚的到期日
+description: 没有这样的持有就没有这个数
+on: Customer
+compute:
+  max: {link: holds, path: maturityDate, where: {all: [{path: maturityDate, op: ">=", value: "2027-01-01"}]}}
+`,
+};
+
+beforeAll(async () => {
+  ({ db, drop } = await temporaryDatabase('platform_test', { customers: 3_000, seed: 11, asOf: AS_OF }));
+  const files = { ...readTree('ontology', 'rules', 'functions', 'actions'), ...EXTRA };
+  releaseId = (await createRelease(db, { createdBy: '经办人', reviewedBy: '复核人' }, stack, files)).id;
+  await activate(db, releaseId, AS_OF, stack);
+  before = await contentsOf(db);
+  pool = openPool('platform_test');
+  app = createApp(pool, {} as Parameters<typeof createApp>[1], {} as Parameters<typeof createApp>[2], stack); // 这几个接口用不到工具和助手
+});
+afterAll(async () => {
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await pool.end();
+  await drop();
+  rmSync(stack.releases, { recursive: true, force: true });
+});
+
+async function request<T>(path: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const res = await app.request(`/api/ontology${path}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  return { status: res.status, body: await res.json() as T };
+}
+const tryOn = (path: string, customerId: string, params?: object) => request<Trial>(`/${path}/trial`, { customer_id: customerId, ...(params && { params }) });
+
+// ---------- 照函数的说明手写，都是 customer c 上的一个值 ----------
+
+const holdings = (select: string, where: string) => `(SELECT ${select} FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND ${where})`;
+const contacts = (select: string, where: string) => `(SELECT ${select} FROM contact t WHERE t.customer_id = c.customer_id AND ${where})`;
+const spent = (select: string, days: number) => `(SELECT ${select} FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'card_spend' AND ${D} - t.txn_date < ${days})`;
+const assets = (months: number) =>
+  `(SELECT avg(avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id AND a.month >= date_trunc('month', ${D}) - INTERVAL '${months} months' AND a.month < date_trunc('month', ${D}))`;
+const phone = (days: number) => contacts('count(*)', `t.channel = 'phone' AND ${D} - t.contact_date < ${days}`);
+const demand = holdings('coalesce(sum(h.amount), 0)', "p.product_class = 'DemandDeposit'");
+const lastContact = contacts(`min(${D} - t.contact_date)`, "t.channel IN ('phone', 'sms')");
+const latestMaturity = holdings(`max(h.maturity_date) - ${D}`, "h.maturity_date >= DATE '2027-01-01'");
+const dueOrLarge = (days: number) => holdings('count(*)', `(h.maturity_date BETWEEN ${D} AND ${D} + ${days} OR h.amount >= 100000)`);
+
+/** 同时试几位。一位要并着查两三次，再多，和别的集成测试加起来，数据库的 100 个连接就不够了。 */
+const AT_ONCE = 2;
+
+/** 几个一组，和页面上的写法一样。 */
+const byCount = (unit: string) => `CASE WHEN v < 5 THEN v || ' ${unit}' WHEN v < 10 THEN '5 至 9 ${unit}' WHEN v < 20 THEN '10 至 19 ${unit}' WHEN v < 50 THEN '20 至 49 ${unit}' ELSE '更多' END`;
+const MONEY = `CASE WHEN v = 0 THEN '0 元' WHEN v < 1000 THEN '不到 1,000 元' WHEN v < 5000 THEN '1,000 至 5,000 元' WHEN v < 10000 THEN '5,000 至 1 万元'
+  WHEN v < 50000 THEN '1 万至 5 万元' WHEN v < 100000 THEN '5 万至 10 万元' WHEN v < 500000 THEN '10 万至 50 万元' WHEN v < 1000000 THEN '50 万至 100 万元' WHEN v < 5000000 THEN '100 万至 500 万元' ELSE '更多' END`;
+/** 活期合计有两个门槛，20 万那个不在固定的台阶上，另外切一刀。 */
+const DEMAND_MONEY = MONEY.replace("WHEN v < 500000 THEN '10 万至 50 万元'", "WHEN v < 200000 THEN '10 万至 20 万元' WHEN v < 500000 THEN '20 万至 50 万元'");
+const EVEN = (width: number, unit: string) => `(floor(v / ${width}) * ${width})::int || ' 至 ' || (floor(v / ${width}) * ${width} + ${width - 1})::int || ' ${unit}'`;
+
+const FUNCTIONS: [path: string, value: string, label: string, isMoney?: boolean][] = [
+  ['phone_contacts?days=30', phone(30), byCount('次')],
+  ['phone_contacts?days=90', phone(90), byCount('次')],
+  ['card_spend_count?days=30', spent('count(*)', 30), byCount('笔')],
+  ['card_spend_count?days=365', spent('count(*)', 365), byCount('笔')],
+  ['card_spend_total?days=30', spent('coalesce(sum(t.amount), 0)', 30), MONEY, true],
+  ['demand_deposit_total', demand, DEMAND_MONEY, true],
+  ['average_assets?months=3', assets(3), MONEY, true],
+  ['average_assets?months=1', assets(1), MONEY, true],
+  ['last_contact', lastContact, EVEN(20, '天')],
+  ['due_or_large?days=365', dueOrLarge(365), byCount('笔')],
+  ['recent_calls', phone(10), byCount('次')],
+  ['latest_maturity', latestMaturity, EVEN(100, '天')],
+];
+const spreadPath = (path: string) => `/functions/${path.replace(/^\w+/, (name) => `${name}/spread`)}`;
+
+test('全部定义一次取齐，条数和业务表相同', async () => {
+  const { status, body } = await request<Ontology>('');
+  expect([status, body.release, body.as_of]).toEqual([200, releaseId, AS_OF]);
+  const counted = async (sql: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM ${sql}`)).rows[0]!.n);
+  const held = (...classes: string[]) => counted(`holding JOIN product USING (product_id) WHERE product_class IN (${classes.map((c) => `'${c}'`).join()})`);
+  const expected = {
+    Customer: await counted('customer'), Holding: await counted('holding'), Contact: await counted('contact'), Transaction: await counted('txn'),
+    MonthlyAsset: await counted('asset_monthly'), Feedback: 0, Product: await counted('product'),
+    DemandDeposit: await held('DemandDeposit'), TimeDeposit: await held('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'), LumpSumDeposit: await held('LumpSumDeposit'),
+    InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
+    Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 4,
+    NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
+    PayrollCustomer: await counted(`customer c WHERE EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`),
+    AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),
+  };
+  expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
+  for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
+  expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'recent_calls']);
+});
+
+describe('函数的分布', () => {
+  test.each(FUNCTIONS)('%s：每一组的人数和手写 SQL 相同', async (path, value, label) => {
+    const { status, body } = await request<Spread>(spreadPath(path));
+    expect(status).toBe(200);
+    const { rows } = await db.query<{ label: string | null; n: string; low: string }>(
+      `SELECT CASE WHEN v IS NOT NULL THEN ${label} END AS label, count(*) AS n, min(v) AS low FROM (SELECT ${value} AS v FROM customer c) x GROUP BY 1 ORDER BY low`,
+    );
+    const valued = rows.filter((r) => r.label !== null);
+    expect(body.bins.filter((b) => b.count > 0)).toEqual(valued.map((r) => ({ label: r.label, count: Number(r.n) })));
+    expect(body.missing).toBe(Number(rows.find((r) => r.label === null)?.n ?? 0));
+    expect(body.total).toBe(rows.reduce((sum, r) => sum + Number(r.n), 0));
+  });
+
+  test('口径里的门槛画得出来，挡住的、圈到的人数和手写 SQL 相同', async () => {
+    const reached = async (value: string, test: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM customer c WHERE ${value} ${test}`)).rows[0]!.n);
+    const cutsOf = async (path: string) => (await request<Spread>(spreadPath(path))).body.cuts;
+    expect(await cutsOf('phone_contacts?days=30')).toEqual([
+      { before: 2, side: 'below', text: '理财类活动、信用卡类活动不推', count: await reached(phone(30), '>= 2') },
+      { before: 3, side: 'below', text: '存款类活动不推', count: await reached(phone(30), '>= 3') },
+    ]);
+    expect(await cutsOf('phone_contacts?days=90')).toEqual([{ before: 1, side: 'above', text: '财富体检', count: await reached(phone(90), '= 0') }]);
+    expect(await cutsOf('phone_contacts?days=31')).toEqual([]); // 参数不一样，那几个门槛说的不是这张图
+    expect((await cutsOf('demand_deposit_total')).map((c) => [c.text, c.count])).toEqual([['活期闲钱理财', await reached(demand, '>= 100000')], ['大额存单专享', await reached(demand, '>= 200000')]]);
+    expect((await cutsOf('average_assets?months=3')).map((c) => [c.text, c.count])).toEqual([['财富客户', await reached(assets(3), '>= 500000')]]);
+  });
+
+  test('怎么算的，一步一步说得清', async () => {
+    const stepsOf = async (path: string) => (await request<Spread>(spreadPath(path))).body.steps;
+    expect(await stepsOf('phone_contacts?days=30')).toEqual(['触达记录', '触达渠道为电话', '近 30 天内', '有几次']);
+    expect(await stepsOf('average_assets?months=3')).toEqual(['月资产记录', '近 3 个整月', '月日均资产平均']);
+    expect(await stepsOf('latest_maturity')).toEqual(['持有记录', '到期日不早于 2027-01-01', '到期日最大', '离基准日还有几天']);
+  });
+
+  test('时间窗比库里的记录还长时，说明最早的一条在什么时候', async () => {
+    const oldestOf = async (path: string) => (await request<Spread>(spreadPath(path))).body.oldest;
+    const { rows: [first] } = await db.query<{ days: number }>(`SELECT ${D} - min(contact_date) AS days FROM contact`);
+    expect([await oldestOf(`phone_contacts?days=${first!.days}`), await oldestOf(`phone_contacts?days=${first!.days + 2}`)]).toEqual([null, `库里最早的触达记录在 ${first!.days} 天前`]);
+    expect([await oldestOf('average_assets?months=3'), await oldestOf('demand_deposit_total')]).toEqual([null, null]);
+  });
+});
+
+test.each<[string, string, string, string]>([
+  ['age', 'customer', `date_part('year', age(${D}, birth_date))`, "(floor(v / 10) * 10)::int || ' 至 ' || (floor(v / 10) * 10 + 9)::int || ' 周岁'"],
+  ['daysToMaturity', 'holding', `maturity_date - ${D}`, "CASE WHEN v < 0 THEN '已过 ' || -(floor(v / 100.0) * 100 + 99)::int || ' 至 ' || -(floor(v / 100.0) * 100)::int || ' 天' ELSE (v / 100 * 100) || ' 至 ' || (v / 100 * 100 + 99) || ' 天' END"],
+  ['monthsAgo', 'asset_monthly', `(date_part('year', ${D}) - date_part('year', month)) * 12 + date_part('month', ${D}) - date_part('month', month)`, "v || ' 个月'"],
+])('换算 %s 的分布，和手写 SQL 相同', async (name, table, value, label) => {
+  const { body } = await request<Spread>(`/derived/${name}/spread`);
+  const { rows } = await db.query<{ label: string | null; n: string; low: string }>(
+    `SELECT CASE WHEN v IS NOT NULL THEN ${label} END AS label, count(*) AS n, min(v) AS low FROM (SELECT ${value} AS v FROM ${table}) x GROUP BY 1 ORDER BY low`,
+  );
+  expect(body.bins.filter((b) => b.count > 0)).toEqual(rows.filter((r) => r.label !== null).map((r) => ({ label: r.label!.replace('已过 -', '已过 '), count: Number(r.n) })));
+  expect(body.missing).toBe(Number(rows.find((r) => r.label === null)?.n ?? 0));
+});
+
+describe('试一位客户', () => {
+  test('函数算出来的数，和手写 SQL 相同；打勾的记录加起来就是它', async () => {
+    const { rows } = await db.query<Record<string, string | null>>(`SELECT c.customer_id AS id, ${FUNCTIONS.map(([, value], i) => `${value} AS f${i}`).join(', ')}
+      FROM customer c WHERE customer_id >= 900000000 OR customer_id % 20 = 0`);
+    expect(rows.length).toBeGreaterThan(150);
+    await inParallel(rows, async (row) => {
+      for (const [i, [path, , , isMoney]] of FUNCTIONS.entries()) {
+        const [, name, query] = /^(\w+)\??(.*)$/.exec(path)!;
+        const { body } = await tryOn(`functions/${name}`, row.id!, Object.fromEntries([...new URLSearchParams(query)].map(([k, v]) => [k, Number(v)])));
+        if (body.kind !== 'value') throw new Error('应当是一个值');
+        const expected = row[`f${i}`];
+        const shown = body.value === null ? null : Number(body.value.replace(/[^\d.]/g, ''));
+        if (expected == null) expect(shown, `${row.id} ${path}`).toBeNull();
+        else expect(shown, `${row.id} ${path}`).toBeCloseTo(Number(expected), 1);
+
+        const amounts = body.records.filter((r) => r.counted).map((r) => Number(r.cells.at(-1)!.text.replace(/[^\d.]/g, '')));
+        const total = amounts.reduce((sum, n) => sum + n, 0);
+        const fromRecords = !isMoney ? amounts.length : name === 'average_assets' ? total / amounts.length : total;
+        if (name === 'last_contact' || name === 'latest_maturity') expect(amounts.at(name === 'last_contact' ? 0 : -1) ?? null).toBe(expected === null ? null : Number(expected)); // 近的在前
+        else if (expected !== null) expect(fromRecords, `${row.id} ${path} 的记录`).toBeCloseTo(Number(expected), 1);
+      }
+    }, AT_ONCE);
+  }, 120_000);
+
+  test('在不在一个客群里，和手写 SQL 相同，逐条件的证据也对得上', async () => {
+    const PAYROLL = `EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`;
+    const { rows } = await db.query<{ id: string; payroll: boolean; affluent: boolean }>(`SELECT c.customer_id AS id, ${PAYROLL} AS payroll, coalesce(${assets(3)} >= 500000, false) AS affluent
+      FROM customer c WHERE customer_id >= 900000000 OR customer_id % 40 = 0`);
+    for (const segment of ['payroll', 'affluent'] as const) expect(new Set(rows.map((r) => r[segment])).size, segment).toBe(2); // 在和不在的都有
+    await inParallel(rows, async ({ id, payroll, affluent }) => {
+      for (const [name, isIn] of [['PayrollCustomer', payroll], ['AffluentCustomer', affluent]] as const) {
+        const { body } = await tryOn(`segments/${name}`, id);
+        expect(body, `${id} ${name}`).toMatchObject({ kind: 'member', isMember: isIn });
+        if (body.kind === 'member' && name === 'PayrollCustomer') expect(body.conditions[0]!.records.some((r) => r.counted), id).toBe(isIn);
+      }
+    }, AT_ONCE);
+  });
+
+  // 900000111：60 周岁，一笔 10 天后到期的整存整取。见 src/synth/golden.ts
+  test('记录写清楚哪一格没满足，只给折算后的数，不带日期和客户号', async () => {
+    const caller = '900000111';
+    expect((await tryOn('derived/age', caller)).body).toEqual({ kind: 'value', value: '60 周岁', records: [] });
+    expect((await tryOn('derived/daysToMaturity', caller)).body).toEqual({ kind: 'records', records: [{ counted: true, cells: [{ text: '10 天后到期', met: true }] }] });
+    expect((await tryOn('segments/NearMaturityTimeDepositCustomer', caller)).body).toEqual({
+      kind: 'member', isMember: true, conditions: [{
+        text: '持有 0 至 30 天内到期的定期存款', status: 'met', shown: '1 笔，最近一笔 10 天后到期',
+        records: [{ counted: true, cells: [{ text: '整存整取', met: true }, { text: '10 天后到期', met: true }] }],
+      }],
+    });
+    expect((await tryOn('functions/demand_deposit_total', caller)).body).toEqual({
+      kind: 'value', value: '0 元', records: [{ counted: false, cells: [{ text: '整存整取', met: false }, { text: '50,000 元', met: true }] }],
+    });
+    // “或”写在一格里，有一样满足就算
+    expect((await tryOn('functions/due_or_large', caller, { days: 30 })).body).toEqual({
+      kind: 'value', value: '1 笔', records: [{ counted: true, cells: [{ text: '10 天后到期，50,000 元', met: true }] }],
+    });
+    // 900000004：近 30 天内打过两次电话
+    const contacted = (await tryOn('functions/phone_contacts', '900000004', { days: 10 })).body;
+    expect(contacted).toEqual({
+      kind: 'value', value: '1 次', records: [
+        { counted: true, cells: [{ text: '电话', met: true }, { text: '5 天前', met: true }] }, { counted: false, cells: [{ text: '电话', met: true }, { text: '29 天前', met: false }] },
+      ],
+    });
+    expect(JSON.stringify(contacted)).not.toMatch(/\d{4}-\d{2}|\d{9}/);
+    // 条件多套一层，写成别的样子，该打勾的还是这些；客户号前面多写了 0，还是这一位
+    expect((await tryOn('functions/recent_calls', '900000004')).body).toEqual(contacted);
+    expect((await tryOn('functions/phone_contacts', '0900000004', { days: 10 })).body).toEqual(contacted);
+    // 直接拿日期算的，也不把日期给出去
+    expect((await tryOn('functions/latest_maturity', caller)).body).toEqual({ kind: 'value', value: '10 天后', records: [{ counted: true, cells: [{ text: '到期日在 10 天后', met: true }] }] });
+    // 从来没有触达过，最近一次就没有值，不能当成 0 天
+    expect((await tryOn('functions/last_contact', caller)).body).toEqual({ kind: 'value', value: null, records: [] });
+  });
+});
+
+test('名字、参数、客户号不对的，说得出错在哪里', async () => {
+  const refused = async (path: string, body?: unknown) => { const r = await request<{ error?: string }>(path, body); return [r.status, r.body.error]; };
+  expect(await refused('/functions/nothing/spread')).toEqual([404, '没有 nothing 这个函数']);
+  expect(await refused('/derived/amount/spread')).toEqual([404, '没有 amount 这种换算']);
+  expect(await refused('/segments/Customer/trial', { customer_id: '1' })).toEqual([404, '没有 Customer 这个客群']);
+  expect(await refused('/campaigns/PensionWeek/trial', { customer_id: '1' })).toEqual([404, '没有这个接口']);
+  for (const days of ['0', '366', '30.5', 'x', '']) expect(await refused(`/functions/phone_contacts/spread?days=${days}`), days).toEqual([400, '天数要填 1 到 365 之间的整数']);
+  expect(await refused('/functions/phone_contacts/spread')).toEqual([400, '天数要填 1 到 365 之间的整数']);
+  expect(await refused('/functions/phone_contacts/spread?days=30&months=3')).toEqual([400, 'phone_contacts 没有 months 这个参数']);
+  expect(await refused('/functions/phone_contacts/trial', { customer_id: '1', params: { days: true } })).toEqual([400, '天数要填 1 到 365 之间的整数']);
+  expect(await refused('/functions/phone_contacts/trial', { customer_id: '1 OR 1=1', params: { days: 30 } })).toEqual([400, '客户号是 1 到 18 位数字']);
+  expect(await refused('/functions/phone_contacts/trial', { customer_id: '999999999999', params: { days: 30 } })).toEqual([404, '没有这位客户，核对一下客户号']);
+  expect((await refused('/functions/phone_contacts/trial', { customer_id: 1360 }))[0]).toBe(400);
+});
+
+test('只读：上面全部查过一遍，库里什么都没有变', async () => {
+  expect(await contentsOf(db)).toEqual(before);
+});

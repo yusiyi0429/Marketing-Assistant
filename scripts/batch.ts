@@ -15,7 +15,9 @@ try {
   console.table(Object.entries(run.counts).map(([campaign, customers]) => ({ 活动: label(campaign), 名字: campaign, 人数: customers })));
   const total = Object.values(run.counts).reduce((a, b) => a + b, 0);
   console.log(`发布 ${run.releaseId}，基准日 ${run.asOf}，${Object.keys(run.counts).length} 个活动共 ${total} 人次，用了 ${seconds} 秒`);
-  const compared = run.previousChecksum === null ? '第一次跑' : run.previousChecksum === run.checksum ? '和上次相同' : `和上次不同，上次是 ${run.previousChecksum}`;
+  const { previous } = run;
+  const compared = previous === null ? '第一次跑' : previous.checksum === run.checksum ? '和上次相同'
+    : `和上次不同，上次是 ${previous.checksum}。${previous.actionsSince === 0 ? '中间没有提交过动作' : `中间提交过 ${previous.actionsSince} 个动作，改过业务数据`}`;
   console.log(`校验和 ${run.checksum}，这个发布和基准日${compared}`);
 
   const findings = await checkHealth(client, run.runId, campaigns);

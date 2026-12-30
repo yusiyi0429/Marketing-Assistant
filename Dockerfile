@@ -51,6 +51,8 @@ COPY scripts scripts
 COPY prompts prompts
 COPY ontology ontology
 COPY rules rules
+COPY functions functions
+COPY actions actions
 COPY campaign_docs campaign_docs
 COPY --from=web /app/build/web build/web
 RUN chown node:node build

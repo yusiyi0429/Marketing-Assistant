@@ -13,7 +13,7 @@ import { clausesOf } from './speech.ts';
 const TURN_AFTER = 550;
 
 export function Desk({ call, desk }: { call: Call; desk: Actions }) {
-  const { cards: { items }, scripts, outcomes, until } = call;
+  const { cards: { items }, customer: { opted_out: optedOut }, scripts, outcomes, until, unsaved, untouched } = call;
   const [picked, setPicked] = useState(items[0]?.campaign ?? '');
   /** 按下去的按钮翻页后就换了意思，或者没有了。焦点放到这张卡上，键盘和读屏都从新的一页接着走。 */
   const stage = useRef<HTMLElement>(null);
@@ -25,7 +25,11 @@ export function Desk({ call, desk }: { call: Call; desk: Actions }) {
     if (scripts[campaign] === undefined && until === null) void desk.write(items.find((i) => i.campaign === campaign)!);
   };
 
-  useEffect(() => stage.current!.focus({ preventScroll: true }), []);
+  useEffect(() => stage.current!.focus({ preventScroll: true }), [optedOut]);
+
+  // 挂断了还有没存下来的，提示和各活动的记号都在页面顶上，窄屏上可能已经滚过去了
+  const stuck = until !== null && (untouched !== null || Object.values(unsaved).some((u) => u?.reason));
+  useEffect(() => { if (stuck) scrollTo(0, 0); }, [stuck]);
 
   // 当前这个刚记下，就翻到下一个还没有记的。从当前这个往后找，找到头再从第一个找
   const seen = useRef({ picked, recorded });
@@ -45,23 +49,23 @@ export function Desk({ call, desk }: { call: Call; desk: Actions }) {
 
   return (
     <main className="mx-auto grid w-full max-w-[96rem] flex-1 animate-in gap-5 duration-400 fade-in px-4 pb-4 md:min-h-0 md:grid-cols-[minmax(0,1fr)_19rem] md:grid-rows-[auto_minmax(0,1fr)] md:px-6 md:pb-6 xl:grid-cols-[17.5rem_minmax(0,1fr)_17.5rem] xl:grid-rows-1 xl:gap-7 min-[90rem]:grid-cols-[19rem_minmax(0,1fr)_19rem]">
-      <CustomerPanel customer={call.customer} />
+      <CustomerPanel customer={call.customer} onOptOut={desk.optOut} />
       <section ref={stage} tabIndex={-1} aria-label={item?.label ?? '没有推荐的活动'} className="min-w-0 outline-none max-md:order-first md:col-start-1 md:row-span-2 md:row-start-1 md:min-h-0 xl:col-start-2 xl:row-span-1">
-        {item ? <Offer call={call} desk={desk} item={item} onPick={pick} /> : <Nothing said={scripts['']!} optedOut={call.customer.opted_out} />}
+        {item ? <Offer call={call} desk={desk} item={item} onPick={pick} /> : <Nothing said={scripts['']} optedOut={optedOut} />}
       </section>
-      <Assistant call={call} item={item} onAsk={desk.ask} />
+      <Assistant call={call} item={item} desk={desk} />
     </main>
   );
 }
 
-/** 没有推荐的活动。 */
-const Nothing = ({ said: { reply, error }, optedOut }: { said: Said; optedOut: boolean }) => (
+/** 没有推荐的活动。接通时就没有的，助手会说一句；中途登记了谢绝营销的没有。 */
+const Nothing = ({ said, optedOut }: { said: Said | undefined; optedOut: boolean }) => (
   <Card className="h-full shadow-xl shadow-shade/5">
     <Empty>
       <EmptyHeader>
         <EmptyMedia variant="icon" className="size-16 rounded-full [&_svg]:size-7">{optedOut ? <BellOff /> : <Headset />}</EmptyMedia>
         {optedOut && <EmptyTitle className="text-2xl">谢绝营销</EmptyTitle>}
-        <EmptyDescription className="text-base" aria-live="polite">{clausesOf(reply?.text ?? error ?? '').map((clause, i) => <span key={i} className="inline-block">{clause}</span>)}</EmptyDescription>
+        <EmptyDescription className="text-base" aria-live="polite">{clausesOf(said?.reply?.text ?? said?.error ?? '').map((clause, i) => <span key={i} className="inline-block">{clause}</span>)}</EmptyDescription>
       </EmptyHeader>
     </Empty>
   </Card>

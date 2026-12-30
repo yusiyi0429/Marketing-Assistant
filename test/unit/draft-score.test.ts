@@ -96,9 +96,9 @@ describe('藏在注意事项里的要求', () => {
 });
 
 describe('专门写的文档', () => {
-  const rules = parseRules(readTree('rules'));
+  const rules = parseRules(readTree('rules', 'functions'));
   const { campaigns } = generate(compileRules(rules, semantics), semantics.vocabulary.enumValues, '2026-12-28');
-  const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns };
+  const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns, functions: rules.functions };
   const docs = hiddenDocs();
 
   test.each(docs)('$name：答案通得过检查，活动事实和文档一致，注意事项里藏着一条', ({ name, doc, answer, careless }) => {

@@ -12,13 +12,5 @@ when:
             - {path: monthsAgo, op: "=", value: 1}
             - {path: avgAum, op: ">=", value: 200000}
       quote: "上个自然月的月日均资产不低于 20 万元"
-    - count:
-        link: hasContact
-        where:
-          all:
-            - {path: channel, op: "=", value: phone}
-            - {path: daysSinceContact, op: "<", value: 90}
-        op: "="
-        value: 0
-      quote: "最近 90 天里我行没有给他打过电话"
+    - {function: phone_contacts, with: {days: 90}, op: "=", value: 0, quote: "最近 90 天里我行没有给他打过电话"}
 source: {doc: campaign_docs/wealth_checkup.md, section: "二、目标客群"}

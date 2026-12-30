@@ -1,4 +1,4 @@
-// 重放推荐：用它自己的发布号和基准日再算一遍，逐条件和记录比。正在运行的不是那个发布的，另起一个 Ontop，约 4 秒。
+// 重放推荐：把客户的数据倒回当时，用它自己的发布号和基准日再算一遍，逐条件和记录比。另起一个 Ontop，不碰正在运行的。
 // 用法：pnpm recommendation:replay <推荐编号>，或者 --all 重放全部。有不一致时退出码为 1，重放不了的只说明原因
 import { parseArgs } from 'node:util';
 import type { Condition } from '../src/api.ts';
@@ -21,6 +21,7 @@ function printDifferences(r: Replay): void {
 function printOne(r: Replay): void {
   console.log(`推荐 ${r.id}：${r.at.toLocaleString('zh-CN')}，会话 ${r.session}，客户 ${r.customer}，发布 ${r.release}，基准日 ${r.asOf}`);
   if (r.status === 'impossible') return console.log(`重放不了：${r.reason}`);
+  if (r.later.length > 0) console.log(`这之后动作改过这位客户的数据，共 ${r.later.length} 处，重算时倒回去了`);
   for (const item of r.items) {
     console.log(`${item.rank}. ${item.label}（${item.campaign}）`);
     const again = r.replayed.items.find((i) => i.campaign === item.campaign)?.conditions;

@@ -9,5 +9,7 @@
 !prompts
 !ontology
 !rules
+!functions
+!actions
 !campaign_docs
 **/.DS_Store

@@ -20,6 +20,7 @@
     "customer:evaluate": "node scripts/evaluate.ts",
     "recommendation:replay": "node scripts/replay.ts",
     "feedback:adoption": "node scripts/adoption.ts",
+    "action:log": "node scripts/action-log.ts",
     "chat": "node --env-file-if-exists=.env.local scripts/chat.ts",
     "dev": "pnpm run \"/^dev:/\"",
     "dev:api": "node --watch --watch-preserve-output --env-file-if-exists=.env.local scripts/serve.ts",
