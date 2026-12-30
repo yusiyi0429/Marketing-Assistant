@@ -1,18 +1,18 @@
-// 给模型的工具：四个查询，三个能提议的动作。都没有客户号，多写的也不收。
+// 给模型的工具：六个查询，三个能提议的动作。都没有客户号，多写的也不收。
 import { expect, test } from 'vitest';
 import { compileActions } from '../../src/actions/compile.ts';
 import { schemaOf } from '../../src/actions/submit.ts';
 import { DECLINE_REASONS, OUTCOMES } from '../../src/api.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const campaigns = semantics.campaigns.map((c) => c.name);
 const actions = compileActions(readTree('actions'), semantics);
-const definitions = definitionsFor(campaigns, actions);
+const definitions = definitionsFor(choicesIn(semantics), actions);
 
 test('都没有客户号这个参数，也不收没有定义的参数。登记联系由页面提交，助手看不到', () => {
-  expect(definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail', 'log_feedback', 'opt_out', 'schedule_contact']);
+  expect(definitions.map((d) => d.function.name)).toEqual(['find_products', 'compare_products', 'recommend', 'explain', 'why_not', 'campaign_detail', 'log_feedback', 'opt_out', 'schedule_contact']);
   for (const { function: f } of definitions) {
     expect(f.parameters, f.name).toMatchObject({ type: 'object', additionalProperties: false });
     expect(Object.keys(f.parameters!.properties as object).join(), f.name).not.toMatch(/customer|client|user|id/i);
@@ -20,7 +20,7 @@ test('都没有客户号这个参数，也不收没有定义的参数。登记�
 });
 
 test('活动名是枚举，取自正在运行的发布', () => {
-  const { campaign } = definitions[1]!.function.parameters!.properties as { campaign: { enum: string[] } };
+  const { campaign } = definitions.find((d) => d.function.name === 'explain')!.function.parameters!.properties as { campaign: { enum: string[] } };
   expect(campaign.enum).toEqual(campaigns);
 });
 
@@ -63,4 +63,12 @@ test('页面上四个答复、六种婉拒原因的名字和本体相同', () =>
   const values = (property: string) => Object.fromEntries(semantics.vocabulary.enumValues.filter((e) => e.property === property).map((e) => [e.code, e.label]));
   expect(OUTCOMES).toEqual(values('outcome'));
   expect(DECLINE_REASONS).toEqual(values('declineReason'));
+});
+
+test('找产品的四样都可以不填；比产品要两到三款，名字取自产品目录，没有信用卡', () => {
+  const of = (name: string) => definitions.find((d) => d.function.name === name)!.function.parameters as { properties: Record<string, object>; required?: string[] };
+  expect(Object.keys(of('find_products').properties)).toEqual(['amount', 'available_in', 'needed_in', 'fluctuation']);
+  expect(of('find_products').required ?? []).toEqual([]);
+  expect(of('compare_products')).toMatchObject({ required: ['products'], properties: { products: { minItems: 2, maxItems: 3, items: { enum: choicesIn(semantics).products } } } });
+  expect(JSON.stringify(of('compare_products'))).not.toContain('信用卡');
 });

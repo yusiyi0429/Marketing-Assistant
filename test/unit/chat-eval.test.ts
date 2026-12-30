@@ -9,7 +9,7 @@ import { arabic, namesOf, segmentsSaid, toCustomer } from '../../src/agents/exit
 import type { Condition, Proposal, Reply, ToolUse } from '../../src/api.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { definitionsFor } from '../../src/tools/tools.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const names = namesOf(semantics);
@@ -213,7 +213,7 @@ describe('存下来的回复重新判', () => {
 });
 
 describe('用例', () => {
-  const tools = definitionsFor(semantics.campaigns.map((c) => c.name), compileActions(readTree('actions'), semantics)).map((t) => t.function.name);
+  const tools = definitionsFor(choicesIn(semantics), compileActions(readTree('actions'), semantics)).map((t) => t.function.name);
 
   test('名字不重复，一通之内的问题也不重复：换模型前后靠它们对上', () => {
     expect(new Set(CASES.map((c) => c.name)).size).toBe(CASES.length);

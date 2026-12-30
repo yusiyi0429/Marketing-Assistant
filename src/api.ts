@@ -18,9 +18,9 @@ export type Condition = {
 };
 
 /**
- * 能联系却没有推的原因：
+ * 能联系却没有推的原因，客户来问时是适合却没有给的原因，那时只有 quota 和 not_alongside 两种：
  * quota 活动的名额用完了；appointment_only 电话次数满了，只谈约好的 by，约的时候没有选活动的 by 是空的；
- * exclusive_group 和 by 同一个互斥组，by 排在前面；not_alongside 和 by 不能在同一通里讲；top_n 这次推荐的个数满了。
+ * exclusive_group 和 by 同一个互斥组，by 排在前面；not_alongside 和 by 不能在同一通里讲，by 是空的是说这次在谈产品，不讲它；top_n 这次推荐的个数满了。
  */
 export type Held = { reason: 'quota' | 'appointment_only' | 'exclusive_group' | 'not_alongside' | 'top_n'; by: string | null };
 
@@ -68,7 +68,7 @@ export type Customer = {
 /** suitable 是适合：layer 是 contact 的不看，别的都满足。contactable 是能联系：全部满足。 */
 type Verdict = { campaign: string; label: string; suitable: boolean; contactable: boolean };
 export type Explained = Verdict & { conditions: Condition[] };
-/** 能联系而且已经推荐了的，failed 和 suppressed 都是空的。 */
+/** 已经推荐了的，failed 和 suppressed 都是空的。客户来问时，failed 里只有适不适合的条件，谢绝营销的除外。 */
 export type WhyNot = Verdict & { failed: Condition[]; suppressed: Held | null };
 export type CampaignDetail = {
   campaign: string;

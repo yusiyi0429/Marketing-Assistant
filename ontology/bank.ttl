@@ -24,6 +24,8 @@
     rdfs:comment "中文回读用。写在属性上是取值的单位，写在类上是一条记录的量词。"@zh .
 :productDisclosure a owl:AnnotationProperty ; rdfs:label "产品类的必须披露语"@zh ;
     rdfs:comment "介绍这一类产品时要向客户原文告知的话，写在产品类上。活动自己的写在 mandatoryDisclosure 里。"@zh .
+:dealsIn     a owl:AnnotationProperty ; rdfs:label "讲哪几类产品"@zh ;
+    rdfs:comment "这一类活动讲的是哪几类产品，写在活动类上，每一类自己写全，不看上级的。讲的活动写着同一通不讲哪类活动时，那几类产品也不介绍。"@zh .
 :recordName  a owl:AnnotationProperty ; rdfs:label "记录的叫法"@zh ;
     rdfs:comment "中文回读用。按这个属性的取值称呼一条记录时怎么说，{} 处填取值的标签，例如“电话触达”。"@zh .
 
@@ -60,11 +62,11 @@
 # ---------- 类：活动和策略 ----------
 
 :Campaign        a owl:Class ; rdfs:label "营销活动"@zh ; skos:altLabel "活动"@zh .
-:WealthCampaign  a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "理财类活动"@zh .
-:PensionCampaign a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "养老类活动"@zh .
-:FundCampaign    a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "基金类活动"@zh .
-:DepositCampaign a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "存款类活动"@zh .
-:CardCampaign    a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "信用卡类活动"@zh .
+:WealthCampaign  a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "理财类活动"@zh ;   :dealsIn :WealthProduct , :Fund .
+:PensionCampaign a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "养老类活动"@zh ;   :dealsIn :WealthProduct , :Fund .
+:FundCampaign    a owl:Class ; rdfs:subClassOf :WealthCampaign ; rdfs:label "基金类活动"@zh ;   :dealsIn :Fund .
+:DepositCampaign a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "存款类活动"@zh ;   :dealsIn :DemandDeposit , :TimeDeposit .
+:CardCampaign    a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "信用卡类活动"@zh ; :dealsIn :CreditCard .
 :ServiceCampaign a owl:Class ; rdfs:subClassOf :Campaign ;       rdfs:label "服务类活动"@zh .
 :Policy          a owl:Class ; rdfs:label "类级策略"@zh ; skos:altLabel "策略"@zh ;
     rdfs:comment "挂在活动类上的排除条件，对这个类和它的子类下的所有活动生效。"@zh .

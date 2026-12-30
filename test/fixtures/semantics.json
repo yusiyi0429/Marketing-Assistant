@@ -19,7 +19,9 @@
       "descendants": [
        "AffluentCustomer"
       ],
-      "definedIn": "rules/segments/affluent.yaml"
+      "definedIn": "rules/segments/affluent.yaml",
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -36,7 +38,9 @@
       "descendants": [
        "Answer"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -53,7 +57,9 @@
       "descendants": [
        "Appointment"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -78,7 +84,9 @@
        "ServiceCampaign",
        "WealthCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -96,7 +104,11 @@
       "descendants": [
        "CardCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": [
+       "CreditCard"
+      ]
      }
     ],
     [
@@ -115,7 +127,9 @@
       "descendants": [
        "Contact"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -135,7 +149,9 @@
       "descendants": [
        "CreditCard"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -155,7 +171,9 @@
        "NearMaturityTimeDepositCustomer",
        "PayrollCustomer"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -175,7 +193,9 @@
       "descendants": [
        "DemandDeposit"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -193,7 +213,12 @@
       "descendants": [
        "DepositCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": [
+       "DemandDeposit",
+       "TimeDeposit"
+      ]
      }
     ],
     [
@@ -210,7 +235,9 @@
       "descendants": [
        "Feedback"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -230,7 +257,9 @@
       "descendants": [
        "Fund"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+      "dealsIn": []
      }
     ],
     [
@@ -249,7 +278,11 @@
       "descendants": [
        "FundCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": [
+       "Fund"
+      ]
      }
     ],
     [
@@ -266,7 +299,9 @@
       "descendants": [
        "Holding"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -285,7 +320,9 @@
       "descendants": [
        "InstallmentDeposit"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -304,7 +341,9 @@
       "descendants": [
        "LumpSumDeposit"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -321,7 +360,9 @@
       "descendants": [
        "Manager"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -338,7 +379,9 @@
       "descendants": [
        "MonthlyAsset"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -358,7 +401,9 @@
       "descendants": [
        "NearMaturityTimeDepositCustomer"
       ],
-      "definedIn": "rules/segments/near_maturity_time_deposit.yaml"
+      "definedIn": "rules/segments/near_maturity_time_deposit.yaml",
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -378,7 +423,9 @@
       "descendants": [
        "PayrollCustomer"
       ],
-      "definedIn": "rules/segments/payroll.yaml"
+      "definedIn": "rules/segments/payroll.yaml",
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -397,7 +444,12 @@
       "descendants": [
        "PensionCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": [
+       "Fund",
+       "WealthProduct"
+      ]
      }
     ],
     [
@@ -416,7 +468,9 @@
       "descendants": [
        "Policy"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -440,7 +494,9 @@
        "TimeDeposit",
        "WealthProduct"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -458,7 +514,9 @@
       "descendants": [
        "ServiceCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -481,7 +539,9 @@
        "LumpSumDeposit",
        "TimeDeposit"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -501,7 +561,9 @@
       "descendants": [
        "Transaction"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
      }
     ],
     [
@@ -521,7 +583,12 @@
        "PensionCampaign",
        "WealthCampaign"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": [
+       "Fund",
+       "WealthProduct"
+      ]
      }
     ],
     [
@@ -541,7 +608,9 @@
       "descendants": [
        "WealthProduct"
       ],
-      "definedIn": null
+      "definedIn": null,
+      "disclosure": "理财非存款，产品有风险，投资须谨慎。",
+      "dealsIn": []
      }
     ]
    ]

@@ -24,7 +24,7 @@ try {
   if (customerId === undefined) throw new Rejected(400, '用法：pnpm chat <客户号> [工号]');
   const tools = toolbox(pool);
   const { open, ask } = assistant(pool, tools, deepseek(recordCall(pool)));
-  const session = await openSession(pool, customerId, operatorId);
+  const session = await openSession(pool, customerId, operatorId, { kind: 'inquiry' });
   const { recommendation_id: id, items, suppressed, as_of: asOf, release } = await tools.call(session, 'recommend', {});
   console.log(`会话 ${session.id}，推荐 ${id}，发布 ${release}，基准日 ${asOf}`);
   for (const item of items) console.log(`${item.rank}. ${item.label}：${item.conditions.map((c) => c.shown ?? '没有数据').join('，')}`);

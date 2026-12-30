@@ -6,14 +6,17 @@ import type { Assistant } from '../agents/assistant.ts';
 import type { Health } from '../api.ts';
 import { customerOf } from '../customer.ts';
 import { devStack, isUp } from '../engine/processes.ts';
+import { NEEDS } from '../inquiry/products.ts';
 import { outreach } from '../outreach/lists.ts';
 import { platform } from '../platform/platform.ts';
 import { Rejected } from '../rejected.ts';
 import { findSession, openSession, operators, type Session } from '../session.ts';
 import type { Toolbox } from '../tools/tools.ts';
 
-/** 主动联系的写 kind，从活动的名单来的再写 campaign。 */
-const NewSession = z.strictObject({ operator_id: z.string(), customer_id: z.string(), kind: z.literal('outreach').optional(), campaign: z.string().optional() });
+/** kind 是主动联系还是客户来问，从活动的名单来的再写 campaign。 */
+const NewSession = z.strictObject({ operator_id: z.string(), customer_id: z.string(), kind: z.enum(['outreach', 'inquiry']), campaign: z.string().optional() });
+/** 客户的需要。写了哪怕一样，也是整份换掉；一样都没有写，是照已经填好的再找一遍。 */
+const NewNeeds = z.strictObject({ amount: NEEDS.amount.nullish(), available_in: NEEDS.available_in.nullish(), needed_in: NEEDS.needed_in.nullish(), fluctuation: NEEDS.fluctuation.nullish() });
 /** 看名单里的一位。客户号放在请求体里，理由同试算。 */
 const NewCandidate = z.strictObject({ customer_id: z.string() });
 /** 不写 text 是要开场话术，写了是坐席追问。 */
@@ -88,6 +91,10 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
     })
     .get('/api/sessions/:id/customer', async (c) => c.json(await customerOf(pool, c.var.session)))
     .get('/api/sessions/:id/recommendations', async (c) => c.json(await toolbox.call(c.var.session, 'recommend', {})))
+    .post('/api/sessions/:id/products', async (c) => {
+      const needs = await read(c, NewNeeds);
+      return c.json(await toolbox.products(c.var.session, Object.keys(needs).length === 0 ? null : needs));
+    })
     .post('/api/sessions/:id/messages', async (c) => {
       const { text } = await read(c, NewMessage);
       return c.json(await (text === undefined ? assistant.open(c.var.session) : assistant.ask(c.var.session, text)));

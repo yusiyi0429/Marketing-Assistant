@@ -8,12 +8,12 @@ import { assertCallable } from './outreach/standing.ts';
 import { Rejected } from './rejected.ts';
 
 /**
- * operatorId 是客户经理的工号。2026-12-30 以前的来电没有记，是空的。
- * kind 是哪一种谈话：outreach 主动联系，inquiry 客户来问。输入客户号进来的，等 M8 第 4 步才写 inquiry，现在是空的。
+ * operatorId 是客户经理的工号。2026-12-30 以前的谈话没有记，是空的。
+ * kind 是哪一种谈话：outreach 主动联系，inquiry 客户来问。M8 第 4 步以前输入客户号的没有写，当作 inquiry。
  * campaign 是从哪个活动的名单来的。
  */
-export type Session = { id: string; customerId: string; operatorId: string | null; kind: 'outreach' | 'inquiry' | null; campaign: string | null };
-const COLUMNS = 'session_id AS id, customer_id AS "customerId", operator_id AS "operatorId", kind, campaign';
+export type Session = { id: string; customerId: string; operatorId: string | null; kind: 'outreach' | 'inquiry'; campaign: string | null };
+const COLUMNS = `session_id AS id, customer_id AS "customerId", operator_id AS "operatorId", coalesce(kind, 'inquiry') AS kind, campaign`;
 
 /** 可以签入的客户经理。 */
 export const operators = async (pool: Pool): Promise<Operator[]> =>
@@ -33,17 +33,17 @@ export async function ownCustomer(db: Pool | Client, customerId: string, operato
   return found.id;
 }
 
-/** 从哪里开始谈。主动联系的写 kind，从活动的名单来的再写 campaign，从约定来的不写。输入客户号的两样都不写。 */
-export type Entry = { kind?: 'outreach' | undefined; campaign?: string | undefined };
+/** 从哪里开始谈。主动联系的，从活动的名单来的再写 campaign，从约定来的不写。客户来问的不写 campaign。 */
+export type Entry = { kind: 'outreach' | 'inquiry'; campaign?: string | undefined };
 
 /** 核对客户经理和客户都存在，客户在自己名下，建一个会话。主动联系的，打之前再核对一遍能不能联系。 */
-export async function openSession(pool: Pool, customerId: string, operatorId: string, { kind, campaign }: Entry = {}, stack = devStack): Promise<Session> {
-  if (campaign !== undefined && kind !== 'outreach') throw new Rejected(400, '写了 campaign 的，kind 要写 outreach');
+export async function openSession(pool: Pool, customerId: string, operatorId: string, { kind, campaign }: Entry, stack = devStack): Promise<Session> {
+  if (campaign !== undefined && kind !== 'outreach') throw new Rejected(400, '客户来问的不能写 campaign，从活动的名单来的 kind 要写 outreach');
   await assertOperator(pool, operatorId, 400);
   const customer = await ownCustomer(pool, customerId, operatorId);
   const create = async (db: Pool | Client) => (await db.query<Session>(
     `INSERT INTO app.session (customer_id, operator_id, kind, campaign) VALUES ($1, $2, $3, $4) RETURNING ${COLUMNS}`, [customer, operatorId, kind, campaign])).rows[0]!;
-  if (kind === undefined) return create(pool);
+  if (kind === 'inquiry') return create(pool);
   return onRun(pool, stack, async (context) => {
     if (campaign !== undefined && !context.run.campaigns.some((c) => c.campaign === campaign)) throw new Rejected(400, `没有 ${campaign} 这个活动`);
     // 锁住客户：核对到一半有动作改了数据，前后几样就对不上

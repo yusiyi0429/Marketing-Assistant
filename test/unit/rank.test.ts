@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { rank, type RankContext } from '../../src/engine/rank.ts';
+import { rank, type InquiryContext, type OutreachContext, type RankContext } from '../../src/engine/rank.ts';
 
 const campaign = (name: string, priority: number, exclusiveGroup: string | null = null, apartFrom: string[] = []) => ({ campaign: name, label: name, priority, exclusiveGroup, apartFrom });
 const summary = (names: ReturnType<typeof campaign>[], topN: number, context: RankContext | null = null) => {
@@ -23,7 +23,7 @@ test('同一个互斥组只留最前的一个，再取前 N 个', () => {
 test('没有适合的活动', () => expect(summary([], 3)).toEqual([[], []]));
 
 describe('看名额、约定和这次谈话', () => {
-  const plain: RankContext = { campaign: null, quota_full: [], appointment_only: false, answered: [] };
+  const plain: OutreachContext = { campaign: null, quota_full: [], appointment_only: false, answered: [] };
   // S 和 W 不能同一通讲，G1、G2 同组
   const all = [campaign('W', 90, 'g', ['S']), campaign('G', 80, 'g'), campaign('S', 70, null, ['W']), campaign('C', 60), campaign('D', 50)];
 
@@ -52,4 +52,17 @@ describe('看名额、约定和这次谈话', () => {
     expect(summary(rest, 3, { ...plain, answered: ['S'] })).toEqual([['G', 'C', 'D'], ['W not_alongside S']]);
     expect(summary(rest, 3, { ...plain, campaign: 'S' })).toEqual([['G', 'C', 'D'], ['W not_alongside S']]);
   });
+});
+
+describe('客户来问', () => {
+  const plain: InquiryContext = { kind: 'inquiry', opted_out: false, quota_full: [], off_topic: [] };
+  const all = [campaign('W', 90, 'g', ['S']), campaign('G', 80, 'g'), campaign('S', 95, null, ['W']), campaign('C', 60), campaign('D', 50)];
+
+  test('适合的全给，照优先级排，不看互斥组和个数', () => {
+    expect(summary(all, 1, plain)).toEqual([['S', 'W', 'G', 'C', 'D'], []]);
+  });
+  test('名额用完的、写着同一通不讲哪类的不给，写明原因，没有挡住它的活动', () => {
+    expect(summary(all, 3, { ...plain, quota_full: ['G'], off_topic: ['S'] })).toEqual([['W', 'C', 'D'], ['S not_alongside null', 'G quota null']]);
+  });
+  test('谢绝营销的一个都不给', () => expect(summary(all, 3, { ...plain, opted_out: true })).toEqual([[], []]));
 });

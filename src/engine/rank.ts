@@ -4,11 +4,11 @@ import type { ManifestCampaign } from '../rules/generate.ts';
 
 type Ranked = Pick<ManifestCampaign, 'campaign' | 'label' | 'priority' | 'exclusiveGroup' | 'apartFrom'>;
 
-/** 能联系但这次不推的活动。by 是挡住它的那个活动的英文名。 */
+/** 能联系但这次不推的活动，客户来问时是适合但没有给的。by 是挡住它的那个活动的英文名。 */
 export type Suppressed = { campaign: string; label: string } & Held;
 
-/** 除了客户的数据，推荐还看这些。和推荐一起存下来：重放只抄得到一位客户的数据，当时的名额、约定和谈话要照这里的。 */
-export type RankContext = {
+/** 主动联系时，除了客户的数据还看这些。 */
+export type OutreachContext = {
   /** 先讲哪个活动：从它的名单来的，或者约好谈它。 */
   campaign: string | null;
   /** 名额用完了的活动。 */
@@ -18,12 +18,35 @@ export type RankContext = {
   /** 这次谈话里已经答复过的活动。它们不再推荐，但是讲过了，不能和它们同一通讲的照样不推。 */
   answered: string[];
 };
+/** 客户来问时看这些。适合的都给，互斥组和个数管的是主动推销，不看。 */
+export type InquiryContext = {
+  kind: 'inquiry';
+  /** 客户谢绝营销，一个活动都不提。 */
+  opted_out: boolean;
+  quota_full: string[];
+  /** 写着同一通不讲哪类活动的。这次在谈产品，它们不给。 */
+  off_topic: string[];
+};
+/** 和推荐一起存下来：重放只抄得到一位客户的数据，当时的名额、约定和谈话要照这里的。M8 第 3 步存下来的没有写 kind，都是主动联系的。 */
+export type RankContext = OutreachContext | InquiryContext;
+export const isInquiry = (context: RankContext | null): context is InquiryContext => context !== null && 'kind' in context;
 
 /** 优先级相同时按活动名排，保证结果确定。 */
 const byPriority = (a: Ranked, b: Ranked) => b.priority - a.priority || (a.campaign < b.campaign ? -1 : 1);
 
-/** context 是空的，是 M8 第 3 步以前的推荐：不看名额，不看同一通不讲哪类。 */
-export function rank<T extends Ranked>(contactable: T[], topN: number, context: RankContext | null): { chosen: T[]; suppressed: Suppressed[] } {
+/** 客户来问时给哪些。谢绝营销的不写原因：活动一个都不提。 */
+function offer<T extends Ranked>(suitable: T[], { opted_out: optedOut, quota_full: full, off_topic: off }: InquiryContext): { chosen: T[]; suppressed: Suppressed[] } {
+  const sorted = optedOut ? [] : suitable.toSorted(byPriority);
+  const reasonFor = ({ campaign }: T) => (full.includes(campaign) ? 'quota' : off.includes(campaign) ? 'not_alongside' : null);
+  return {
+    chosen: sorted.filter((c) => reasonFor(c) === null),
+    suppressed: sorted.flatMap((c) => { const reason = reasonFor(c); return reason === null ? [] : [{ campaign: c.campaign, label: c.label, reason, by: null }]; }),
+  };
+}
+
+/** context 是空的，是 M8 第 3 步以前的推荐：不看名额，不看同一通不讲哪类。客户来问时传进来的是适合的，不是能联系的。 */
+export function rank<T extends Ranked>(candidates: T[], topN: number, context: RankContext | null): { chosen: T[]; suppressed: Suppressed[] } {
+  if (isInquiry(context)) return offer(candidates, context);
   const { campaign: first, quota_full: full, appointment_only: only, answered } = context ?? { campaign: null, quota_full: [], appointment_only: false, answered: [] };
   const chosen: T[] = [];
   const suppressed: Suppressed[] = [];
@@ -40,7 +63,7 @@ export function rank<T extends Ranked>(contactable: T[], topN: number, context: 
     if (exclusiveGroup !== null) heads.set(exclusiveGroup, campaign);
     return chosen.length >= topN ? { reason: 'top_n', by: null } : null;
   };
-  for (const c of contactable.toSorted((a, b) => Number(b.campaign === first) - Number(a.campaign === first) || byPriority(a, b))) {
+  for (const c of candidates.toSorted((a, b) => Number(b.campaign === first) - Number(a.campaign === first) || byPriority(a, b))) {
     const held = reasonFor(c);
     if (held) suppressed.push({ campaign: c.campaign, label: c.label, ...held });
     else chosen.push(c);

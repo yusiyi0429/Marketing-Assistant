@@ -1,9 +1,9 @@
 // 规则管不到、由程序核对的：约好的日子、当天没接通几次、活动还剩几个名额。约定见实施计划第 16 节 M8。
 import type { Client, Pool } from 'pg';
 import type { Condition } from '../api.ts';
-import { assertCustomerId, evidence, recommendation, TOP_N, withRun, type OnRun, type Recommendation } from '../engine/evaluate.ts';
+import { assertCustomerId, evidence, recommendation, TOP_N, withRun, type OnRelease, type OnRun, type Recommendation } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
-import type { RankContext } from '../engine/rank.ts';
+import type { InquiryContext, OutreachContext, RankContext } from '../engine/rank.ts';
 import type { ActiveRun } from '../engine/release.ts';
 import { Rejected } from '../rejected.ts';
 import type { Session } from '../session.ts';
@@ -79,17 +79,32 @@ export async function assertCallable({ client, run }: OnRun, customer: string, c
   if (!contactable) throw new Rejected(409, `现在不能为${label}联系这位客户，没有满足：${failures(conditions.filter((c) => c.status !== 'met' && !c.waived))}`);
 }
 
-/** 这次谈话里推荐要看的几样。发布是 M8 第 3 步以前生成的，清单里没有名额和不能同一通讲的，返回空的，照以前的办法推荐。 */
-export async function contextOf({ client, run }: OnRun, { id, customerId, kind, campaign }: Pick<Session, 'customerId' | 'kind' | 'campaign'> & { id: string | null }): Promise<RankContext | null> {
+/** 这次谈话里推荐要看的几样。 */
+export const contextOf = (context: OnRelease, session: Session): Promise<RankContext | null> =>
+  (session.kind === 'inquiry' ? inquiryContext(context, session.customerId) : outreachContext(context, session));
+
+/** 写着同一通不讲哪类活动的，不管写的是哪一类都不给：客户来问时谈的是产品。 */
+async function inquiryContext({ client, run, semantics }: OnRelease, customerId: string): Promise<InquiryContext> {
+  const { rows } = await client.query<{ optedOut: boolean }>('SELECT marketing_opt_out AS "optedOut" FROM customer WHERE customer_id = $1', [customerId]);
+  return {
+    kind: 'inquiry', opted_out: rows[0]?.optedOut ?? false, quota_full: await fullOf(client, run),
+    off_topic: semantics.campaigns.filter((c) => c.notAlongside.length > 0).map((c) => c.name),
+  };
+}
+
+/** 名额用完了的活动。 */
+const fullOf = async (client: Client, run: ActiveRun): Promise<string[]> => [...await quotaLeft(client, run)].filter(([, n]) => n === 0).map(([name]) => name);
+
+/** 发布是 M8 第 3 步以前生成的，清单里没有名额和不能同一通讲的，返回空的，照以前的办法推荐。 */
+async function outreachContext({ client, run }: OnRun, { id, customerId, campaign }: Pick<Session, 'customerId' | 'campaign'> & { id: string | null }): Promise<OutreachContext | null> {
   if (run.campaigns.some((c) => c.apartFrom === undefined)) return null;
-  const left = await quotaLeft(client, run);
   const { rows: answers } = await client.query<{ campaign: string }>(
     `SELECT DISTINCT campaign FROM feedback WHERE customer_id = $1 AND session_id = $2 AND outcome <> 'not_mentioned' ORDER BY campaign`, [customerId, id]);
   const due = (await appointments(client, { customer: customerId }, id)).find((a) => a.date <= run.asOf);
   const about = campaign ?? due?.campaign ?? null;
-  const isBooked = kind === 'outreach' && due?.kind === 'outreach' && due.campaign === about;
+  const isBooked = due?.kind === 'outreach' && due.campaign === about;
   return {
-    campaign: about, quota_full: [...left].filter(([, n]) => n === 0).map(([name]) => name),
+    campaign: about, quota_full: await fullOf(client, run),
     appointment_only: isBooked && await isCalledOut(run, customerId, about), answered: answers.map((a) => a.campaign),
   };
 }
@@ -106,9 +121,9 @@ async function isCalledOut(run: ActiveRun, customerId: string, about: string | n
   return found.some((e) => e.conditions.some((c) => c.waived));
 }
 
-/** 推荐前 N 个，不在谈话里，等于输入客户号刚开始谈。命令行用。 */
+/** 主动联系时推荐哪前 N 个，不在谈话里，不是从哪个活动的名单来的。命令行用。 */
 export const recommend = (client: Client, customerId: string, topN = TOP_N, stack = devStack): Promise<Recommendation> =>
   withRun(client, stack, async (run) => {
-    const context = await contextOf({ client, run }, { id: null, customerId: assertCustomerId(customerId), kind: null, campaign: null });
+    const context = await outreachContext({ client, run }, { id: null, customerId: assertCustomerId(customerId), campaign: null });
     return recommendation(run, customerId, topN, context);
   });

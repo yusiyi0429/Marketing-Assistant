@@ -54,8 +54,8 @@ const list = (campaign: string, manager = '1001') => ok<CallList>('GET', `/api/o
 const listed = async (campaign: string, customer: string) => (await list(campaign)).customers.find((c) => c.customer_id === customer);
 const candidate = (campaign: string, customer: string) => ok<Candidacy>('POST', `/api/operators/1001/campaigns/${campaign}/customer`, { customer_id: customer });
 const openAs = (manager: string, customer: string, entry: object) => request<{ session_id?: string; error?: string }>('POST', '/api/sessions', { operator_id: manager, customer_id: customer, ...entry });
-/** entry 是空的，就是输入客户号进来的。 */
-const open = async (customer: string, entry: object = {}) => {
+/** 不写 entry，就是客户来问。 */
+const open = async (customer: string, entry: object = { kind: 'inquiry' }) => {
   const { status, body } = await openAs('1001', customer, entry);
   expect(status, body.error).toBe(201);
   return `/api/sessions/${body.session_id}`;
@@ -150,7 +150,7 @@ describe('首页和名单，和手写 SQL 相同', () => {
     const { rows: [other] } = await db.query<{ id: string; manager: string }>("SELECT customer_id AS id, manager_name || '（' || manager_id || '）' AS manager FROM customer JOIN manager USING (manager_id) WHERE manager_id = '1002' LIMIT 1");
     const answer = { status: 403, body: { error: `这位客户不在你名下，归客户经理${other!.manager}` } };
     expect(await request('POST', path, { customer_id: other!.id })).toEqual(answer);
-    for (const entry of [{}, { kind: 'outreach' }, from('PensionWeek')]) expect(await openAs('1001', other!.id, entry)).toEqual(answer);
+    for (const entry of [{ kind: 'inquiry' }, { kind: 'outreach' }, from('PensionWeek')]) expect(await openAs('1001', other!.id, entry)).toEqual(answer);
   });
 });
 
@@ -180,7 +180,7 @@ describe('名单里的一位', () => {
 });
 
 describe('打之前再核对', () => {
-  test('谢绝营销的打不了；输入客户号进来的不受限', async () => {
+  test('谢绝营销的打不了；自己来问的不受限', async () => {
     expect(await refused('900000002', from('PensionWeek'))).toEqual([409, '现在不能为养老理财体验周联系这位客户，没有满足：未谢绝营销（谢绝营销）']);
     expect((await db.query("SELECT count(*)::int AS n FROM app.session WHERE customer_id = 900000002")).rows).toEqual([{ n: 0 }]);
     expect(await recommended(await open('900000002'))).toEqual([[], {}]);
@@ -189,9 +189,9 @@ describe('打之前再核对', () => {
   test('会话里写着从哪里来的。写错的不收', async () => {
     const session = await open('900000111', from('PensionWeek'));
     expect((await db.query('SELECT kind, campaign FROM app.session WHERE session_id = $1', [session.split('/').at(-1)])).rows).toEqual([{ kind: 'outreach', campaign: 'PensionWeek' }]);
-    expect(await refused('900000111', { campaign: 'PensionWeek' })).toEqual([400, '写了 campaign 的，kind 要写 outreach']);
+    expect(await refused('900000111', { kind: 'inquiry', campaign: 'PensionWeek' })).toEqual([400, '客户来问的不能写 campaign，从活动的名单来的 kind 要写 outreach']);
     expect(await refused('900000111', from('X'))).toEqual([400, '没有 X 这个活动']);
-    expect((await refused('900000111', { kind: 'inquiry' }))[0]).toBe(400);
+    for (const entry of [{}, { campaign: 'PensionWeek' }, { kind: 'visit' }]) expect((await refused('900000111', entry))[0]).toBe(400);
     expect(await refused('900000111')).toEqual([409, '没有和这位客户约好今天联系，要从活动的名单里联系']);
   });
 
@@ -329,8 +329,8 @@ describe('约好的下次联系', () => {
     expect(await recommended(silent)).toEqual([[], {}]);
     await db.query("DELETE FROM contact WHERE customer_id = $1 AND contact_id > 1000000000000 - 1", [customer]);
     expect(await recommended(silent)).toEqual([[], { TimeDepositRenewal: ['appointment_only', null] }]);
-    // 客户自己来问的，不是约好的那通：满了就是满了
-    expect(await recommended(await open(customer))).toEqual([['TimeDepositRenewal'], {}]);
+    // 客户自己来问的只看适不适合，电话次数满了也给
+    expect(await recommended(await open(customer))).toEqual([['PensionWeek', 'TimeDepositRenewal'], {}]);
   });
 
   test('约过的每一条，经 Ontop 查到的和表里的一样。开发库里可能一条都没有，在这里对', async () => {
@@ -353,11 +353,11 @@ describe('一次谈话里推荐哪几个', () => {
   });
 
   test('这一通里答复过的不再推，和它不能同一通讲的还是不推；下一通重新算', async () => {
-    const session = await open('900000111');
+    const session = await open('900000111', from('PensionWeek'));
     expect(await recommended(session)).toEqual([['PensionWeek'], { TimeDepositRenewal: ['exclusive_group', '养老理财体验周'], SeniorDepositCare: ['not_alongside', '养老理财体验周'] }]);
     await submit(session, 'log_feedback', { campaign: 'PensionWeek', outcome: 'declined', decline_reason: 'risk_worry' });
     expect(await recommended(session)).toEqual([['TimeDepositRenewal'], { SeniorDepositCare: ['not_alongside', '养老理财体验周'] }]);
-    expect(await recommended(await open('900000111'))).toEqual([['TimeDepositRenewal', 'SeniorDepositCare'], {}]);
+    expect(await recommended(await open('900000111', from('TimeDepositRenewal')))).toEqual([['TimeDepositRenewal', 'SeniorDepositCare'], {}]);
   });
 });
 

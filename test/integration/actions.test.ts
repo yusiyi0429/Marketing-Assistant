@@ -44,7 +44,7 @@ afterAll(async () => {
   rmSync(stack.releases, { recursive: true, force: true });
 });
 
-const call = (customerId: string) => openSession(pool, customerId, '1001');
+const call = (customerId: string) => openSession(pool, customerId, '1001', { kind: 'inquiry' });
 /** 从活动的名单打过去的。登记联系只在这里用。 */
 const outreach = (customerId: string, campaign: string) => openSession(pool, customerId, '1001', { kind: 'outreach', campaign }, stack);
 const recommended = async (customerId: string) => (await recommend(db, customerId, 3, stack)).items.map((i) => i.campaign);
@@ -306,6 +306,6 @@ test('没有动作的旧发布照样能推荐，只是什么都提交不了，�
   await activate(db, rows[0]!.release_id, AS_OF, stack);
   const session = await call('900000191');
   expect((await tools.call(session, 'recommend', {})).items.map((i) => i.campaign)).toEqual(['TimeDepositRenewal']);
-  expect((await tools.catalog()).definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail']);
+  expect((await tools.catalog()).definitions.map((d) => d.function.name)).toEqual(['find_products', 'compare_products', 'recommend', 'explain', 'why_not', 'campaign_detail']);
   await expect(tools.submit(session, 'log_contact', { connected: true })).rejects.toEqual(new Rejected(404, '正在运行的发布里没有动作，先存一个新的发布'));
 });

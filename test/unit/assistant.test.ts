@@ -9,12 +9,13 @@ import type { Llm } from '../../src/llm/client.ts';
 import { scripted, type Line } from '../../src/llm/scripted.ts';
 import { Rejected } from '../../src/rejected.ts';
 import { definitionsFor, type Catalog } from '../../src/tools/tools.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { choicesIn, readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
+const CHOICES = choicesIn(semantics);
 const catalog: Catalog = {
   semantics, campaigns: semantics.campaigns.map(({ name, label }) => ({ name, label })), proposals: ['log_feedback', 'opt_out', 'schedule_contact'],
-  definitions: definitionsFor(semantics.campaigns.map((c) => c.name), compileActions(readTree('actions'), semantics)),
+  products: CHOICES.products, definitions: definitionsFor(CHOICES, compileActions(readTree('actions'), semantics)),
 };
 /** 只有查询用得到的。 */
 const queries = (call: Tools['call']): Tools => ({ call, propose: () => { throw new Error('没有要提议的'); } });

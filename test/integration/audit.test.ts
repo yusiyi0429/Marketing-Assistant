@@ -22,7 +22,7 @@ import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
 import { scripted, type Line } from '../../src/llm/scripted.ts';
 import { recommend } from '../../src/outreach/standing.ts';
-import { openSession, type Session } from '../../src/session.ts';
+import { findSession, openSession, type Session } from '../../src/session.ts';
 import { generate } from '../../src/synth/generate.ts';
 import { toolbox, type Toolbox } from '../../src/tools/tools.ts';
 import { FORBIDDEN, RIGHT } from '../chat-answers.ts';
@@ -54,7 +54,9 @@ afterAll(async () => {
   for (const s of [stack, spare]) rmSync(s.releases, { recursive: true, force: true });
 });
 
-const call = (customerId: string) => openSession(pool, customerId, '1001');
+/** 主动联系，没有说从哪个活动的名单来。不核对能不能联系：谢绝营销的、名额用完了的也要重放。 */
+const call = async (customerId: string): Promise<Session> =>
+  findSession(pool, (await pool.query<{ id: string }>("INSERT INTO app.session (customer_id, operator_id, kind) VALUES ($1, '1001', 'outreach') RETURNING session_id AS id", [customerId])).rows[0]!.id);
 const recommended = async (customerId: string, args = {}): Promise<Recommendations> => tools.call(await call(customerId), 'recommend', args);
 const again = (...ids: number[]) => replay(db, ids, spare);
 

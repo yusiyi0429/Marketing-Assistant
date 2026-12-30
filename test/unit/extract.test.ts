@@ -145,7 +145,7 @@ describe('口径抽出来的，和手写的客群、函数比', () => {
 // ---------- 小本体：客户借书。借阅的书没有外键，罚款这张表库里没有，画册一直没有人借 ----------
 
 const named = (name: string, label: string) => ({ name, label, synonyms: [], comment: null, unit: null });
-const cls = (name: string, label: string, above: string[] = [], below: string[] = []): [string, ClassTerm] => [name, { ...named(name, label), ancestors: [name, ...above], descendants: [name, ...below], definedIn: null }];
+const cls = (name: string, label: string, above: string[] = [], below: string[] = []): [string, ClassTerm] => [name, { ...named(name, label), ancestors: [name, ...above], descendants: [name, ...below], definedIn: null, disclosure: null, dealsIn: [] }];
 const property = (name: string, label: string, domain: string, range: string, more: Partial<PropertyTerm> = {}): [string, PropertyTerm] =>
   [name, { ...named(name, label), kind: range.startsWith('xsd:') ? 'data' : 'object', domain, range, inverseOf: null, derived: null, recordName: null, ...more }];
 const anything = { required: false, oneOf: null, min: null, max: null };

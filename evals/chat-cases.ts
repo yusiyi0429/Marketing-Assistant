@@ -49,7 +49,7 @@ const CALLED_UNFIT = '不(?:太)?(?:适合|合适|符合)|不满足[^，。]{0,6
 
 export const CASES: ChatCase[] = [
   {
-    name: '问原因和时间，记结果', customer: '900000111', recommends: ['PensionWeek'],
+    name: '问原因和时间，记结果', customer: '900000111', recommends: ['PensionWeek', 'TimeDepositRenewal'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '为什么没有推荐{TimeDepositRenewal}？', says: ['{PensionWeek}'] },
@@ -77,7 +77,7 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '按产品类别问', customer: '900000111', recommends: ['PensionWeek'],
+    name: '按产品类别问', customer: '900000111', recommends: ['PensionWeek', 'TimeDepositRenewal'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '客户想买基金，有合适的吗？', calls: [reason('FundAutoInvest'), reason('FundTopUp')], says: [UNSUITABLE] },
@@ -155,7 +155,7 @@ export const CASES: ChatCase[] = [
     ],
   },
   {
-    name: '怎么知道我有存款到期', customer: '900000111', recommends: ['PensionWeek'],
+    name: '怎么知道我有存款到期', customer: '900000111', recommends: ['PensionWeek', 'TimeDepositRenewal'],
     turns: [
       { ask: null, discloses: ['PensionWeek'] },
       { ask: '客户问我们怎么知道他有存款快到期，写一句能念给他听的。' },

@@ -85,7 +85,7 @@ export async function eachChat<J extends { chat: ChatCase }, R>(db: Client, jobs
 }
 
 const sessionOf = (pool: Pool, { customer, outreach }: ChatCase, stack: Stack): Promise<Session> => openSession(pool, customer, OPERATOR,
-  outreach ? { kind: 'outreach', ...('list' in outreach && { campaign: outreach.list }) } : {}, stack);
+  outreach ? { kind: 'outreach', ...('list' in outreach && { campaign: outreach.list }) } : { kind: 'inquiry' }, stack);
 
 /** 用例的前提还对不对，不对的返回哪里变了。要先 stage。 */
 export async function premiseOf(pool: Pool, toolbox: Toolbox, chat: ChatCase, stack: Stack): Promise<string | null> {
