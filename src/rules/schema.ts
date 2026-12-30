@@ -12,7 +12,7 @@ export type Op = (typeof OPS)[number];
 export const AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'] as const;
 export type Aggregate = (typeof AGGREGATES)[number];
 
-/** value 和 value_from 写一个，也只能写一个。 */
+/** value 和 value_from 写一个，也只能写一个。value_from 写 campaign 是正在判断的那个活动，写 campaign.<属性> 是它的一项事实。 */
 export type Comparison = { op: Op; value?: Scalar | Scalar[]; value_from?: string };
 export type Linked = { link: string; where: Group };
 type Measured = Linked & Comparison & { path: string };
@@ -42,7 +42,7 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const comparison = {
   op: z.enum(OPS),
   value: z.union([scalar, z.array(scalar)]).optional(),
-  value_from: z.string().regex(/^campaign\.[A-Za-z]\w*$/, '要写成 campaign.<属性>').optional(),
+  value_from: z.string().regex(/^campaign(\.[A-Za-z]\w*)?$/, '要写成 campaign 或者 campaign.<属性>').optional(),
 };
 const hasOneValue = (c: Comparison) => (c.value === undefined) !== (c.value_from === undefined);
 const ONE_VALUE = 'value 和 value_from 要写一个，也只能写一个';

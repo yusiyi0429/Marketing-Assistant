@@ -17,8 +17,8 @@ const client = await connect();
 try {
   if (!/^[1-9]\d*$/.test(values.last)) throw new Error('--last 要写正整数');
   const { rows } = await client.query<Row>(
-    `SELECT action_id AS id, l.created_at AS at, concat(name, ' ', operator_id) AS operator, customer_id AS customer, action, params, edits, reply_seq IS NOT NULL AS proposed
-     FROM app.action_log l JOIN app.session USING (session_id) JOIN app.operator USING (operator_id) ORDER BY action_id DESC LIMIT $1`, [Number(values.last)]);
+    `SELECT action_id AS id, l.created_at AS at, concat_ws(' ', manager_name, operator_id) AS operator, customer_id AS customer, action, params, edits, reply_seq IS NOT NULL AS proposed
+     FROM app.action_log l JOIN app.session USING (session_id) LEFT JOIN manager ON manager_id = operator_id ORDER BY action_id DESC LIMIT $1`, [Number(values.last)]);
   const run = await activeRun(client);
   if (rows.length === 0) console.log('还没有提交过动作');
   else console.table(rows.map((r) => {

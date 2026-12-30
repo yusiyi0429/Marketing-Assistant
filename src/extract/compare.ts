@@ -122,10 +122,10 @@ export function compareTables(candidates: TableCandidate[], skipped: Skipped[], 
   const onColumn = (table: string, column: string) => candidates.filter((c) => c.kind !== 'class' && c.table === table && c.column === column);
   /** 这一列根本没有抽出东西来的原因。抽出来了的返回空。 */
   function reasonAt(table: string, column: string): string | null {
-    if (!candidates.some((c) => c.table === table)) return `库里没有 ${table} 这张表`;
     if (onColumn(table, column).length > 0) return null;
     const reason = skipped.find((s) => s.table === table && s.column === column)?.reason;
-    return reason === undefined ? `${table} 里没有 ${column} 这一列` : `${table}.${column} 没有抽：${reason}`;
+    if (reason !== undefined) return `${table}.${column} 没有抽：${reason}`;
+    return candidates.some((c) => c.table === table) ? `${table} 里没有 ${column} 这一列` : `库里没有 ${table} 这张表`;
   }
   const sharedWith = (table: string, column: string) => `${table}.${column} 已经对上了${onColumn(table, column).map((c) => inOntology.get(c.id)?.label).filter((label) => label !== undefined).join('、')}`;
   const placeOf = (property: string) => bindings.flatMap((b) => { const column = columnOf(b, property); return column === null ? [] : [{ table: b.table, column }]; })[0]!;
@@ -133,7 +133,7 @@ export function compareTables(candidates: TableCandidate[], skipped: Skipped[], 
   const bound = boundNames(bindings);
   const refer = (kind: Kind, term: ClassTerm | PropertyTerm, reason: () => string): Reference => ({ kind, name: term.name, label: term.label, reason });
   const references: Reference[] = [
-    ...bindings.map((b) => refer('class', classes.get(b.class)!, () => `库里没有 ${b.table} 这张表`)),
+    ...bindings.map((b) => refer('class', classes.get(b.class)!, () => (skipped.some((s) => s.table === b.table) ? `${b.table} 是视图，没有抽` : `库里没有 ${b.table} 这张表`))),
     ...bindings.flatMap(({ class: cls, table, classColumn }) => (classColumn === null ? [] : classes.get(cls)!.descendants.filter((name) => name !== cls).map((name) => refer('subclass', classes.get(name)!, () => {
       const isListed = onColumn(table, classColumn).some((c) => c.kind === 'subclass');
       return isListed ? `${table}.${classColumn} 里没有出现过这个取值` : reasonAt(table, classColumn) ?? `${table}.${classColumn} 没有当成分类的列`;

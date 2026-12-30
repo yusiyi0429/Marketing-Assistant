@@ -26,6 +26,7 @@ export function readback(node: Node, codes: EnumTerm[]): string {
     }
     case 'compare': return compare(node, codes);
     case 'class': return `${node.property.label}为${node.class.label}`;
+    case 'about': return '对这个活动';
     case 'member': return `${node.negated ? '不' : ''}属于${node.segment.label}（${readback(node.definition, codes)}）`;
     case 'exists': return exists(node, codes);
     case 'aggregate': return aggregate(node, codes);
@@ -81,8 +82,8 @@ function describe(where: Node, record: ClassTerm, codes: EnumTerm[]): { window: 
     const spoken = n.kind === 'compare' ? timeWindow(n) : null;
     if (spoken !== null && window === '') window = spoken;
     else if (n.kind === 'class' && n.property.recordName && name === null) name = n.property.recordName.replace('{}', n.class.label);
-    else if (n.kind === 'compare' && n.op === '=' && n.property.recordName && name === null) {
-      name = n.property.recordName.replace('{}', labelOf(n.property, n.value as Scalar, codes));
+    else if (n.kind === 'compare' && (n.op === '=' || n.op === 'in') && n.property.recordName && name === null) {
+      name = n.property.recordName.replace('{}', [n.value].flat().map((v) => labelOf(n.property, v, codes)).join('或'));
     } else if (n.kind === 'compare' && n.property.derived?.by === 'daysUntil' && n.op === 'between') {
       // “距到期天数在 0 至 30 天之间”说成“0 至 30 天内到期”
       const [from, to] = n.value as number[];

@@ -88,7 +88,8 @@ describe('来电和卡片', () => {
 
   test('签入的坐席要在名单里，来电记在这位名下', async () => {
     const { body: operators } = await request<Operator[]>('GET', '/api/operators');
-    expect(operators).toEqual([{ id: '1001', name: '林晓' }, { id: '1002', name: '周宁' }, { id: '1003', name: '陈默' }]);
+    expect(operators.slice(0, 3)).toEqual([{ id: '1001', name: '林晓' }, { id: '1002', name: '周宁' }, { id: '1003', name: '陈默' }]);
+    expect(operators).toHaveLength((await db.query('SELECT FROM manager')).rowCount!);
     const session = await call(CALLER, '1002');
     expect((await db.query('SELECT operator_id FROM app.session WHERE session_id = $1', [idOf(session)])).rows).toEqual([{ operator_id: '1002' }]);
     expect((await request('POST', '/api/sessions', { customer_id: CALLER })).status).toBe(400);

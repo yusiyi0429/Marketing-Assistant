@@ -49,7 +49,7 @@ describe('提示词', () => {
     const used = Object.values(sources).flatMap((text) => [...text.matchAll(/\b(?:path|link|is_a|class): (\w+)/g)].map((m) => m[1]!));
     for (const name of new Set([...used, ...semantics.campaigns.map((c) => c.class)])) expect(prompt).toContain(`- ${name} `);
     // 模型不知道有函数：策略和客群里的汇总照展开的写，它写的由程序换成引用
-    expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
+    expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"connected","op":"=","value":true},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
     for (const { rule } of rules.functions) expect(prompt).not.toContain(rule.function);
   });
 

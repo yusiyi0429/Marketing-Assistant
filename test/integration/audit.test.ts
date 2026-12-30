@@ -86,7 +86,7 @@ describe('对话回归', () => {
       ['', null, 2, ['recommend']], ['客户说不用了，记一下。', null, 1, ['recommend']],
     ]);
     // 助手提议的，马上点了确认
-    expect((await db.query('SELECT campaign, outcome FROM feedback')).rows).toEqual([{ campaign: 'DormantWakeup', outcome: 'accepted' }]);
+    expect((await db.query('SELECT f.campaign, outcome FROM feedback f JOIN app.session USING (session_id)')).rows).toEqual([{ campaign: 'DormantWakeup', outcome: 'accepted' }]);
     expect(played.map((p) => grade(p, terms).filter((g) => g.problem !== null))).toEqual([
       [{ check: '一稿通过出口检查', problem: '数字“88 元”不在可以念给客户的内容里' }],
       [{ check: '工具选对', problem: '没有调 log_feedback:DormantWakeup:declined；不该提议 log_feedback:DormantWakeup:accepted' }],
@@ -147,6 +147,33 @@ describe('重放', () => {
     expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Contact', 'Customer'], ['Customer'], []]);
     expect(await now()).toEqual(before);
     expect((await db.query("SELECT FROM pg_database WHERE datname = 'audit_test_replay'")).rowCount).toBe(0);
+  });
+
+  test('答复过的活动，重放认得出哪一条是最后答的。推荐之后才记的倒回去', async () => {
+    const customer = '900000011'; // 养老理财体验周和定期到期续存礼同组，前一个优先
+    const records = [await recommended(customer)];
+    const answer = async (outcome: Outcome) => tools.submit(await call(customer), 'log_feedback', { campaign: 'PensionWeek', outcome });
+    await answer('declined');
+    records.push(await recommended(customer));
+    await answer('callback');
+    records.push(await recommended(customer));
+    // 改过的行挪到表的最后，从表里读出来的先后就和编号相反了
+    await db.query("UPDATE feedback SET note = '改过' WHERE customer_id = $1 AND outcome = 'declined'", [customer]);
+    expect(records.map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal'], ['PensionWeek']]);
+    expect(await again(...records.map((r) => r.recommendation_id))).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items } })));
+  });
+
+  test('以前的发布没有绑定客户经理，换了现在的表也重放得了', async () => {
+    const { rows: [saved] } = await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId]);
+    const mapping = saved!.files['ontology/mapping.ttl']!
+      .replace(/^<#ManagerMap>[^]*? \.\n\n/m, '').replace(/ ;\n    rr:predicateObjectMap \[ rr:predicate :managedBy ;[^]*? \.\n/, ' .\n');
+    expect(mapping).not.toMatch(/manager/i);
+    const { rows } = await db.query<{ release_id: number }>(
+      "INSERT INTO app.rule_release (content_hash, files) VALUES ('no-manager', $1) RETURNING release_id", [{ ...saved!.files, 'ontology/mapping.ttl': mapping }]);
+    await activate(db, rows[0]!.release_id, AS_OF, stack);
+    const { recommendation_id: id, items } = await recommended(CALLER);
+    expect(await again(id)).toMatchObject([{ status: 'same', differences: [], replayed: { items } }]);
+    await activate(db, releaseId, AS_OF, stack);
   });
 
   test('同一个属性改过几次，倒回最早那次改之前的', async () => {

@@ -87,7 +87,8 @@ export async function loadVocabulary(endpoint = FUSEKI_SPARQL): Promise<Vocabula
       derived: derivation(r),
       recordName: r.optional('recordName'),
     }))),
-    enumValues: enumValues.map((r) => ({ ...term(r), property: r.required('valueOf'), code: r.required('code') })),
+    // 几个属性可以共用一种取值，例如反馈结果和最后的答复里都有“采纳”，一个属性算一条
+    enumValues: enumValues.flatMap((r) => r.all('valueOf').map((property) => ({ ...term(r), property, code: r.required('code') }))),
   };
 }
 

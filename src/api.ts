@@ -177,7 +177,14 @@ export type OntologyFunction = Named & {
   initial: Record<string, number>;
   calls: FunctionCall[];
 };
-export type OntologyPolicy = Named & { appliesTo: string; /** 活动要推得出去，客户都得满足。 */ conditions: string[]; campaigns: string[] };
+export type OntologyPolicy = Named & {
+  appliesTo: string;
+  /** 管哪一种情况：适合，还是能联系。以前的发布没有分，是空的，两种情况都拦。 */
+  layer: 'suitability' | 'contact' | null;
+  /** 活动要推得出去，客户都得满足。 */
+  conditions: string[];
+  campaigns: string[];
+};
 export type OntologyCampaign = Named & {
   class: string;
   rule: string;

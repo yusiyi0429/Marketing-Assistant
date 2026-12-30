@@ -147,10 +147,14 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     at: { x, y: middle - RADIUS - 44 },
   };
   const written = [{ ...members.at, half: textWidth('客群', 12) / 2 }];
-  /** 说法写在线的正中，碰着别的说法就顺着线挪一点。 */
+  /** 说法写在线的正中，碰着别的说法、压着哪枚记录或者哪张卡，就顺着线挪一点。 */
+  const isClear = (p: Point, half: number) =>
+    written.every((other) => Math.abs(other.x - p.x) > other.half + half + 4 || Math.abs(other.y - p.y) > 18)
+    && records.every((other) => Math.abs(other.x - p.x) > other.width / 2 + half + 2 || Math.abs(other.y - p.y) > PILL / 2 + 10)
+    && trees.every((t) => t.x > p.x + half + 2 || p.y < t.y - 10 || p.y > t.y + t.height + 10);
   const write = (label: string, on: (t: number) => Point): Point => {
     const half = textWidth(label, 12) / 2;
-    const at = [0.5, 0.42, 0.58, 0.34, 0.66].map(on).find((p) => written.every((other) => Math.abs(other.x - p.x) > other.half + half + 4 || Math.abs(other.y - p.y) > 18)) ?? on(0.5);
+    const at = [0.5, 0.42, 0.58, 0.34, 0.66].map(on).find((p) => isClear(p, half)) ?? on(0.5);
     written.push({ ...at, half });
     return at;
   };

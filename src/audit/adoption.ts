@@ -15,18 +15,20 @@ export type AdoptionReport = {
   to: Date | null;
 };
 
-/** 同一通来电里，一个活动只算 feedback_id 最大的那一条：坐席改主意就再记一条。 */
+/** 同一通来电里，一个活动只算 feedback_id 最大的那一条：坐席改主意就再记一条。黄金客户的答复是造出来的，没有会话，不算。 */
 export async function adoption(client: Client): Promise<AdoptionReport> {
   const { rows } = await client.query<Omit<Adoption, 'rate'>>(
     `WITH final AS (
-       SELECT DISTINCT ON (session_id, campaign) campaign, rule_id, rule_version, outcome FROM feedback ORDER BY session_id, campaign, feedback_id DESC)
+       SELECT DISTINCT ON (session_id, campaign) campaign, rule_id, rule_version, outcome
+       FROM feedback WHERE session_id IN (SELECT session_id FROM app.session)
+       ORDER BY session_id, campaign, feedback_id DESC)
      SELECT campaign, rule_id AS rule, rule_version AS version,
        count(*) FILTER (WHERE outcome = 'accepted')::int AS accepted, count(*) FILTER (WHERE outcome = 'declined')::int AS declined,
        count(*) FILTER (WHERE outcome = 'callback')::int AS callback, count(*) FILTER (WHERE outcome = 'not_mentioned')::int AS not_mentioned
      FROM final GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
   );
   const all = await client.query<Omit<AdoptionReport, 'rows'>>(
-    'SELECT count(*)::int AS recorded, count(DISTINCT session_id)::int AS calls, min(created_at) AS "from", max(created_at) AS "to" FROM feedback',
+    'SELECT count(*)::int AS recorded, count(DISTINCT session_id)::int AS calls, min(created_at) AS "from", max(created_at) AS "to" FROM feedback WHERE session_id IN (SELECT session_id FROM app.session)',
   );
   return {
     ...all.rows[0]!,

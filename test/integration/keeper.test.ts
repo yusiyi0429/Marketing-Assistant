@@ -1,5 +1,5 @@
 // 引擎在别的容器里时怎么切换：应用把文件发给看护，由看护起停。这里看护和应用在同一个进程里，走的是同样的 HTTP。
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -63,6 +63,12 @@ test('发布的文件发过去，两个引擎都换上；检查用的那个用�
   await activate(db, releaseId, AS_OF, stack);
   expect(await campaigns()).toEqual(['PensionWeek', 'SeniorDepositCare']);
   expect(await isUp(stack.checker)).toBe(false);
+});
+
+test('看护起的 Ontop 也知道视图 last_answer 的哪一列唯一', () => {
+  const pid = readFileSync(join(RUN_DIR, `${stack.ontop.name}.pid`), 'utf8');
+  const command = execFileSync('ps', ['-ww', '-o', 'command=', '-p', pid], { encoding: 'utf8' });
+  expect(readFileSync(/--constraint (\S+)/.exec(command)![1]!, 'utf8')).toBe('last_answer:feedback_id\n');
 });
 
 test('重放别的基准日：临时另起一个，用完就停，正在运行的不受影响', async () => {

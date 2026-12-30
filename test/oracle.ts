@@ -14,8 +14,10 @@ const holds = (condition: string) =>
 const maturesWithin = (days: number) => `h.maturity_date - ${AS_OF} BETWEEN 0 AND ${days}`;
 const demandTotal = `(SELECT coalesce(sum(h.amount), 0) FROM holding h JOIN product p USING (product_id)
   WHERE h.customer_id = c.customer_id AND ${cls('DemandDeposit')})`;
-const phoneCalls = (days: number) =>
-  `(SELECT count(*) FROM contact t WHERE t.customer_id = c.customer_id AND t.channel = 'phone' AND ${AS_OF} - t.contact_date < ${days})`;
+const phoneCalls = (days: number, which = 'true') =>
+  `(SELECT count(*) FROM contact t WHERE t.customer_id = c.customer_id AND t.channel = 'phone' AND ${AS_OF} - t.contact_date < ${days} AND ${which})`;
+/** 接通了的才算打扰过。 */
+const answeredCalls = phoneCalls(30, 't.connected');
 const txn = (aggregate: string, kind: string, days: number) =>
   `(SELECT ${aggregate} FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = '${kind}' AND ${AS_OF} - t.txn_date < ${days})`;
 const monthStart = `date_trunc('month', ${AS_OF})`;
@@ -26,14 +28,22 @@ const payroll = `${txn('count(*)', 'payroll', 60)} > 0`;
 const affluent = `(SELECT avg(a.avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id
   AND a.month >= ${monthStart} - INTERVAL '3 months' AND a.month < ${monthStart}) >= 500000`;
 
-// 类级策略，两层分开写：suitability 是适不适合，contact 是能不能主动联系。风险等级为空时比较的结果是空，按不允许处理
-const optedIn = 'NOT c.marketing_opt_out';
-const service = { suitability: 'true', contact: optedIn };
-const wealth = (minRisk: number) => ({ suitability: `c.risk_level >= ${minRisk}`, contact: `${optedIn} AND ${phoneCalls(30)} < 2` });
-const deposit = { suitability: 'true', contact: `${optedIn} AND ${phoneCalls(30)} < 3` };
-const card = { suitability: `${AGE} BETWEEN 18 AND 60`, contact: `${optedIn} AND ${phoneCalls(30)} < 2` };
+// 类级策略，两层分开写：suitability 是适不适合，contact 是能不能主动联系。风险等级、测评日期为空时比较的结果是空，按不允许处理
+const adult = `${AGE} >= 18`;
+const reachable = `NOT c.marketing_opt_out AND ${adult}`;
+/** 最后一条采纳、婉拒或约时间里，近 90 天内采纳或婉拒过这个活动的，先不联系。没有记日期的不算。 */
+const notJustAnswered = (campaign: string) => `NOT coalesce((SELECT f.outcome <> 'callback' AND ${AS_OF} - f.feedback_date < 90 FROM feedback f
+  WHERE f.customer_id = c.customer_id AND f.campaign = '${campaign}' AND f.outcome <> 'not_mentioned' ORDER BY f.feedback_id DESC LIMIT 1), false)`;
+const service = { suitability: 'true', contact: reachable };
+const wealth = (minRisk: number) => ({
+  suitability: `c.risk_level >= ${minRisk} AND date_part('year', age(${AS_OF}, c.assessment_date)) < 1 AND ${adult}`,
+  contact: `${reachable} AND ${answeredCalls} < 2`,
+});
+const deposit = { suitability: 'true', contact: `${reachable} AND ${answeredCalls} < 3` };
+const card = { suitability: `${AGE} BETWEEN 18 AND 60`, contact: `${reachable} AND ${answeredCalls} < 2` };
 
-export const ORACLE: Record<string, { eligible: string; suitability: string; contact: string }> = {
+type Expected = { eligible: string; suitability: string; contact: string };
+const CAMPAIGNS: Record<string, Expected> = {
   PensionWeek: { eligible: `${AGE} >= 55 AND ${nearMaturity}`, ...wealth(2) },
   PensionAccountGift: { eligible: `${AGE} BETWEEN 30 AND 59 AND ${payroll}`, ...wealth(2) },
   IdleCashToWealth: { eligible: `${demandTotal} >= 100000 AND NOT ${holds(cls('WealthProduct'))}`, ...wealth(2) },
@@ -62,6 +72,8 @@ export const ORACLE: Record<string, { eligible: string; suitability: string; con
     ...service,
   },
 };
+export const ORACLE: Record<string, Expected> = Object.fromEntries(
+  Object.entries(CAMPAIGNS).map(([campaign, sql]) => [campaign, { ...sql, contact: `${sql.contact} AND ${notJustAnswered(campaign)}` }]));
 
 /** 适合的客户要满足什么；能联系的再加一层。写成 WHERE 里的条件，客户表叫 c。 */
 export const suitableSql = (campaign: string) => `(${ORACLE[campaign]!.eligible}) AND (${ORACLE[campaign]!.suitability})`;

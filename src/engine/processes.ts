@@ -200,8 +200,11 @@ export async function startOntop(service: JavaService, ontologyDir: string, gene
   if (service.keeper) return ask(service, 'start', { files: contentsOf([...terms, mapping, rules]), database });
   const ontology = join(generatedDir, 'ontology.ttl');
   const properties = join(RUN_DIR, `${service.name}.properties`);
+  const constraints = join(generatedDir, 'constraints.txt');
   mkdirSync(RUN_DIR, { recursive: true });
   writeFileSync(ontology, terms.map((path) => readFileSync(path, 'utf8')).join('\n'));
+  // 视图没有主键，Ontop 看不出哪一列唯一，一条记录的几个属性会各查一遍再自己连自己。库里没有这个视图时，它不理会这一行
+  writeFileSync(constraints, 'last_answer:feedback_id\n');
   writeFileSync(properties, [
     // autosave：一条查询在数据库里报错时，只回滚这一条。不加的话，那条连接带着中止的事务回到连接池，后面轮到它的查询都会失败
     `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}?autosave=always`,
@@ -214,6 +217,6 @@ export async function startOntop(service: JavaService, ontologyDir: string, gene
     `-Dlogback.configurationFile=${join(ONTOP_DIR, 'log/logback.xml')}`, `-Dlogging.config=${join(ONTOP_DIR, 'log/logback.xml')}`,
     `-Dserver.address=${LISTEN_HOST}`,
     '-cp', `${ONTOP_DIR}/lib/*:${JDBC_DIR}/*`, 'it.unibz.inf.ontop.cli.Ontop', 'endpoint',
-    '-t', ontology, '-m', mapping, '-p', properties, '--sparql-rules', rules, '--port', String(service.port),
+    '-t', ontology, '-m', mapping, '-p', properties, '--constraint', constraints, '--sparql-rules', rules, '--port', String(service.port),
   ], { ONTOP_LOG_LEVEL: 'info' });
 }

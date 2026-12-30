@@ -1,8 +1,8 @@
 policy: WealthContactPolicy
 applies_to: WealthCampaign
 layer: contact
-version: 2
+version: 3
 subject: Customer
 unless:
   any:
-    - {function: phone_contacts, with: {days: 30}, op: ">=", value: 2}   # 频控
+    - {function: connected_calls, with: {days: 30}, op: ">=", value: 2}   # 频控

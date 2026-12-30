@@ -39,6 +39,7 @@ describe('现有的三个动作', () => {
           { property: 'contactOf', column: 'customer_id', value: { from: 'customer' } },
           { property: 'channel', column: 'channel', value: { literal: 'phone' } },
           { property: 'contactDate', column: 'contact_date', value: { from: 'today' } },
+          { property: 'connected', column: 'connected', value: { literal: true } },
         ],
       }],
     } satisfies Partial<Action>);

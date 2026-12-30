@@ -40,6 +40,7 @@ export function* termsIn(node: Node): Generator<string> {
     case 'any': for (const item of node.items) yield* termsIn(item); break;
     case 'compare': yield* ofProperty(node.property); break;
     case 'class': yield* [node.property.name, node.property.range!, ...node.class.descendants]; break; // 说到定期存款，整存整取也算
+    case 'about': yield* [node.property.name, node.property.range!]; break;
     case 'member': yield node.segment.name; yield* termsIn(node.definition); break;
     case 'exists': yield* ofRecords(node); break;
     case 'aggregate': yield* ofRecords(node); if (node.property) yield* ofProperty(node.property);
@@ -193,7 +194,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         values: inOrder(enumValues.filter((e) => e.property === p.name)).map(({ code, label, comment }) => ({ code, label, comment })),
         derivedFrom: p.derived?.from ?? null,
       }))),
-      // 只有 appliesTo 没有写指向哪个类：它指向活动类本身，不是某个活动
+      // appliesTo 和 notAlongside 没有写指向哪个类：它们指向活动类本身，不是某个活动
       relations: inOrder(own.filter((p) => p.kind === 'object').map((p) => {
         const inverse = p.inverseOf ?? own.find((other) => other.inverseOf === p.name)?.name ?? null;
         // 正反两个方向是同一列，用到一个就是用到另一个
@@ -212,7 +213,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         const { label } = semantics.policies.find((p) => p.name === rule.policy)!;
         const admission = admissions.get(rule.policy);
         return {
-          name: rule.policy, label, comment: null, appliesTo: rule.applies_to, definition: whole(files, file),
+          name: rule.policy, label, comment: null, appliesTo: rule.applies_to, layer: rule.layer ?? null, definition: whole(files, file),
           conditions: admission ? topLevel(unfilled(admission, rule.unless, (name) => properties.get(name)!.label)).map(say) : [],
           campaigns: usageOf(rule.applies_to).campaigns,
         };

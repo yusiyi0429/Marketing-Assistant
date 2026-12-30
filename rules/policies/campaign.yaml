@@ -1,8 +1,16 @@
-policy: MarketingOptOutPolicy
+policy: CampaignContactPolicy
 applies_to: Campaign
 layer: contact
-version: 2
+version: 3
 subject: Customer
 unless:
   any:
     - {path: marketingOptOut, op: "=", value: true}
+    - exists:   # 刚采纳或婉拒过的活动，先不再推
+        link: hasAnswer
+        where:
+          all:
+            - {path: answerAbout, op: "=", value_from: campaign}
+            - {path: answer, op: in, value: [accepted, declined]}
+            - {path: daysSinceAnswer, op: "<", value: 90}
+    - {path: age, op: "<", value: 18}   # 年龄限制

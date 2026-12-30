@@ -34,11 +34,15 @@ const exists = (link: string, ...items: Condition[]): Condition => ({ exists: { 
 const notExists = (link: string, ...items: Condition[]): Condition => ({ not_exists: { link, where: all(...items) } });
 const phoneWithin = (days: number) => ({ link: 'hasContact', where: all(is('channel', '=', 'phone'), is('daysSinceContact', '<', days)) });
 const demand = { link: 'holds', path: 'amount', where: all(product('DemandDeposit')) };
+const aboutThis: Condition = { path: 'answerAbout', op: '=', value_from: 'campaign' };
+const answeredIn = (days: number) => [is('answer', 'in', ['accepted', 'declined']), is('daysSinceAnswer', '<', days)];
 const recentAum = { link: 'hasMonthlyAsset', path: 'avgAum', where: all(is('monthsAgo', 'between', [1, 3])) };
 
 // ---------- SQL，都是 customer c 上的条件，算不出来按不满足 ----------
 
 const D = `DATE '${AS_OF}'`;
+/** 正在判断的活动。用到时换成 Form<第几条>。 */
+const THIS = '{campaign}';
 const AGE = `date_part('year', age(${D}, c.birth_date))`;
 const classes = (...names: string[]) => `p.product_class IN (${names.map((n) => `'${n}'`).join(', ')})`;
 const TIME_DEPOSIT = classes('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit');
@@ -49,6 +53,13 @@ const txns = (select: string, where = 'true') => `(SELECT ${select} FROM txn t W
 const assets = (select: string, where = 'true') => `(SELECT ${select} FROM asset_monthly a WHERE a.customer_id = c.customer_id AND ${where})`;
 const MONTHS_AGO = `((date_part('year', ${D}) - date_part('year', a.month)) * 12 + date_part('month', ${D}) - date_part('month', a.month))`;
 const calls = (days: number) => contacts('count(*)', `t.channel = 'phone' AND ${D} - t.contact_date < ${days}`);
+/** 没有打通的不算。 */
+const answeredCalls = (days: number) => contacts('count(*)', `t.channel = 'phone' AND t.connected AND ${D} - t.contact_date < ${days}`);
+/** 一位客户对一个活动最后的那条答复。未提及的不算答复。campaign 默认是正在判断的那个活动。 */
+const answers = (where: string, campaign = `f.campaign = '${THIS}'`) => `EXISTS (
+  SELECT 1 FROM (SELECT DISTINCT ON (f.campaign) f.outcome, f.feedback_date FROM feedback f
+    WHERE f.customer_id = c.customer_id AND ${campaign} AND f.outcome <> 'not_mentioned' ORDER BY f.campaign, f.feedback_id DESC) a WHERE ${where})`;
+const RECENT = `a.outcome IN ('accepted', 'declined') AND ${D} - a.feedback_date < 90`;
 const demandTotal = holdings('coalesce(sum(h.amount), 0)', classes('DemandDeposit'));
 const averageAum = assets('avg(a.avg_aum)', `${MONTHS_AGO} BETWEEN 1 AND 3`);
 const payroll = `EXISTS ${txns('1', `t.kind = 'payroll' AND ${D} - t.txn_date < 60`)}`;
@@ -102,7 +113,7 @@ const FORMS: Form[] = [
     `NOT EXISTS ${txns('1', `t.kind = 'transfer' AND ${D} - t.txn_date BETWEEN 0 AND 60`)}`,
   ],
   [
-    '近 8 天内有触达渠道是电话、短信之一的触达记录', when(exists('hasContact', is('channel', 'in', ['phone', 'sms']), is('daysSinceContact', '<=', 7))),
+    '近 8 天内有电话或短信触达', when(exists('hasContact', is('channel', 'in', ['phone', 'sms']), is('daysSinceContact', '<=', 7))),
     `EXISTS ${contacts('1', `t.channel IN ('phone', 'sms') AND ${D} - t.contact_date <= 7`)}`,
   ],
   [
@@ -262,7 +273,27 @@ const FORMS: Form[] = [
   [`不属于${CONSERVATIVE}`, unless({ is_a: 'ConservativeCustomer' }), `NOT ${conservative}`],
   [`不属于${ACTIVE}`, unless({ is_a: 'ActiveConservativeCustomer' }), `NOT ${active}`],
   [`不属于${AFFLUENT}，或风险等级低于 4 级`, { unless: all({ is_a: 'AffluentCustomer' }, is('riskLevel', '>=', 4)) }, `NOT ${affluent} OR c.risk_level < 4`],
+  // 最近答复。value_from: campaign 是正在判断的那个活动，对别的活动的答复不算
+  ['近 90 天内没有对这个活动的采纳或婉拒', unless(exists('hasAnswer', aboutThis, ...answeredIn(90))), `NOT ${answers(RECENT)}`],
+  ['近 90 天内有对这个活动的采纳或婉拒', unless(notExists('hasAnswer', aboutThis, ...answeredIn(90))), answers(RECENT)],
+  ['对这个活动的最近答复少于 1 条', unless({ count: { link: 'hasAnswer', where: all(aboutThis), op: '>=', value: 1 } }), `NOT ${answers('true')}`],
+  [
+    '没有（（对这个活动，且最后的答复为婉拒），或距答复天数低于 85 天）的最近答复',
+    unless({ exists: { link: 'hasAnswer', where: any(all(aboutThis, is('answer', '=', 'declined')), is('daysSinceAnswer', '<', 85)) } }),
+    `NOT ${answers("a.outcome = 'declined'")} AND NOT ${answers(`${D} - a.feedback_date < 85`, 'true')}`,
+  ],
+  [
+    '未谢绝营销；近 90 天内没有对这个活动的采纳或婉拒；年龄不低于 18 周岁；近 30 天内接通的电话触达少于 2 次',
+    unless(is('marketingOptOut', '=', true), exists('hasAnswer', aboutThis, ...answeredIn(90)), is('age', '<', 18), named('connected_calls', { days: 30 }, '>=', 2)),
+    `NOT c.marketing_opt_out AND NOT ${answers(RECENT)} AND ${AGE} >= 18 AND ${answeredCalls(30)} < 2`,
+  ],
+  ['有回拨', when(exists('hasAnswer', is('answer', '=', 'callback'))), answers("a.outcome = 'callback'", 'true')],
+  [
+    '近 90 天内有答复的活动为理财类活动的采纳或婉拒', when(exists('hasAnswer', { path: 'answerAbout', is_a: 'WealthCampaign' }, ...answeredIn(90))),
+    answers(RECENT, "f.campaign = 'PensionWeek'"),
+  ],
   // 引用函数，每个函数一条，频控也写成引用
+  ['近 30 天内接通的电话触达少于 2 次', unless(named('connected_calls', { days: 30 }, '>=', 2)), `${answeredCalls(30)} < 2`],
   ['近 90 天内电话触达为 0 次', unless(named('phone_contacts', { days: 90 }, '!=', 0)), `${calls(90)} = 0`],
   ...([
     ['近 90 天内信用卡消费为 0 笔', named('card_spend_count', { days: 90 }, '=', 0), `${txns('count(*)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 90`)} = 0`],
@@ -339,6 +370,16 @@ beforeAll(async () => {
   mkdirSync(directory, { recursive: true });
   for (const [name, content] of Object.entries(files)) writeFileSync(join(directory, name), content);
   ({ db, drop } = await temporaryDatabase('forms_test', { customers: 10_000, seed: 7, asOf: AS_OF }));
+  // 造数只给几位黄金客户写了反馈，也只有他们有没接通的电话。这里给每个用到答复的活动另外补上，天数落在 90 天前后，有的没有记日期
+  const asked = [...FORMS.flatMap(([, , sql], i) => (sql.includes(THIS) ? [`Form${i}`] : [])), 'PensionWeek', 'LargeCertificate'];
+  await db.query(`INSERT INTO feedback (customer_id, session_id, campaign, rule_id, rule_version, outcome, feedback_date)
+    SELECT c.customer_id, gen_random_uuid(), k.name, 'R-0', 1, (ARRAY['accepted', 'declined', 'callback', 'not_mentioned'])[(c.customer_id / 3 + k.nth * time + time) % 4 + 1],
+           CASE WHEN (c.customer_id + time) % 11 > 0 THEN ${D} - (75 + (c.customer_id * 7 + k.nth + time * 5) % 30)::int END
+    FROM customer c CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS k (name, nth) CROSS JOIN generate_series(1, 3) AS time
+    WHERE (c.customer_id + k.nth) % 5 = 0 AND time <= c.customer_id % 4
+    ORDER BY c.customer_id, k.nth, time`, [asked]);
+  await db.query("UPDATE contact SET connected = false WHERE channel = 'phone' AND contact_id % 3 = 0");
+  await db.query('ANALYZE feedback, contact');
   await stopJava(ontop);
   await startOntop(ontop, ONTOLOGY_DIR, directory, db.database);
   run = { releaseId: 0, asOf: AS_OF, directory, endpoint: ontop.endpoint, campaigns, actions: [] };
@@ -354,7 +395,9 @@ const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(
 
 /** 规则、独立查询、证据查询，三条路都和手写 SQL 比。比的是能联系的：策略都写成那一层，活动自己的口径也在里面。返回满足和不满足的各有多少人。 */
 async function reconcile(name: string, sql: string): Promise<[inside: number, outside: number]> {
-  const { rows } = await db.query<{ customer_id: string; expected: boolean }>(`SELECT customer_id, coalesce(${sql}, false) AS expected FROM customer c ORDER BY customer_id`);
+  const { rows } = await db.query<{ customer_id: string; expected: boolean }>(
+    `SELECT customer_id, coalesce(${sql.replaceAll(THIS, name)}, false) AS expected FROM customer c ORDER BY customer_id`,
+  );
   const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
   expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :contactableFor :${name} }`), inside, '规则');
   expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');

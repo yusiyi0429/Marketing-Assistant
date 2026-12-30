@@ -8,6 +8,7 @@ import { pascal, uniqueNames, type Skipped, type TableCandidate, type Values } f
 
 type Column = {
   table: string;
+  isView: boolean;
   column: string;
   type: string;
   required: boolean;
@@ -21,13 +22,13 @@ type Stats = { filled: number; distinct: number; strangers: number; later: numbe
 
 // 分区不另外算，它们的列都在主表上
 const COLUMNS = `
-  SELECT c.relname AS table, a.attname AS column, format_type(a.atttypid, NULL) AS type, a.attnotnull AS required,
+  SELECT c.relname AS table, c.relkind = 'v' AS "isView", a.attname AS column, format_type(a.atttypid, NULL) AS type, a.attnotnull AS required,
     EXISTS (SELECT FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p' AND k.conkey = ARRAY[a.attnum]) AS "isKey",
     (SELECT f.relname FROM pg_constraint k JOIN pg_class f ON f.oid = k.confrelid
      WHERE k.conrelid = c.oid AND k.contype = 'f' AND k.conkey = ARRAY[a.attnum] AND f.relnamespace = c.relnamespace AND NOT f.relispartition
      ORDER BY k.conname LIMIT 1) AS target
   FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
-  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v') AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY c.relname, a.attnum`;
 
 const TYPES: Record<string, string> = {
@@ -114,6 +115,8 @@ export async function extractTables(client: Client, asOf: string): Promise<{ can
   const skipped: Skipped[] = [];
 
   for (const [table, columns] of tables) {
+    // 视图里的都在别的表上，它没有主键和外键，抽出来也认不出是什么
+    if (columns[0]!.isView) { skipped.push(...columns.map(({ column }) => ({ table, column, reason: '在视图里，是从别的表算出来的' }))); continue; }
     // 主键又是外键的，一条记录对一条，按关系抽，不然看不出它连着谁
     const reasonToSkip = ({ target, isKey, type }: Column) =>
       (target !== null ? null : isKey ? '主键，用来拼 IRI' : type in TYPES ? null : `不认识的类型 ${type}`);

@@ -13,14 +13,15 @@ import { readSemantics, readTree } from '../fixtures.ts';
 const semantics = readSemantics();
 const files = readTree('ontology', 'rules', 'functions', 'actions');
 const { enumValues } = semantics.vocabulary;
-const { view, sites } = definitionsOf(files, semantics, generate(compileRules(parseRules(files), semantics), enumValues, '2026-12-28').campaigns);
+const defined = (written: typeof files) => definitionsOf(written, semantics, generate(compileRules(parseRules(written), semantics), enumValues, '2026-12-28').campaigns);
+const { view, sites } = defined(files);
 const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 'policies' | 'campaigns' | 'actions'>(kind: K, name: string) =>
   (view[kind] as { name: string }[]).find((t) => t.name === name) as Ontology[K][number];
 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([5, 6, 20, 3]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 3]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -54,18 +55,28 @@ describe('定义', () => {
   });
 
   test('策略写成放行的条件。门槛取自活动的，说是哪个活动事实', () => {
-    expect(named('policies', 'WealthSuitabilityPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级']);
+    expect(named('policies', 'WealthSuitabilityPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级', '距测评年数低于 1 年', '年龄不低于 18 周岁']);
+    expect(named('policies', 'CampaignContactPolicy').conditions).toEqual(['未谢绝营销', '近 90 天内没有对这个活动的采纳或婉拒', '年龄不低于 18 周岁']);
     expect(named('policies', 'CardSuitabilityPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁']);
-    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['近 30 天内电话触达少于 2 次']);
+    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['近 30 天内接通的电话触达少于 2 次']);
+  });
+
+  test('每条策略属于哪一层。以前的发布没有写，两种情况都拦', () => {
+    expect(Object.fromEntries(view.policies.map((p) => [p.name, p.layer]))).toEqual({
+      WealthSuitabilityPolicy: 'suitability', CardSuitabilityPolicy: 'suitability',
+      CampaignContactPolicy: 'contact', WealthContactPolicy: 'contact', DepositContactPolicy: 'contact', CardContactPolicy: 'contact',
+    });
+    const before = defined(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, file.startsWith('rules/policies/') ? text.replace(/^layer: .*\n/m, '') : text])));
+    expect(before.view.policies.map((p) => p.layer)).toEqual(Array(6).fill(null));
   });
 
   test('动作要填什么、写哪几列、写进去的谁在读', () => {
     const optOut = named('actions', 'opt_out');
     expect([optOut.assistant, optOut.params, optOut.requires]).toEqual([true, [{ label: '客户原话', optional: false, choices: [] }], ['这位客户已经登记过谢绝营销']]);
     expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
-    expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['MarketingOptOutPolicy'], campaigns: [], actions: [] });
+    expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['CampaignContactPolicy'], campaigns: [], actions: [] });
     expect(named('actions', 'log_contact').readers).toEqual({
-      functions: ['phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
+      functions: ['connected_calls', 'phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
     });
     // 反馈现在没有规则读
     expect(Object.values(named('actions', 'log_feedback').readers).flat()).toEqual([]);
@@ -78,7 +89,7 @@ describe('用在哪里', () => {
     Object.entries(files).filter(([file, text]) => file.startsWith(directory) && words.some((word) => new RegExp(`\\b${word}\\b`).test(text)));
   test.each<[string, string[], string[]]>([
     ['Holding', ['holds', 'demand_deposit_total'], ['NearMaturityTimeDepositCustomer']],
-    ['Contact', ['hasContact', 'phone_contacts'], []],
+    ['Contact', ['hasContact', 'phone_contacts', 'connected_calls'], []],
     ['Transaction', ['hasTransaction', 'card_spend_count', 'card_spend_total'], ['PayrollCustomer']],
     ['MonthlyAsset', ['hasMonthlyAsset', 'average_assets'], ['AffluentCustomer']],
     ['CreditCard', ['CreditCard'], []],
@@ -97,13 +108,14 @@ describe('用在哪里', () => {
     expect(sites.length).toBe(10);
     const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
     for (const { kind, name, text } of sites) expect(conditions[kind](name), name).toContain(text);
-    expect(named('functions', 'phone_contacts')).toMatchObject({
+    expect(named('functions', 'connected_calls')).toMatchObject({
       initial: { days: 30 }, // 用得最多的
       calls: [
-        { name: 'WealthContactPolicy', params: { days: 30 }, text: '近 30 天内电话触达少于 2 次' }, { name: 'DepositContactPolicy', text: '近 30 天内电话触达少于 3 次' },
-        { name: 'CardContactPolicy' }, { kind: 'campaign', name: 'WealthCheckup', params: { days: 90 } },
+        { name: 'WealthContactPolicy', params: { days: 30 }, text: '近 30 天内接通的电话触达少于 2 次' }, { name: 'DepositContactPolicy', text: '近 30 天内接通的电话触达少于 3 次' },
+        { name: 'CardContactPolicy' },
       ],
     });
+    expect(named('functions', 'phone_contacts').calls).toMatchObject([{ kind: 'campaign', name: 'WealthCheckup', params: { days: 90 } }]);
   });
 
   test('正反两个方向的关系，用在同样的地方；换算之前的属性，也算用到了', () => {

@@ -8,4 +8,4 @@ requires:
   - {once_per: call, message: 这通来电已经登记过触达}
 effects:
   - create: Contact
-    set: {contactOf: $customer, channel: phone, contactDate: $today}
+    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: true}
