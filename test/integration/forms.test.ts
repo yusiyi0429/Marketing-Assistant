@@ -13,6 +13,7 @@ import type { ActiveRun } from '../../src/engine/release.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
+import { MANAGER_ID } from '../../src/rules/render.ts';
 import type { Call, Condition, Group, Op, Scalar } from '../../src/rules/schema.ts';
 import type { Campaign, Policy } from '../../src/semantic/campaigns.ts';
 import { loadSemantics, type Semantics } from '../../src/semantic/semantics.ts';
@@ -398,14 +399,21 @@ const SLOW = 180_000;
 /** 均匀取 n 个左右。 */
 const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(ids.length / n) === 0);
 
-/** 规则、独立查询、证据查询，三条路都和手写 SQL 比。比的是能联系的：策略都写成那一层，活动自己的口径也在里面。返回满足和不满足的各有多少人。 */
+/** 名单的查询拿这几位客户经理的来比。黄金客户都归 1001。 */
+const MANAGERS = ['1001', '1002', '1003'];
+
+/** 规则、独立查询、名单的查询、证据查询，四条路都和手写 SQL 比。比的是能联系的：策略都写成那一层，活动自己的口径也在里面。返回满足和不满足的各有多少人。 */
 async function reconcile(name: string, sql: string): Promise<[inside: number, outside: number]> {
-  const { rows } = await db.query<{ customer_id: string; expected: boolean }>(
-    `SELECT customer_id, coalesce(${sql.replaceAll(THIS, name)}, false) AS expected FROM customer c ORDER BY customer_id`,
+  const { rows } = await db.query<{ customer_id: string; manager_id: string; expected: boolean }>(
+    `SELECT customer_id, manager_id::text, coalesce(${sql.replaceAll(THIS, name)}, false) AS expected FROM customer c ORDER BY customer_id`,
   );
   const [inside, outside] = [true, false].map((e) => rows.filter((r) => r.expected === e).map((r) => r.customer_id)) as [string[], string[]];
   expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :contactableFor :${name} }`), inside, '规则');
   expectSameCustomers(await customersFrom(run.endpoint, readFileSync(join(directory, `${name}.match.rq`), 'utf8')), inside, '独立查询');
+  const own = readFileSync(join(directory, `${name}.list.rq`), 'utf8');
+  for (const manager of MANAGERS) {
+    expectSameCustomers(await customersFrom(run.endpoint, own.replaceAll(MANAGER_ID, manager)), rows.filter((r) => r.expected && r.manager_id === manager).map((r) => r.customer_id), `${manager} 的名单`);
+  }
   const sampled = [...sample(inside, 10), ...sample(outside, 10)];
   const contactable = await inParallel(sampled, async (id) => (await evidence(run, id, name)).contactable);
   expectSameCustomers(sampled.filter((_, i) => contactable[i]), sample(inside, 10), '证据查询');

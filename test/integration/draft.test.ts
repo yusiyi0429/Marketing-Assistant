@@ -54,7 +54,7 @@ test('改过门槛的草稿：命中、多出、少掉、重叠都和手写 SQL 
 
   expect(preview.samples).toHaveLength(10);
   expect(preview.samples.flat().every((c) => c.status === 'met')).toBe(true);
-  expect(readdirSync(output.drafts).sort()).toEqual(['PensionWeek.evidence.rq', 'PensionWeek.match.rq', 'PensionWeek.suitable.rq', 'attempts.json', 'campaign.ttl', 'pension_week.yaml']);
+  expect(readdirSync(output.drafts).sort()).toEqual(['PensionWeek.evidence.rq', 'PensionWeek.list.rq', 'PensionWeek.match.rq', 'PensionWeek.suitable.rq', 'attempts.json', 'campaign.ttl', 'pension_week.yaml']);
   expect(readFileSync(output.report, 'utf8')).toContain('| 年满 55 周岁 | 年龄不低于 50 周岁 |');
 });
 

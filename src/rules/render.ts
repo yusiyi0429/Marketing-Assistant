@@ -8,12 +8,15 @@ import { hasZero, type Aggregated, type Compare, type Compared, type Exists, typ
 /** 证据查询的模板里，客户号的占位符。 */
 export const CUSTOMER_ID = '{customer_id}';
 export const CUSTOMER_IRI = `<${DATA_NS}customer/${CUSTOMER_ID}>`;
-/** 名单排法的查询里，工号的占位符。 */
+/** 名单和名单排法的查询里，工号的占位符。 */
 export const MANAGER_ID = '{manager_id}';
 export const MANAGER_IRI = `<${DATA_NS}manager/${MANAGER_ID}>`;
 
-/** 一条查询用一个，变量编号在一条查询里不重复。 */
-export function renderer(asOf: string) {
+/**
+ * 一条查询用一个，变量编号在一条查询里不重复。
+ * among 是只看哪些客户，不写就是全部。它写进每个从客户出发的子查询：只写在最外面，数据库会先把全部客户都汇总一遍，最后才挑。
+ */
+export function renderer(asOf: string, among = '') {
   let count = 0;
 
   const variable = (subject: string, property: PropertyTerm) => {
@@ -49,8 +52,8 @@ export function renderer(asOf: string) {
   }
   const existence = (node: Exists, subject: string) => `${node.negated ? 'NOT ' : ''}EXISTS { ${records(node, subject).pattern} }`;
 
-  /** 聚合：有记录的对象各一行，算出来的值在 result 里。among 是从哪些对象里算，不写就是全部。 */
-  function tally(node: Tallied, subject: string, among = ''): { select: string; result: string } {
+  /** 聚合：有记录的对象各一行，算出来的值在 result 里。 */
+  function tally(node: Tallied, subject: string): { select: string; result: string } {
     const { variable: own, pattern } = records(node, subject);
     const result = `?${node.fn}${++count}`;
     const [operand, body] = node.property ? [variable(own, node.property), also(pattern, own, node.property)] : [own, pattern];
@@ -69,7 +72,7 @@ export function renderer(asOf: string) {
       case 'any':
         // 客户这一层的“或”，每一支各写一个子查询再合起来。合写成一个 FILTER 的话，有两支都要查关联记录时，Ontop 5.5.0 会圈错人。
         // where 里的不能拆：一条记录同时满足两支，计数和合计会把它算两遍
-        if (subject === '?c') return node.items.map((n) => `{ SELECT ?c WHERE { ?c a :Customer . ${clause(n, subject)} } }`).join(' UNION ');
+        if (subject === '?c') return node.items.map((n) => `{ SELECT ?c WHERE { ?c a :Customer . ${among}${clause(n, subject)} } }`).join(' UNION ');
         break;
       case 'compare':
         if (node.missing === 'fail') return `${value(subject, node.property)} . FILTER(${judge(node, variable(subject, node.property), node.property)})`;

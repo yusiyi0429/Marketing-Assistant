@@ -7,15 +7,19 @@ import { DATA_NS } from '../config.ts';
 import { daysBetween } from '../dates.ts';
 import { evidence, onRun, type OnRun } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
+import { inParallel } from '../parallel.ts';
 import { Rejected } from '../rejected.ts';
-import { relationIn } from '../rules/generate.ts';
 import { formatNumber } from '../rules/readback.ts';
 import { MANAGER_ID } from '../rules/render.ts';
 import { assertOperator, ownCustomer } from '../session.ts';
-import { select, shorten } from '../sparql.ts';
+import { select } from '../sparql.ts';
 import { appointments, checksOf, MAX_MISSED, quotaLeft, type Appointment } from './standing.ts';
 
 const customerOf = (iri: string) => iri.slice(`${DATA_NS}customer/`.length);
+
+/** 生成好的一条查询，问的是一位客户经理名下的客户。 */
+const ask = (run: OnRun['run'], manager: string, file: string) =>
+  select(run.endpoint, readFileSync(join(run.directory, file), 'utf8').replaceAll(MANAGER_ID, manager));
 
 /** 名下能联系的客户，各能为哪些活动联系。约好的日子没到的、当天没接通满次数的已经去掉。 */
 type Reachable = Map<string, string[]>;
@@ -24,8 +28,10 @@ async function reachable({ client, run }: OnRun, manager: string, pending: Appoi
     `SELECT customer_id AS customer FROM contact JOIN customer USING (customer_id)
      WHERE manager_id = $1 AND channel = 'phone' AND contact_date = $2 AND NOT connected GROUP BY customer_id HAVING count(*) >= $3`, [manager, run.asOf, MAX_MISSED]);
   const barred = new Set([...rows.map((r) => r.customer), ...pending.filter((a) => a.date > run.asOf).map((a) => a.customer)]);
-  const found = await select(run.endpoint, `SELECT ?c ?k WHERE { ?c :managedBy <${DATA_NS}manager/${manager}> ; :${relationIn(run.campaigns, 'contactableFor')} ?k }`);
-  const byCustomer = Map.groupBy(found.map((r) => ({ customer: customerOf(r.c!), campaign: shorten(r.k!) })), (r) => r.customer);
+  // 不问规则推出的 contactableFor：那样每次都要把全部客户算一遍，见实施计划第 8.5 节
+  const found = await inParallel(run.campaigns.filter((c) => c.inEffect), async ({ campaign }) =>
+    (await ask(run, manager, `${campaign}.list.rq`)).map((r) => ({ customer: customerOf(r.c!), campaign })), 4);
+  const byCustomer = Map.groupBy(found.flat(), (r) => r.customer);
   return new Map([...byCustomer].filter(([customer]) => !barred.has(customer)).map(([customer, all]) => [customer, all.map((r) => r.campaign)]));
 }
 
@@ -37,8 +43,7 @@ function atHand({ asOf, campaigns }: OnRun['run'], name: string, left: Map<strin
 /** 排法是一个函数的，名下的客户各算一遍。 */
 async function measures({ run }: OnRun, manager: string, name: string): Promise<Map<string, number>> {
   if (!run.campaigns.find((c) => c.campaign === name)!.order) return new Map();
-  const query = readFileSync(join(run.directory, `${name}.order.rq`), 'utf8').replaceAll(MANAGER_ID, manager);
-  return new Map((await select(run.endpoint, query)).map((r) => [customerOf(r.c!), Number(r.value)]));
+  return new Map((await ask(run, manager, `${name}.order.rq`)).map((r) => [customerOf(r.c!), Number(r.value)]));
 }
 
 /** 有到期日的只有存款和理财。 */
