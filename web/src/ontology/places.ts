@@ -1,7 +1,8 @@
 // 地址：# 后面写着打开的是哪一样。刷新、后退、把地址发给别人，看到的都一样。
 import type { Ontology } from '../../../src/api.ts';
+import { SITES } from '../places.ts';
 
-export const NAME = '本体平台';
+export const NAME = SITES[1].name;
 /** 口径都从客户出发，见 src/rules/compile.ts。 */
 export const SUBJECT = 'Customer';
 /** 客户的下级里，写了判定条件的才是客群。别的只有名称，圈不出人。 */

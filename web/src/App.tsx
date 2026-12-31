@@ -12,10 +12,10 @@ import { get, health } from './http.ts';
 import { Inquiry } from './Inquiry.tsx';
 import { List } from './List.tsx';
 import { Dial, Island, Unregistered } from './Phone.tsx';
-import { campaignAt } from './places.ts';
+import { campaignAt, SITES } from './places.ts';
 import { SignIn } from './SignIn.tsx';
 
-const NAME = '客户经理工作台';
+const NAME = SITES[0].name;
 /** 签入的工号存在这里，刷新页面不用再选。 */
 const SIGNED_IN = 'operator';
 
