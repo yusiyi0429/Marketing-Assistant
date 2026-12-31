@@ -1,5 +1,5 @@
 // 从活动文档抽候选：模型用按脚本应答的假实现，不联网。看程序怎么核对、怎么和手写的本体比、上限管不管用。
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { reportOf } from '../../evals/extract-report.ts';
 import { merge, scoreDocuments, scoreNames } from '../../evals/extract-score.ts';
 import type { Judged, TableCandidate } from '../../src/extract/candidate.ts';
@@ -109,7 +109,10 @@ describe('上限', () => {
     let n = 0;
     return { count: () => n, llm: async () => { n += 1; return { message: { role: 'assistant', content: '', refusal: null }, complete: true, ms: 0, usage: { cacheHitTokens: 0, cacheMissTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: usd } }; } };
   };
-  const request = { purpose: 'x', model: 'm', messages: [], thinking: false, json: false };
+  const request = { purpose: 'x', model: 'deepseek-flash', messages: [{ role: 'user' as const, content: '问' }], thinking: false, json: false };
+  // 谷时。输出写满上限是 65,536 × 0.6 / 100 万，约 0.0393 美元，一次最多就是这么多
+  beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-31T05:00:00Z'), toFake: ['Date'] }); });
+  afterEach(() => { vi.useRealTimers(); });
 
   test('次数到了不再发，同时发也不会多', async () => {
     const { llm, count } = costing(0);
@@ -118,22 +121,33 @@ describe('上限', () => {
     expect([count(), results.filter((r) => r.status === 'rejected').length]).toEqual([4, 5]);
   });
 
-  test('费用到了不再发', async () => {
+  test('再调一次最多花多少，超得过上限就不发，第一次也一样', async () => {
     const { llm, count } = costing(0.02);
-    const capped = limited(llm, { calls: 9, usd: 0.05 });
+    const capped = limited(llm, { calls: 9, usd: 0.07 });
     await capped(request);
     await capped(request);
     await expect(capped(request)).rejects.toThrow('已经花了 0.0400 美元');
     expect(count()).toBe(2);
+    await expect(limited(llm, { calls: 9, usd: 0.03 })(request)).rejects.toThrow('可能超过 0.03 美元');
   });
 
-  // 2026-12-30 真的超过：上限 0.06 美元，五次同时在跑没有算进去，花了 0.1188
-  test('同时在跑的按最贵的一次预留，合起来不超', async () => {
-    const { llm, count } = costing(0.02);
-    const capped = limited(llm, { calls: 99, usd: 0.07 });
+  // 2026-12-31 真的超过：上限 0.15 美元，按前面最贵的一次 0.0445 预留，同时跑的两次花了 0.0566 和 0.0611，合计 0.1654
+  test('后面的比前面的贵，同时在跑，合起来也不超', async () => {
+    let n = 0;
+    const llm: Llm = async (r) => { n += 1; return costing(n === 1 ? 0.005 : 0.039).llm(r); };
+    const capped = limited(llm, { calls: 99, usd: 0.1 });
     await capped(request);
     const results = await Promise.allSettled(Array.from({ length: 5 }, () => capped(request)));
-    expect([count(), results.filter((r) => r.status === 'fulfilled').length]).toEqual([3, 2]);
+    expect(results.filter((r) => r.status === 'fulfilled').length).toBe(2);
+    const spent = 0.005 + 2 * 0.039;
+    expect(spent).toBeLessThan(0.1);
+  });
+
+  test('峰时按两倍算；不知道单价的不发', async () => {
+    const { llm } = costing(0.02);
+    vi.setSystemTime(new Date('2026-12-31T01:10:00Z'));
+    await expect(limited(llm, { calls: 9, usd: 0.07 })(request)).rejects.toThrow('可能超过 0.07 美元');
+    await expect(limited(llm, { calls: 9, usd: 1 })({ ...request, model: '别的' })).rejects.toThrow('不知道单价');
   });
 });
 
@@ -185,7 +199,7 @@ describe('和手写的本体比', () => {
   test('报告里漏的、多的、扔掉的都在', () => {
     const dropped = [{ candidate: cls('黑金卡', null, '甲|乙'), reason: '文档里找不到这句原文' }];
     const report = reportOf({ model: 'm', docs, runs: [{ ...runs[0]!, dropped }, runs[1]!], each: runs.map((run) => scoreDocuments([run], docs, tables, semantics)), failures: ['c：断了'], judged, expected, names: [], costs: [0.001, 0.002] });
-    for (const line of ['调用 2 次，0.0030 美元', '- c：断了', '| 属性 | 优先级 `priority` | 没有这个词，要概括 |', '| 白金卡 | 信用卡 | 说明 | 1/2 | 1 份：x | 持有白金卡 |', '| 黑金卡 | 1 | 文档里找不到这句原文 | 甲\\|乙 |']) expect(report).toContain(line);
+    for (const line of ['| 至少两遍 | 类 | 1 | 1 | 0 | 0 |', '调用 2 次，0.0030 美元', '- c：断了', '| 属性 | 优先级 `priority` | 没有这个词，要概括 |', '| 白金卡 | 信用卡 | 说明 | 1/2 | 1 份：x | 持有白金卡 |', '| 黑金卡 | 1 | 文档里找不到这句原文 | 甲\\|乙 |']) expect(report).toContain(line);
   });
 
   test('事先写好的说法指得到本体里的词，文档都在', async () => {

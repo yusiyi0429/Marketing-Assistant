@@ -25,9 +25,17 @@ export function summaryOf({ judged, expected }: Judgement) {
   });
 }
 
+/** 只留至少两遍都抽到的。 */
+export const steady = ({ judged, expected }: Judgement): Judgement => ({
+  judged: judged.filter((c) => c.times >= 2), expected: expected.map((e) => (e.times >= 2 ? e : { ...e, found: null })),
+});
+
 export function reportOf(scored: Scored): string {
   const { model, docs, runs, each, failures, judged, expected, names, costs } = scored;
-  const summary = each.flatMap((one, i) => summaryOf(one).map((row) => ({ 第几遍: i + 1, ...row })));
+  const summary = [
+    ...each.flatMap((one, i) => summaryOf(one).map((row) => ({ 第几遍: String(i + 1), ...row }))),
+    ...(runs.length > 1 ? summaryOf(steady(scored)).map((row) => ({ 第几遍: '至少两遍', ...row })) : []),
+  ];
   const places = (c: JudgedDocument) => `${c.places.length} 份：${c.places.slice(0, 3).map((p) => file(docs[p.doc - 1]!.path)).join('、')}${c.places.length > 3 ? ' 等' : ''}`;
   const times = ({ times: n }: { times: number }) => `${n}/${runs.length}`;
   const dropped = runs.flatMap((r, i) => r.dropped.map((d) => ({ ...d, run: i + 1 })));
