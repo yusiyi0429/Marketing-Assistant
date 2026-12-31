@@ -204,6 +204,12 @@ export async function startFuseki(service: JavaService, ontologyDir: string): Pr
   ]);
 }
 
+/**
+ * Ontop 记住多少条改写过的查询，满了丢最久没用的。默认 1,000 条，一位经理的首页就有 20 条，只够 48 位，再开别人的就要重新改写。
+ * 200 位经理的首页和名单共 4,600 条，剩下的给逐个客户的证据。一条约 29 KB，装满约 290 MB。
+ */
+const QUERY_CACHE_SIZE = 10_000;
+
 /** generatedDir 里要有 rules.toml。拼好的本体也写在那里：Ontop 的 -t 只收一个文件。 */
 export async function startOntop(service: JavaService, ontologyDir: string, generatedDir: string, database = PG.database): Promise<void> {
   const terms = ['bank.ttl', 'campaigns.ttl'].map((f) => join(ontologyDir, f));
@@ -222,6 +228,7 @@ export async function startOntop(service: JavaService, ontologyDir: string, gene
     'jdbc.driver=org.postgresql.Driver',
     `jdbc.user=${PG.user}`,
     `jdbc.password=${PG.password ?? ''}`,
+    `ontop.cache.query.size=${QUERY_CACHE_SIZE}`,
   ].join('\n') + '\n', { mode: 0o600 });
   return startJava(service, [
     '-Xmx1g', '-Dfile.encoding=UTF-8',
