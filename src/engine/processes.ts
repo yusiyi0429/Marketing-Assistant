@@ -136,6 +136,12 @@ async function ask(service: JavaService, action: 'start' | 'stop', order?: Order
 }
 const contentsOf = (paths: string[]) => Object.fromEntries(paths.map((path) => [basename(path), readFileSync(path, 'utf8')]));
 
+/**
+ * 等探活最多多久。CPU 少的机器上 Ontop 起得慢：1 核约 7 秒，0.5 核约 25 秒，0.25 核 75 秒还没有起来。
+ * 不能再长：看护正在起的时候又收到新的，回话前要等两次，Node 的 fetch 等回话最多 300 秒。
+ */
+const START_LIMIT_SECONDS = 120;
+
 /** 停掉原来的，换上新的，等到探活通过。 */
 async function startJava(service: JavaService, args: string[], env: Record<string, string> = {}): Promise<void> {
   if (!existsSync(TOOLS_DIR)) throw new Error('组件还没有下载，先运行 pnpm tools:fetch');
@@ -153,8 +159,13 @@ async function startJava(service: JavaService, args: string[], env: Record<strin
   if (child.pid !== undefined) writeFileSync(pidFile(service), String(child.pid));
 
   while (!(await probe(service))) {
-    if (failure === null && performance.now() - started > 60_000) failure = '60 秒内没有探活通过';
-    if (failure !== null) throw new Error(`${service.name} 没有启动成功：${failure}\n${logTail(service)}`);
+    const isLate = failure === null && performance.now() - started > START_LIMIT_SECONDS * 1_000;
+    if (isLate) failure = `${START_LIMIT_SECONDS} 秒内没有探活通过`;
+    if (failure !== null) {
+      const error = new Error(`${service.name} 没有启动成功：${failure}\n${logTail(service)}`);
+      if (isLate) await stopJava(service); // 不停掉，等着再试的时候它还在占 CPU
+      throw error;
+    }
     await sleep(100);
   }
 }

@@ -11,12 +11,17 @@ import { alive, isUp, logTail, runningPid, serviceOn, startFuseki, startOntop, s
 
 type Request = Order & { name: string; port: number };
 
+/** 连着几次没有起来，过多少毫秒再试。起一次很占 CPU，一直试会拖慢同一台机器上别的服务。 */
+export const retryAfter = (failures: number): number => Math.min(5_000 * 2 ** (failures - 1), 120_000);
+
 /** main 是主引擎的名字。别的名字都是临时起的：检查新本体，重放别的发布。 */
 export async function startKeeper(kind: 'fuseki' | 'ontop', main: string = kind, listenOn = KEEPER_PORT): Promise<Server> {
   const last = join(KEEPER_DIR, `${main}.json`);
   /** 主引擎该不该开着：收到过文件就该开着，应用让它停了就不该。 */
   let wanted = existsSync(last);
   let running: { service: JavaService; pid: number } | null = null;
+  /** 看护自己起，连着几次没有起来，什么时候再试。应用发来的起来了就清零。 */
+  let [failures, retryAt] = [0, 0];
 
   /** 一次只做一件：看护正在把主引擎起回来时，应用可能正好发来新的。 */
   let queue: Promise<unknown> = Promise.resolve();
@@ -51,6 +56,7 @@ export async function startKeeper(kind: 'fuseki' | 'ontop', main: string = kind,
     writeFileSync(`${last}.new`, JSON.stringify(request));
     renameSync(`${last}.new`, last); // 改名是一下子的事，不会留下写了一半的
     [running, wanted] = [started, true];
+    [failures, retryAt] = [0, 0];
   }
 
   const server = createServer(async (req, res) => {
@@ -72,17 +78,20 @@ export async function startKeeper(kind: 'fuseki' | 'ontop', main: string = kind,
     while (server.listening) {
       try {
         await inTurn(async () => {
-          if (!wanted || (running && alive(running.pid))) return;
+          if (!wanted || (running && alive(running.pid)) || performance.now() < retryAt) return;
           if (running) console.error(`${main} 自己退出了。${logTail(running.service)}`);
           running = null;
           running = await start(JSON.parse(readFileSync(last, 'utf8')) as Request);
+          [failures, retryAt] = [0, 0];
           console.log(`${main} 用上一次的文件起来了`);
         });
-        await sleep(1_000);
       } catch (e) {
-        console.error(`${(e as Error).message}\n过 5 秒再试`); // 多半是数据库还没有好
-        await sleep(5_000);
+        failures += 1;
+        const wait = retryAfter(failures);
+        retryAt = performance.now() + wait;
+        console.error(`${(e as Error).message}\n过 ${wait / 1_000} 秒再试`); // 多半是数据库还没有好
       }
+      await sleep(1_000);
     }
   }
 
