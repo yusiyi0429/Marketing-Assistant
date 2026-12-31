@@ -8,6 +8,7 @@ import type { FoundProducts, Needs, Proposal, RecommendedItem, Submission } from
 import { find, type Product } from '../../src/inquiry/fit.ts';
 import { NOTHING } from '../../src/inquiry/products.ts';
 import type { Llm } from '../../src/llm/client.ts';
+import { OverBudget } from '../../src/llm/limit.ts';
 import { scripted, type Line } from '../../src/llm/scripted.ts';
 import { Rejected } from '../../src/rejected.ts';
 import { definitionsFor, type Catalog } from '../../src/tools/tools.ts';
@@ -79,6 +80,10 @@ test('重写了还是不行，改用固定话术', async () => {
 test('模型出错，把查到的说清楚。什么都没查到，请客户经理换个问法', async () => {
   expect(await ask([ASK_DETAIL, new Error('timeout')])).toMatchObject({ fixed: 'model_failed', text: expect.stringContaining(RISK) });
   expect(await ask([new Error('500')])).toMatchObject({ fixed: 'model_failed', text: expect.stringContaining('换个问法'), drafts: [], uses: [] });
+});
+
+test('今天的用量到上限了，和模型出错分开说', async () => {
+  expect(await ask([ASK_DETAIL, new OverBudget('到上限了')])).toMatchObject({ fixed: 'over_budget', text: expect.stringContaining(RISK) });
 });
 
 test('一轮最多调四次模型，第四次还要查，就不查了', async () => {

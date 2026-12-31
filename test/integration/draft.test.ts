@@ -9,7 +9,7 @@ import { BUILD_DIR, PROMPTS_DIR, ROOT } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { previewDraft } from '../../src/engine/preview.ts';
 import { changedFiles } from '../../src/engine/release.ts';
-import { recordCall, summarizeCalls } from '../../src/llm/calls.ts';
+import { recordCall, spentToday, summarizeCalls } from '../../src/llm/calls.ts';
 import { scripted } from '../../src/llm/scripted.ts';
 import { contactableSql } from '../oracle.ts';
 
@@ -88,6 +88,24 @@ test.each([
 test('起草期间切换过发布，预览拒绝给数', async () => {
   const { attempts: [attempt] } = await draftRule(scripted([withAge(55)]).llm, 'm', doc, base);
   await expect(previewDraft(client, attempt!.checked!.manifest, output.drafts, { releaseId: base.releaseId + 1, asOf: base.asOf })).rejects.toThrow('起草期间切换了发布');
+});
+
+test('今天花了多少：从东八区的零点算起，失败的、不知道单价的不算', async () => {
+  const usage = { cacheHitTokens: 1, cacheMissTokens: 1, outputTokens: 1, reasoningTokens: 0, costUsd: 0.25 };
+  const { rows: [day] } = await client.query<{ midnight: Date }>("SELECT date_trunc('day', now(), 'Asia/Taipei') AS midnight");
+  const call = { purpose: 'test', model: 'a', startedAt: day!.midnight, ms: 1, fingerprint: null, usage, error: null };
+  await client.query('BEGIN');
+  try {
+    const before = await spentToday(client);
+    const record = recordCall(client);
+    await record(call);
+    await record({ ...call, startedAt: new Date(day!.midnight.getTime() - 1) });
+    await record({ ...call, usage: null, error: '500' });
+    await record({ ...call, usage: { ...usage, costUsd: null } });
+    expect(await spentToday(client) - before).toBeCloseTo(0.25, 9);
+  } finally {
+    await client.query('ROLLBACK');
+  }
 });
 
 test('调用记录按用途和模型汇总，有一次不知道单价，费用就不知道', async () => {

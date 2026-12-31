@@ -1,4 +1,4 @@
-// 给模型调用设上限：次数或者费用到了，就不再调用。跑之前说好的数，靠它保证不超。
+// 给模型调用设上限，到了就不再调用：limited 管一次运行，跑之前说好的数靠它保证不超；dailyLimited 管服务的每一天。
 import { MAX_TOKENS, type Llm, type LlmRequest } from './client.ts';
 import { costOf } from './price.ts';
 
@@ -25,6 +25,28 @@ export function limited(llm: Llm, { calls: maxCalls, usd: maxUsd }: { calls: num
       const reply = await llm(request, signal);
       usd += reply.usage.costUsd ?? 0;
       return reply;
+    } finally {
+      reserved -= most;
+    }
+  };
+}
+
+/** 今天的费用到上限了，没有发请求，所以 app.llm_call 里也没有记。 */
+export class OverBudget extends Error {}
+
+/**
+ * 每天的费用上限。花过多少每次现查，重启了也接着算；正在跑的按最多的预留，理由同上。
+ * 失败的调用不知道花了多少，没有算进去。
+ */
+export function dailyLimited(llm: Llm, maxUsd: number, spentToday: () => Promise<number>): Llm {
+  let reserved = 0;
+  return async (request, signal) => {
+    const most = dearest(request);
+    reserved += most; // 先占上再查，同时来的才看得见彼此
+    try {
+      const spent = await spentToday();
+      if (spent + reserved > maxUsd) throw new OverBudget(`今天已经花了 ${spent.toFixed(4)} 美元，再调一次可能超过 ${maxUsd} 美元`);
+      return await llm(request, signal);
     } finally {
       reserved -= most;
     }

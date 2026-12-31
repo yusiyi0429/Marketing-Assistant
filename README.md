@@ -26,7 +26,7 @@ pnpm dev
 
 打开 <http://127.0.0.1:5173>，本体页面在 <http://127.0.0.1:5173/ontology>。
 
-也可以用容器，见 [compose.yaml](compose.yaml) 开头的说明。应用没有登录，不要对外开放。
+也可以用容器，见 [compose.yaml](compose.yaml) 开头的说明。应用没有登录，不要直接对外开放；要放到服务器上，用 [compose.server.yaml](compose.server.yaml) 在前面加 HTTPS 和整站口令。
 
 ## 怎么组成的
 

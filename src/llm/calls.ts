@@ -10,6 +10,14 @@ export const recordCall = (db: Pool | Client) => async ({ purpose, model, finger
   );
 };
 
+/** 今天一共花了多少美元，从东八区的零点算起。 */
+export async function spentToday(db: Pool | Client): Promise<number> {
+  const { rows } = await db.query<{ usd: number }>(
+    "SELECT coalesce(sum(cost_usd), 0)::float8 AS usd FROM app.llm_call WHERE started_at >= date_trunc('day', now(), 'Asia/Taipei')",
+  );
+  return rows[0]!.usd;
+}
+
 export type CallSummary = {
   purpose: string; model: string; calls: number; failed: number;
   cacheHitTokens: number; cacheMissTokens: number; outputTokens: number; reasoningTokens: number;
