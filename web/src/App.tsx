@@ -50,7 +50,7 @@ export function App() {
 /** 签入以后。换一位签入就从头来，前一位谈过的不留在画面上。 */
 function Station({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
   const desk = useCall(operator);
-  const { call, open } = desk;
+  const { call, open, atRisk } = desk;
   const campaign = campaignAt(useSyncExternalStore(onHash, () => location.hash));
   const queues = useRef(new Map<string, string[]>());
   const [state, setState] = useState<Health | null | undefined>(undefined);
@@ -58,16 +58,21 @@ function Station({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   useEffect(() => { if (call === null) void health().then(setState); }, [call === null]);
   const live = call?.until === null;
   useEffect(() => { document.title = call ? `${call.customerId} ${live ? '谈话中' : '已结束'}` : NAME; }, [call?.no, live]);
-  // 接通没有要到结束才登记，所以谈到一半不让后退和刷新带走。看的是谈过的，后退就是回到来的地方
+  // 接通没有要到结束才登记，所以谈到一半不让后退带走。看的是谈过的，后退就是回到来的地方
   useEffect(() => {
     if (call === null) return;
     const here = location.hash;
     const back = () => { if (!live) open(null); else if (location.hash !== here) location.hash = here; };
-    const ask = (e: BeforeUnloadEvent) => { if (live) e.preventDefault(); };
     addEventListener('hashchange', back);
-    addEventListener('beforeunload', ask);
-    return () => { removeEventListener('hashchange', back); removeEventListener('beforeunload', ask); };
+    return () => removeEventListener('hashchange', back);
   }, [call?.no, live]);
+  // 刷新、关掉、换到另一个入口，会丢东西的先问一声
+  useEffect(() => {
+    if (!atRisk) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener('beforeunload', ask);
+    return () => removeEventListener('beforeunload', ask);
+  }, [atRisk]);
   const run = call?.cards ?? state;
   const who = <><Avatar size="sm"><AvatarFallback className="bg-primary text-primary-foreground">{operator.name[0]}</AvatarFallback></Avatar><span className="max-lg:hidden">{operator.name}</span></>;
   return (

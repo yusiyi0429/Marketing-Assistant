@@ -13,7 +13,7 @@ export const Header = ({ name, center, narrow, children }: { name: string; cente
   </header>
 );
 
-/** 在当前标签页换过去。正在谈的，App.tsx 会让浏览器先问一声。 */
+/** 在当前标签页换过去。正在谈的、没有登记成的，App.tsx 会让浏览器先问一声。 */
 const Switcher = ({ name }: { name: string }) => (
   <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="lg" className="gap-2.5 justify-self-start pl-0 group-data-[narrow=alone]/header:max-sm:hidden" />} aria-label={`${name}，换到别的页面`}>
