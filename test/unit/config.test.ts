@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { ROOT } from '../../src/config.ts';
 
-const NAMES = 'LISTEN_HOST, PG, PG_EXTERNAL, KEEPERS, FUSEKI_SPARQL, ONTOP_SPARQL';
+const NAMES = 'LISTEN_HOST, PG, PG_EXTERNAL, KEEPERS, FUSEKI_SPARQL, ONTOP_SPARQL, LLM_DAILY_USD';
 /** 配置在加载时读环境变量，所以另起一个进程看。 */
 const configWith = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, [
   '--input-type=module', '-e', `import { ${NAMES} } from ${JSON.stringify(join(ROOT, 'src/config.ts'))}; console.log(JSON.stringify({ ${NAMES} }));`,
-], { env, encoding: 'utf8' })) as unknown;
+], { env, encoding: 'utf8', stdio: 'pipe' })) as unknown;
 
 test('没有环境变量：都在本机，只听本机，引擎自己起', () => {
   expect(configWith({})).toEqual({
@@ -25,4 +25,11 @@ test('应用容器：库和引擎都在别的容器里，引擎由那边的看�
     KEEPERS: { fuseki: 'http://fuseki:33000', ontop: 'http://ontop:33000' },
     FUSEKI_SPARQL: 'http://fuseki:33030/ont/sparql', ONTOP_SPARQL: 'http://ontop:38080/sparql',
   });
+});
+
+test('每天的模型费用上限：不写就不限，写错了起不来', () => {
+  expect(configWith({})).not.toHaveProperty('LLM_DAILY_USD');
+  expect(configWith({ LLM_DAILY_USD: '0.5' })).toMatchObject({ LLM_DAILY_USD: 0.5 });
+  expect(configWith({ LLM_DAILY_USD: '0' })).toMatchObject({ LLM_DAILY_USD: 0 });
+  for (const wrong of ['', '一美元', '-1']) expect(() => configWith({ LLM_DAILY_USD: wrong }), wrong).toThrow('LLM_DAILY_USD');
 });

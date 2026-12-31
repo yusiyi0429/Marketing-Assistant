@@ -253,6 +253,7 @@ export const FIXED_REASONS = {
   nothing_suitable: '没有能推荐的活动，不用模型写',
   check_failed: '模型写了两稿，都没有通过出口检查',
   model_failed: '模型没有答上来',
+  over_budget: '今天的模型用量到上限了，明天再用',
   too_many_calls: '模型查了几次，还没有给出回复',
 } as const;
 export type FixedReason = keyof typeof FIXED_REASONS;

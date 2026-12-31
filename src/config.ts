@@ -59,6 +59,12 @@ export const ONTOP_SPARQL = ontopSparql(ONTOP_PORT);
 export const LLM_BASE_URL = 'https://api.deepseek.com';
 export const DRAFT_MODEL = 'deepseek-flash';
 export const ASSISTANT_MODEL = 'deepseek-flash';
+/** 服务每天最多花多少美元，不写就不限。放到服务器上时由 compose.server.yaml 写。 */
+export const LLM_DAILY_USD = process.env.LLM_DAILY_USD === undefined ? undefined : dollars(process.env.LLM_DAILY_USD);
+function dollars(text: string): number {
+  if (!/^\d+(\.\d+)?$/.test(text)) throw new Error(`LLM_DAILY_USD 要写成美元数，例如 0.5，现在是“${text}”`);
+  return Number(text);
+}
 
 /** 词汇的命名空间。口径文件里的名字就是它后面的那一段。 */
 export const NS = 'https://example.org/bank-marketing#';

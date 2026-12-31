@@ -5,10 +5,11 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
 import { assistant } from '../src/agents/assistant.ts';
-import { API_PORT, LISTEN_HOST, WEB_DIST } from '../src/config.ts';
+import { API_PORT, LISTEN_HOST, LLM_DAILY_USD, WEB_DIST } from '../src/config.ts';
 import { connect, createAppTables, openPool } from '../src/db/client.ts';
-import { recordCall } from '../src/llm/calls.ts';
+import { recordCall, spentToday } from '../src/llm/calls.ts';
 import { deepseek } from '../src/llm/client.ts';
+import { dailyLimited } from '../src/llm/limit.ts';
 import { createApp } from '../src/server/app.ts';
 import { toolbox } from '../src/tools/tools.ts';
 
@@ -17,7 +18,8 @@ const client = await connect();
 await createAppTables(client).finally(() => client.end());
 
 const pool = openPool();
-const llm = deepseek(recordCall(pool)); // 没有密钥就在这里停下，不等到第一次谈话
+const unlimited = deepseek(recordCall(pool)); // 没有密钥就在这里停下，不等到第一次谈话
+const llm = LLM_DAILY_USD === undefined ? unlimited : dailyLimited(unlimited, LLM_DAILY_USD, () => spentToday(pool));
 const tools = toolbox(pool);
 const api = createApp(pool, tools, assistant(pool, tools, llm));
 const app = new Hono().use(logger());

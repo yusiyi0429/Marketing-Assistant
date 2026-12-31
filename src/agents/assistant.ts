@@ -8,6 +8,7 @@ import { ASSISTANT_MODEL } from '../config.ts';
 import { yuan } from '../inquiry/fit.ts';
 import { NOTHING } from '../inquiry/products.ts';
 import type { Llm } from '../llm/client.ts';
+import { OverBudget } from '../llm/limit.ts';
 import { Rejected } from '../rejected.ts';
 import { appointments } from '../outreach/standing.ts';
 import type { Session } from '../session.ts';
@@ -182,8 +183,8 @@ export async function converse(
     let reply;
     try {
       reply = await llm({ purpose: 'assistant', model: ASSISTANT_MODEL, messages, tools: catalog.definitions, thinking: false, json: false }, signal);
-    } catch {
-      return giveUp('model_failed'); // 是什么错已经记在 app.llm_call 里
+    } catch (e) {
+      return giveUp(e instanceof OverBudget ? 'over_budget' : 'model_failed'); // 是什么错已经记在 app.llm_call 里
     }
     const wanted = (reply.message.tool_calls ?? []).filter((c) => c.type === 'function');
     if (wanted.length > 0) {
