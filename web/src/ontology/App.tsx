@@ -1,15 +1,23 @@
-// 本体平台，见实施计划第 12.5 节：本体一页，函数和动作一页。看的是正在运行的发布，只看不改。
+// 本体平台，见实施计划第 12.5 节，四页：抽取，本体，函数和动作，发布。中间两页看的是正在运行的发布，只看不改，不用签入。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { Ontology } from '../../../src/api.ts';
+import { LogOut } from 'lucide-react';
+import type { Ontology, Operator } from '../../../src/api.ts';
+import { Avatar, AvatarFallback } from '#ui/avatar';
 import { Button } from '#ui/button';
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '#ui/empty';
 import { Tabs, TabsList, TabsTrigger } from '#ui/tabs';
 import { Header } from '../Header.tsx';
 import { fetching, get } from '../http.ts';
+import { SignIn } from '../SignIn.tsx';
+import { ExtractionPage } from './Extraction.tsx';
 import { FunctionsPage } from './Functions.tsx';
 import { OntologyPage } from './Ontology.tsx';
 import { Pending } from './parts.tsx';
-import { NAME, placeOf, type Place } from './places.ts';
+import { NAME, PAGES, placeOf, type Page } from './places.ts';
+import { ReleasesPage } from './Releases.tsx';
+
+/** 签入的工号存在这里，刷新页面不用再选。和客户经理的分开存，两边不是同一份名单。 */
+const SIGNED_IN = 'steward';
 
 history.scrollRestoration = 'manual'; // 后退时滚到哪里由下面管，浏览器滚的时候列表还没有画出来
 const onHash = (listener: () => void) => {
@@ -33,9 +41,9 @@ export function App() {
   }, []);
 
   // 两页各记着上次看到哪里，换回来还在原处
-  const last = useRef<Record<Place['page'], string>>({ ontology: '#/', functions: '#/functions' });
+  const last = useRef<Record<Page, string>>({ extraction: '#/extraction', ontology: '#/', functions: '#/functions', releases: '#/releases' });
   // 窄屏上整页滚动：打开一样就从头看，回到列表还在原处
-  const offsets = useRef<Record<Place['page'], number>>({ ontology: 0, functions: 0 });
+  const offsets = useRef<Record<Page, number>>({ extraction: 0, ontology: 0, functions: 0, releases: 0 });
   useEffect(() => {
     const keep = () => {
       const { page, name } = placeOf(location.hash);
@@ -50,18 +58,43 @@ export function App() {
   }, [hash]);
   const [customer, setCustomer] = useState(''); // 试的那一位，两页来回看都还在
 
+  const [operators, setOperators] = useState<Operator[] | null>(null);
+  const [absent, setAbsent] = useState<string | null>(null);
+  const [id, setId] = useState(() => localStorage.getItem(SIGNED_IN));
+  useEffect(() => { void get<Operator[]>('/api/ontology/operators').then((o) => { setOperators(o); setAbsent(null); }, (e: Error) => setAbsent(e.message)); }, [visit]);
+  const operator = operators?.find((o) => o.id === id) ?? null;
+  const sign = (picked: string | null) => {
+    if (picked === null) localStorage.removeItem(SIGNED_IN);
+    else localStorage.setItem(SIGNED_IN, picked);
+    setId(picked);
+  };
+
+  function page() {
+    if (place.page === 'extraction' || place.page === 'releases') {
+      if (operator === null) return (operators ?? absent) !== null && <SignIn operators={operators ?? []} none="没有这个人" trouble={absent} onPick={sign} />;
+      // 启用、写进文件以后，别的页看的也是新的。换一位签入就从头来
+      return place.page === 'extraction' ? <ExtractionPage key={operator.id} operator={operator} name={place.name} /> : <ReleasesPage key={operator.id} operator={operator} name={place.name} onActivated={load} />;
+    }
+    if (ontology) return place.page === 'functions' ? <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} /> : <OntologyPage ontology={ontology} name={place.name} />;
+    if (trouble === null) return <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" />;
+    return <Empty><EmptyHeader><EmptyTitle>{trouble}</EmptyTitle></EmptyHeader><EmptyContent><Button onClick={load}>重试</Button></EmptyContent></Empty>;
+  }
+
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh">
-      <Header name={NAME} center={
-        <Tabs value={place.page} onValueChange={(page: Place['page']) => { location.hash = last.current[page]; }}>
-          <TabsList className="group-data-horizontal/tabs:h-10"><TabsTrigger value="ontology" className="px-5">本体</TabsTrigger><TabsTrigger value="functions" className="px-5">函数和动作</TabsTrigger></TabsList>
+      <Header name={NAME} narrow="below" center={
+        <Tabs value={place.page} onValueChange={(to: Page) => { location.hash = last.current[to]; }}>
+          <TabsList className="group-data-horizontal/tabs:h-10">{Object.entries(PAGES).map(([key, label]) => <TabsTrigger key={key} value={key} className="px-3 sm:px-5">{label}</TabsTrigger>)}</TabsList>
         </Tabs>
       }>
         {ontology && <p className="mr-1 text-xs text-muted-foreground max-md:hidden">基准日 {ontology.as_of} · 发布 {ontology.release}</p>}
+        {operator && (
+          <Button variant="ghost" className="gap-2 pl-1.5" aria-label={`${operator.name}，签出`} title="签出" onClick={() => sign(null)}>
+            <Avatar size="sm"><AvatarFallback className="bg-primary text-primary-foreground">{operator.name[0]}</AvatarFallback></Avatar><span className="max-lg:hidden">{operator.name}</span><LogOut data-icon="inline-end" />
+          </Button>
+        )}
       </Header>
-      {ontology ? (place.page === 'ontology' ? <OntologyPage ontology={ontology} name={place.name} /> : <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} />)
-        : trouble === null ? <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" />
-        : <Empty><EmptyHeader><EmptyTitle>{trouble}</EmptyTitle></EmptyHeader><EmptyContent><Button onClick={load}>重试</Button></EmptyContent></Empty>}
+      {page()}
     </div>
   );
 }

@@ -7,7 +7,8 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { InputGroupAddon } from '#ui/input-group';
 import { matching } from './operators.ts';
 
-export function SignIn({ operators, trouble, onPick }: { operators: Operator[]; trouble: string | null; onPick: (id: string) => void }) {
+/** none 是搜不到时怎么说，两个入口签入的不是同一批人。 */
+export function SignIn({ operators, none = '没有这位客户经理', trouble, onPick }: { operators: Operator[]; none?: string; trouble: string | null; onPick: (id: string) => void }) {
   const [query, setQuery] = useState('');
   const box = useComboboxAnchor();
   return (
@@ -21,7 +22,7 @@ export function SignIn({ operators, trouble, onPick }: { operators: Operator[]; 
           </ComboboxInput>
         </div>
         <ComboboxContent anchor={box} sideOffset={10} className="rounded-[2rem]">
-          <ComboboxEmpty className="py-5">没有这位客户经理</ComboboxEmpty>
+          <ComboboxEmpty className="py-5">{none}</ComboboxEmpty>
           <ComboboxList className="max-h-[min(24rem,var(--available-height))] p-2">
             {(o: Operator) => (
               <ComboboxItem key={o.id} value={o} className="rounded-full py-1.5 pr-5 pl-1.5 text-base">

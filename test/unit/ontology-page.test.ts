@@ -6,7 +6,7 @@ import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
 import { layoutOf, PILL, textWidth, type Layout } from '../../web/src/ontology/layout.ts';
-import { itemAt, nameOf, placeOf, termAt } from '../../web/src/ontology/places.ts';
+import { candidateAt, itemAt, nameOf, placeOf, releaseAt, termAt } from '../../web/src/ontology/places.ts';
 import { entriesOf, search } from '../../web/src/ontology/search.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
@@ -114,5 +114,9 @@ test('地址和打开的东西互相换得过来', () => {
   expect(placeOf(itemAt('functions', 'phone_contacts', { days: 30 }))).toEqual({ page: 'functions', group: 'functions', name: 'phone_contacts', params: { days: 30 } });
   expect(placeOf(itemAt('segments', 'PayrollCustomer'))).toEqual({ page: 'functions', group: 'segments', name: 'PayrollCustomer', params: {} });
   expect(placeOf('#/functions')).toEqual({ page: 'functions', group: null, name: null, params: {} });
+  expect(placeOf('#/extraction')).toEqual({ page: 'extraction', name: null });
+  expect(placeOf(candidateAt('documents:class:信用卡白金卡'))).toEqual({ page: 'extraction', name: 'documents:class:信用卡白金卡' });
+  expect(placeOf('#/extraction/%E4%BF')).toEqual({ page: 'extraction', name: null }); // 地址抄了半截
+  expect(placeOf(releaseAt(9))).toEqual({ page: 'releases', name: '9' });
   expect([nameOf('近 {days} 天电话触达次数'), nameOf('近 {days} 天电话触达次数', { days: 30 })]).toEqual(['近 N 天电话触达次数', '近 30 天电话触达次数']);
 });

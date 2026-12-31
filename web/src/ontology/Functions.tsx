@@ -1,12 +1,12 @@
 // 函数和动作页：左边四组，右边是打开的那一样怎么定义、客户怎么分布、用在哪几处，也可以拿一位客户试。
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { ArrowLeft, ArrowRight, Hand, Sigma, Timer, Users } from 'lucide-react';
 import type { Ontology, OntologyAction, OntologyClass, OntologyFunction, OntologyProperty, Spread } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { Card } from '#ui/card';
 import { get } from '../http.ts';
-import { Code, count, fading, FOCUS, Missing, Part, Pending, Point, Points, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
+import { Code, count, fading, FOCUS, Missing, Part, Pending, Point, Points, Sheet, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
 import { GROUPS, itemAt, labelIn, nameOf, SUBJECT, termAt, type Group, type Place } from './places.ts';
 import { Chart, Steps } from './Spread.tsx';
 import { Trial } from './Trial.tsx';
@@ -81,18 +81,6 @@ function Distribution({ ontology, path, from, what }: { ontology: Ontology; path
   if (answer === null) return <Pending className="mt-7 h-80" />;
   return <div className={fading(waiting)}><div className="mt-7"><Steps steps={[from, ...answer.steps]} /></div><div className="mt-8"><Chart spread={answer} what={what} /></div></div>;
 }
-
-/** 左边是定义和分布，右边是用在哪里、试一位客户。 */
-const Sheet = ({ title, about, children, aside }: { title: ReactNode; about: string | null; children: ReactNode; aside: ReactNode }) => (
-  <div className="grid animate-in duration-300 fade-in xl:min-h-full xl:grid-cols-[minmax(0,1fr)_22rem]">
-    <div className="px-6 py-6 md:px-9 md:py-8">
-      <h1 className="font-heading text-3xl leading-tight font-semibold">{title}</h1>
-      {about && <p className="mt-2.5 text-base leading-relaxed text-muted-foreground">{about}</p>}
-      {children}
-    </div>
-    <aside className="m-3 rounded-3xl bg-background px-6 pt-0 pb-6 max-xl:mt-0 xl:ml-0">{aside}</aside>
-  </div>
-);
 
 const SourceFile = ({ definition }: { definition: { file: string; text: string } | null }) => definition && (
   <div className="mt-9 rounded-3xl bg-background px-6 pt-4 pb-5"><p className="mb-2.5 text-xs text-muted-foreground">{definition.file}</p><Code>{definition.text}</Code></div>
