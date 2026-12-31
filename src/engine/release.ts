@@ -6,8 +6,11 @@ import { dirname, join, relative } from 'node:path';
 import type { Client } from 'pg';
 import { compileActions, type Action } from '../actions/compile.ts';
 import { rehearse } from '../actions/submit.ts';
-import { ONTOLOGY_DIR, ROOT } from '../config.ts';
+import { ROOT } from '../config.ts';
 import { assertDate } from '../dates.ts';
+import { absentClasses } from '../quality/products.ts';
+import { lostQuotes } from '../quality/quotes.ts';
+import { Rejected } from '../rejected.ts';
 import { compileRules } from '../rules/compile.ts';
 import { generate, type ManifestCampaign } from '../rules/generate.ts';
 import { parseRules, RuleProblems, type RuleSet } from '../rules/load.ts';
@@ -16,13 +19,13 @@ import { datasetAsOf } from '../synth/generate.ts';
 import { devStack, startFuseki, startOntop, stopJava, type Stack } from './processes.ts';
 
 /** 路径（相对仓库根目录）到全文。 */
-type Files = Record<string, string>;
+export type Files = Record<string, string>;
 
-function readFiles(directory: string): Files {
-  const paths = readdirSync(join(ROOT, directory), { recursive: true, withFileTypes: true })
+function readFiles(directory: string, root = ROOT): Files {
+  const paths = readdirSync(join(root, directory), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && !e.name.startsWith('.'))
-    .map((e) => relative(ROOT, join(e.parentPath, e.name)));
-  return Object.fromEntries(paths.sort().map((path) => [path, readFileSync(join(ROOT, path), 'utf8')]));
+    .map((e) => relative(root, join(e.parentPath, e.name)));
+  return Object.fromEntries(paths.sort().map((path) => [path, readFileSync(join(root, path), 'utf8')]));
 }
 
 function writeFiles(directory: string, files: Files): void {
@@ -33,19 +36,44 @@ function writeFiles(directory: string, files: Files): void {
 }
 
 /** 工作目录里要存进发布的全部文件。 */
-const workingFiles = (): Files => ({ ...readFiles('ontology'), ...readFiles('rules'), ...readFiles('functions'), ...readFiles('actions') });
+export const workingFiles = (root = ROOT): Files =>
+  ({ ...readFiles('ontology', root), ...readFiles('rules', root), ...readFiles('functions', root), ...readFiles('actions', root) });
+/** 工作目录里的活动文档。不进发布，存的时候核对出处和引文用。 */
+export const workingDocs = (root = ROOT): Files => readFiles('campaign_docs', root);
 
 /** 工作目录里的函数。起草出来的口径要放进工作目录，引用对着这里的写。 */
 export const workingFunctions = (): RuleSet['functions'] => parseRules(readFiles('functions')).functions;
 
-/** 临时起一个 Fuseki 把本体读出来，读完就停。正在运行的那个装的是已经生效的发布。 */
-async function readSemantics(stack: Stack, ontologyDir: string): Promise<Semantics> {
-  await startFuseki(stack.checker, ontologyDir);
-  try {
-    return await loadSemantics(stack.checker.endpoint);
-  } finally {
-    await stopJava(stack.checker);
-  }
+const hashOf = (files: Files): string => createHash('sha256').update(JSON.stringify(Object.entries(files).sort())).digest('hex');
+
+/** 读过的本体，按内容记着。 */
+const loaded = new Map<string, Promise<Semantics>>();
+let lastRead: Promise<unknown> = Promise.resolve();
+
+/**
+ * 临时起一个 Fuseki 把这份文件里的本体读出来，读完就停。正在运行的那个装的是已经生效的发布。
+ * 端口只有一个，同时来的排队；内容一样的只读一次。
+ */
+export function semanticsOf(stack: Stack, files: Files): Promise<Semantics> {
+  const ontology = Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith('ontology/')));
+  const key = hashOf(ontology);
+  const known = loaded.get(key);
+  if (known) return known;
+  const semantics = lastRead.then(async () => {
+    const directory = join(stack.releases, 'checking');
+    rmSync(directory, { recursive: true, force: true });
+    writeFiles(directory, ontology);
+    try {
+      await startFuseki(stack.checker, join(directory, 'ontology'));
+      return await loadSemantics(stack.checker.endpoint);
+    } finally {
+      await stopJava(stack.checker);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  loaded.set(key, semantics);
+  lastRead = semantics.catch(() => loaded.delete(key)); // 没有读成的下次再读
+  return semantics;
 }
 
 export type Signatures = { createdBy: string; reviewedBy: string };
@@ -59,23 +87,44 @@ export async function createRelease(client: Client, names: Signatures, stack = d
 }
 
 async function saveFiles(client: Client, names: Signatures | null, stack: Stack, files: Files): Promise<{ id: number; isNew: boolean }> {
-  const semantics = await readSemantics(stack, ONTOLOGY_DIR);
-  const rules = compileRules(parseRules(files, { forRelease: true }), semantics, readFiles('campaign_docs'));
+  await checkFiles(client, stack, files, workingDocs());
+  const id = await insertRelease(client, files, { createdBy: names?.createdBy ?? null, reviewedBy: names?.reviewedBy ?? null, against: null });
+  return id === null ? { id: (await releaseWith(client, files))!, isNew: false } : { id, isNew: true };
+}
+
+/** 存发布之前的全部检查，有问题就抛出 RuleProblems。动作要照着写一遍再撤销，会自己开一个事务，所以不能放在别的事务里调用。 */
+export async function checkFiles(client: Client, stack: Stack, files: Files, docs: Files): Promise<void> {
+  const semantics = await semanticsOf(stack, files);
+  const parsed = parseRules(files, { forRelease: true });
+  const rules = compileRules(parsed, semantics, docs);
+  const absent = await absentClasses(client, parsed, files, semantics);
   const asOf = await datasetAsOf(client);
   const { campaigns } = generate(rules, semantics.vocabulary.enumValues, asOf);
   const refused = await rehearse(client, compileActions(files, semantics), { campaigns, asOf });
-  if (refused.length > 0) {
-    throw new RuleProblems(refused.map(({ action, message }) => ({ file: `actions/${action}.yaml`, line: null, at: 'effects', message: `照着写了一遍，数据库不接受：${message}` })));
-  }
-  const hash = createHash('sha256').update(JSON.stringify(Object.entries(files).sort())).digest('hex');
-  const inserted = await client.query<{ release_id: number }>(
-    `INSERT INTO app.rule_release (content_hash, files, created_by, reviewed_by) VALUES ($1, $2, $3, $4)
+  const problems = [
+    ...lostQuotes(files, docs),
+    ...absent,
+    ...refused.map(({ action, message }) => ({ file: `actions/${action}.yaml`, line: null, at: 'effects', message: `照着写了一遍，数据库不接受：${message}` })),
+  ];
+  if (problems.length > 0) throw new RuleProblems(problems);
+}
+
+/** 存成一个发布。内容和已有的发布相同时不存，返回空。against 是提交时正在运行的那个，命令行存的是空的。 */
+export async function insertRelease(
+  client: Client, files: Files, { createdBy, reviewedBy, against }: { createdBy: string | null; reviewedBy: string | null; against: number | null },
+): Promise<number | null> {
+  const { rows } = await client.query<{ release_id: number }>(
+    `INSERT INTO app.rule_release (content_hash, files, created_by, reviewed_by, against) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (content_hash) DO NOTHING RETURNING release_id`,
-    [hash, files, names?.createdBy ?? null, names?.reviewedBy ?? null],
+    [hashOf(files), files, createdBy, reviewedBy, against],
   );
-  if (inserted.rows[0]) return { id: inserted.rows[0].release_id, isNew: true };
-  const existing = await client.query<{ release_id: number }>('SELECT release_id FROM app.rule_release WHERE content_hash = $1', [hash]);
-  return { id: existing.rows[0]!.release_id, isNew: false };
+  return rows[0]?.release_id ?? null;
+}
+
+/** 内容和这份文件相同的发布。 */
+export async function releaseWith(client: Client, files: Files): Promise<number | null> {
+  const { rows } = await client.query<{ release_id: number }>('SELECT release_id FROM app.rule_release WHERE content_hash = $1', [hashOf(files)]);
+  return rows[0]?.release_id ?? null;
 }
 
 const ACTIONS = 'actions.json';
@@ -89,7 +138,7 @@ async function prepare(client: Client, releaseId: number, asOf: string, stack: S
   if (!release) throw new Error(`没有发布 ${releaseId}，用 pnpm release:list 看有哪些`);
   const ontology = ontologyDirectory(stack, releaseId);
   writeFiles(dirname(ontology), release.files);
-  const semantics = await readSemantics(stack, ontology);
+  const semantics = await semanticsOf(stack, release.files);
   const { campaigns, files } = generate(compileRules(parseRules(release.files), semantics), semantics.vocabulary.enumValues, asOf);
   const actions = compileActions(release.files, semantics);
   const generated = runDirectory(stack, releaseId, asOf);
@@ -118,6 +167,9 @@ export async function activate(client: Client, releaseId: number, asOf: string, 
     // 锁住这一行：正在跑的批量先跑完，新来的评估等切换完
     await client.query('SELECT FROM app.active_run FOR UPDATE');
     const before = await currentRun(client);
+    const { rows: [release] } = await client.query<{ unreviewed: boolean }>(
+      'SELECT created_by IS NOT NULL AND reviewed_by IS NULL AS unreviewed FROM app.rule_release WHERE release_id = $1', [releaseId]);
+    if (release?.unreviewed) throw new Rejected(409, `发布 ${releaseId} 还没有复核完，不能启用`);
     await prepare(client, releaseId, asOf, stack);
     try {
       await switchEngines(stack, releaseId, asOf, client.database);

@@ -1,7 +1,7 @@
 // 从现有的口径抽候选：几个活动写了同样的条件，提一个客群；一种算法的汇总，提一个函数。约定见实施计划第 16 节的 M7。
 // 只看口径，看不到本体。读口径时函数引用已经展开，客群引用在这里展开，所以起过名字的也会抽出来。
 import { createHash } from 'node:crypto';
-import { aggregatesIn } from '../rules/functions.ts';
+import { aggregatesIn, withoutQuotes } from '../rules/functions.ts';
 import type { RuleFile, RuleSet } from '../rules/load.ts';
 import { AGGREGATES, type Condition, type FunctionRule, type Group, type Op, type Path } from '../rules/schema.ts';
 import { pascal, uniqueNames, type Place, type RuleCandidate } from './candidate.ts';
@@ -102,8 +102,31 @@ function* slotsIn(part: unknown): Generator<Slot> {
   }
   for (const inner of Object.values(fields)) yield* slotsIn(inner);
 }
-/** 函数定义里可以换的每一处写着什么，$参数 或者固定的数。先后和同一种算法的候选对得上。 */
-export const slotValues = (compute: Compute): (number | string)[] => [...slotsIn(tidy(compute))].map((s) => s.value);
+/** 函数定义里可以换的每一处，先后和同一种算法的候选对得上。value 是 $参数 或者固定的数。 */
+export const slotsOf = (compute: Compute): Omit<Slot, 'put'>[] => [...slotsIn(tidy(compute))].map(({ put: _, ...slot }) => slot);
+export const slotValues = (compute: Compute): (number | string)[] => slotsOf(compute).map((s) => s.value);
+
+/** 一条汇总去掉比较，剩下的就是算法。 */
+export function computeOf(condition: Condition): Compute {
+  const fn = AGGREGATES.find((f) => f in condition)!;
+  const { op: _op, value: _value, value_from: _from, ...tally } = (condition as unknown as Record<string, Fields>)[fn]!;
+  return { [fn]: tally } as Compute;
+}
+
+/** 照 written 原来写的先后，把里面的数换成 named 里的 $参数。两个的算法要一样。 */
+export function parametrize(written: Compute, named: Compute): Compute {
+  const params = slotValues(named);
+  const left = slotsOf(written).map((slot, i) => ({ ...slot, param: params[i]! }));
+  const compute = withoutQuotes(written);
+  for (const { property, suffix, value, put } of slotsIn(compute)) {
+    // in 的几个取值整理时排过先后，位置对不上的只看数
+    const same = left.filter((l) => l.property === property && l.value === value);
+    const found = same.find((l) => l.suffix === suffix) ?? same[0]!;
+    left.splice(left.indexOf(found), 1);
+    put(found.param);
+  }
+  return compute;
+}
 
 function functionsIn({ campaigns, segments, policies }: RuleSet): { compute: Compute; seen: Record<string, number>[]; places: Place[] }[] {
   const found = new Map<string, { compute: Compute; params: string[]; seen: Record<string, number>[]; places: Place[] }>();
@@ -115,9 +138,7 @@ function functionsIn({ campaigns, segments, policies }: RuleSet): { compute: Com
   ];
   for (const { file, rule, group, at } of written) {
     for (const { path, condition } of aggregatesIn(group, [at])) {
-      const fn = AGGREGATES.find((f) => f in condition)!;
-      const { op: _op, value: _value, value_from: _from, ...tally } = (condition as unknown as Record<string, Fields>)[fn]!;
-      const compute = tidy({ [fn]: tally }) as Compute;
+      const compute = tidy(computeOf(condition)) as Compute;
       const key = outline(compute);
       const slots = [...slotsIn(compute)];
       if (!found.has(key)) {
@@ -137,7 +158,7 @@ function functionsIn({ campaigns, segments, policies }: RuleSet): { compute: Com
 // ---------- 默认的名字：条件里写着什么就叫什么，和本体里的多半不同，要人改 ----------
 
 /** 小写加下划线，函数名和参数名都要这个样子。 */
-const snake = (...parts: string[]): string =>
+export const snake = (...parts: string[]): string =>
   parts.flatMap((part) => part.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/)).filter((word) => word !== '').join('_');
 
 const OP_WORDS: Record<Op, string> = { '=': '', '!=': 'not', '<': 'below', '<=': 'atMost', '>': 'above', '>=': 'atLeast', between: 'between', in: 'in' };

@@ -1,6 +1,6 @@
 // 本体平台的页面要的全部数据，接在一个库和一套进程上。只读，见实施计划第 12.5 节。
 import type { Pool } from 'pg';
-import type { Ontology, OntologyClass, Spread, Trial } from '../api.ts';
+import type { Ontology, OntologyClass, Operator, Spread, Trial } from '../api.ts';
 import { onRelease, type OnRelease } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
 import { releasedFiles } from '../engine/release.ts';
@@ -66,6 +66,9 @@ export function platform(pool: Pool, stack = devStack) {
   }
 
   return {
+    /** 管本体的人，抽取页和发布页签入时选。客户经理是另一份名单，见 src/session.ts。 */
+    operators: async (): Promise<Operator[]> => (await pool.query<Operator>('SELECT operator_id AS id, name FROM app.operator ORDER BY operator_id')).rows,
+
     ontology: (): Promise<Ontology> => onDefinitions(async (context) => {
       const counts = await countsOf(context);
       const { view } = context.known;

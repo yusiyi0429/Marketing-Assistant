@@ -1,5 +1,5 @@
 // 客户经理工作台和本体平台用的 HTTP 接口，见实施计划第 10.2 节。签入只认人，没有口令，所以默认只听 127.0.0.1（LISTEN_HOST）。
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import * as z from 'zod';
 import type { Assistant } from '../agents/assistant.ts';
@@ -12,6 +12,9 @@ import { platform } from '../platform/platform.ts';
 import { Rejected } from '../rejected.ts';
 import { findSession, openSession, operators, type Session } from '../session.ts';
 import type { Toolbox } from '../tools/tools.ts';
+import { read } from './body.ts';
+import { extractionRoutes } from './extraction.ts';
+import { releaseRoutes } from './releases.ts';
 
 /** kind 是主动联系还是客户来问，从活动的名单来的再写 campaign。 */
 const NewSession = z.strictObject({ operator_id: z.string(), customer_id: z.string(), kind: z.enum(['outreach', 'inquiry']), campaign: z.string().optional() });
@@ -26,23 +29,6 @@ const NewSubmission = z.strictObject({ params: z.record(z.string(), z.unknown())
 
 /** 拿一位客户试算。客户号放在请求体里，不放在地址里：地址会进日志。 */
 const NewTrial = z.strictObject({ customer_id: z.string(), params: z.record(z.string(), z.unknown()).default({}) });
-
-async function bodyOf(c: Context): Promise<unknown> {
-  const text = await c.req.text();
-  try {
-    return JSON.parse(text, (_key, value: unknown) => {
-      if (typeof value === 'string' && value.includes('\0')) throw new Error('数据库存不下空字符');
-      return value;
-    });
-  } catch {
-    throw new Rejected(400, '请求体不是合法的 JSON，或者里面有空字符');
-  }
-}
-async function read<T>(c: Context, schema: z.ZodType<T, unknown>): Promise<T> {
-  const parsed = schema.safeParse(await bodyOf(c));
-  if (!parsed.success) throw new Rejected(400, z.prettifyError(parsed.error));
-  return parsed.data;
-}
 
 export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, stack = devStack) {
   const pages = platform(pool, stack);
@@ -106,10 +92,15 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
 
     // 本体平台，只读
     .get('/api/ontology', async (c) => c.json(await pages.ontology()))
+    .get('/api/ontology/operators', async (c) => c.json(await pages.operators()))
     .get('/api/ontology/functions/:name/spread', async (c) => c.json(await pages.functionSpread(c.req.param('name'), c.req.query())))
     .get('/api/ontology/derived/:name/spread', async (c) => c.json(await pages.derivedSpread(c.req.param('name'))))
     .post('/api/ontology/:kind{functions|derived|segments}/:name/trial', async (c) => {
       const { customer_id: customerId, params } = await read(c, NewTrial);
       return c.json(await pages.trial(c.req.param('kind') as Parameters<typeof pages.trial>[0], c.req.param('name'), customerId, params));
-    });
+    })
+
+    // 抽取页和发布页，要签入
+    .route('/api/extraction', extractionRoutes(pool, stack))
+    .route('/api/releases', releaseRoutes(pool, stack));
 }

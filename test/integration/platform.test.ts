@@ -92,6 +92,14 @@ async function request<T>(path: string, body?: unknown): Promise<{ status: numbe
 }
 const tryOn = (path: string, customerId: string, params?: object) => request<Trial>(`/${path}/trial`, { customer_id: customerId, ...(params && { params }) });
 
+test('管本体的人是另一份名单；抽取页和发布页的接口挂在同一个服务上，说得出哪里不对', async () => {
+  expect(await request('/operators')).toEqual({ status: 200, body: [{ id: '1001', name: '林晓' }, { id: '1002', name: '周宁' }, { id: '1003', name: '陈默' }] });
+  for (const [path, status, error] of [['/api/releases/99', 404, '没有这个发布'], ['/api/extraction/none', 404, '没有这个接口']] as const) {
+    const res = await app.request(path);
+    expect([res.status, await res.json()]).toEqual([status, { error }]);
+  }
+});
+
 // ---------- 照函数的说明手写，都是 customer c 上的一个值 ----------
 
 const holdings = (select: string, where: string) => `(SELECT ${select} FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND ${where})`;

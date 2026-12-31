@@ -83,6 +83,40 @@ export function readDocuments(docs: ActivityDoc[], attempts: Attempt[]): Documen
   return run;
 }
 
+export type Merged = {
+  kind: DocumentCandidate['kind'];
+  label: string;
+  /** 模型起的英文名，和属性的类型。同义词没有。几遍写得不一样的，取多的。 */
+  name: string | null;
+  type: Extract<DocumentCandidate, { kind: 'property' }>['type'] | null;
+  /** 类的上级，属性和同义词挂在什么上。几遍写得不一样的，多的在前。 */
+  of: string[];
+  definition: string | null;
+  /** 每份文档留一句。doc 是第几份，从 1 数起。 */
+  places: { doc: number; quote: string }[];
+  /** 几遍抽到。 */
+  times: number;
+};
+const most = <T>(values: T[]): T[] => [...Map.groupBy(values, (v) => v)].sort(([, a], [, b]) => b.length - a.length).map(([v]) => v);
+
+/** 几遍都抽到的并成一条。 */
+export function merge(runs: DocumentRun[]): Merged[] {
+  const all = runs.flatMap((r, run) => (r.candidates ?? []).map((c) => ({ c, run })));
+  // 同一个叫法说的是不同的东西，算两条
+  const keyOf = (c: DocumentCandidate) => (c.kind === 'synonym' ? `${c.kind}:${c.phrase}:${c.of}` : `${c.kind}:${c.label}`);
+  return [...Map.groupBy(all, ({ c }) => keyOf(c)).values()].map((group): Merged => {
+    const { c } = group[0]!;
+    return {
+      kind: c.kind, label: c.kind === 'synonym' ? c.phrase : c.label, definition: c.kind === 'synonym' ? null : c.definition,
+      name: most(group.flatMap(({ c: k }) => (k.kind === 'synonym' ? [] : k.name)))[0] ?? null,
+      type: most(group.flatMap(({ c: k }) => (k.kind === 'property' ? k.type : [])))[0] ?? null,
+      of: most(group.flatMap(({ c: k }) => (k.kind === 'class' ? k.parent ?? [] : k.of))),
+      places: [...Map.groupBy(group.flatMap(({ c: k }) => k.quotes), (q) => q.doc).values()].map((same) => same[0]!),
+      times: new Set(group.map((g) => g.run)).size,
+    };
+  });
+}
+
 const attemptOf = ({ message, complete, usage, ms }: LlmReply): Attempt => ({ content: message.content ?? '', complete, usage, ms });
 
 /** 全部文档问一次。只有结构不对才重来，原句不对的扔掉那一条就行。 */
