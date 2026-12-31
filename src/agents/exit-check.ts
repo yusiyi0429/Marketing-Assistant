@@ -221,9 +221,9 @@ export const undisclosed = (text: string, names: Names, proposing = false): Undi
 
 /**
  * 工具结果里的一款产品。sale 是能不能卖给这位客户，unchecked 是只有名字、没有查过的，例如只提议过记咨询。
- * content 是它的期限、起购金额和哪天到期，写成 numbersIn 的样子。
+ * content 是它的期限、起购金额和哪天到期，写成 numbersIn 的样子。ends 是查到过的到期日，改过需要的不止一个，最后查到的在最后。
  */
-type Good = { name: string; kind: string; sale: 'open' | 'refused' | 'unchecked'; content: Set<string> };
+type Good = { name: string; kind: string; sale: 'open' | 'refused' | 'unchecked'; content: Set<string>; ends: string[] };
 /** 查过几次的，后查到的为准。 */
 function goodsIn(results: string[], names: Names): Good[] {
   const found = new Map<string, Good>();
@@ -231,12 +231,15 @@ function goodsIn(results: string[], names: Names): Good[] {
     JSON.parse(result, (_, value: unknown) => {
       if (typeof value !== 'object' || value === null || !('name' in value && 'class' in value)) return value;
       const { name, class: kind, reasons = [], term_days, min_amount, ends_on } = value as UnfitProduct & Partial<FitProduct>;
-      found.set(name, { name, kind, sale: reasons.some((r) => !isRelaxable(r.bar)) ? 'refused' : 'open', content: keysIn(JSON.stringify([term_days, min_amount, ends_on])) });
+      // 赶不上用钱的，哪天到期写在原因里
+      const end = ends_on ?? reasons.map((r) => /^(\S+) 到期/.exec(r.text)?.[1]).find((day) => day !== undefined);
+      const ends = [...(found.get(name)?.ends ?? []).filter((day) => day !== end), ...(end === undefined ? [] : [end])];
+      found.set(name, { name, kind, sale: reasons.some((r) => !isRelaxable(r.bar)) ? 'refused' : 'open', content: keysIn(JSON.stringify([term_days, min_amount, ends_on])), ends });
       return value;
     });
   }
   const unchecked = names.goods.filter((name) => !found.has(name) && results.some((r) => r.includes(name)));
-  return [...found.values(), ...unchecked.map((name): Good => ({ name, kind: '', sale: 'unchecked', content: new Set() }))];
+  return [...found.values(), ...unchecked.map((name): Good => ({ name, kind: '', sale: 'unchecked', content: new Set(), ends: [] }))];
 }
 
 /** 说它不能买、不合这次的需要，不是在介绍。 */
@@ -309,6 +312,32 @@ function misoffered(text: string, spoken: string[], results: string[], names: Na
     ...Map.groupBy(told, (t) => t.disclosure).entries().flatMap(([disclosure, all]) =>
       (disclosure === null || discloses(text, disclosure) ? [] : [missing({ label: [...new Set(all.map((t) => t.label))].join('、'), disclosure })])),
   ];
+}
+
+/** 紧跟着产品说的到期日：“2029-12-27 到期”“到期日是 2029 年 12 月 27 日”。空格已经去掉了。 */
+const DAY = '(?:\\d{4}-\\d{2}-\\d{2}|(?:\\d{4}年)?\\d{1,2}月\\d{1,2}[日号])';
+const MATURES = new RegExp(`^(?<between>[^。；！？]*?)(?:到期日?(?:期)?[是为：在]?(?<after>${DAY})|(?<before>${DAY})[^，。；、！？]{0,2}到期)`);
+/** 中间有这些，后面的日子可能已经在说别的，或者是几款各说各的。 */
+const ELSEWHERE = new RegExp(`活动|[早晚]|分别|${DAY}`);
+/** 日子写在产品前面的：“有两款，都在 2027-04-23 到期：稳健理财 30 天”。 */
+const MATURING = new RegExp(`(?:都|均)[在是于为]?(?<day>${DAY})到期(?:的[有是])?：$`);
+/**
+ * 把别的产品的到期日说成这款的。只看名字后面的第一个，几款连着列出来的，要说“都”才算说的是每一款。
+ * 中间说到几天、几年，而不是它的期限，也不管：“三个月（……到期）、六个月（……到期）”后面几款只写了几个月，认不出是哪一款。
+ */
+function misdated(text: string, results: string[], names: Names): string[] {
+  const goods = goodsIn(results, names);
+  const keyOf = (day: string) => numbersIn(day)[0]!.keys;
+  const isOf = ({ ends }: Good, day: string) => ends.some((end) => keyOf(end).includes(keyOf(day)[0]!));
+  return text.split('\n').flatMap((line) => mentionsIn(line, goods)).flatMap((mention) => {
+    const { between = '', after, before } = MATURES.exec(mention.tail)?.groups ?? {};
+    const ahead = MATURING.exec(mention.before)?.groups!.day;
+    const day = ahead ?? after ?? before;
+    if (day === undefined || (ahead === undefined && (ELSEWHERE.test(between) || (mention.goods.length > 1 && !/^，?[^，]{0,4}[都均]/.test(between))))) return [];
+    const spans = ahead === undefined ? numbersIn(arabic(between)).map((n) => n.keys[0]!).filter((key) => /[天月年]$/.test(key)) : [];
+    return mention.goods.filter((good) => good.ends.length > 0 && !isOf(good, day) && goods.some((g) => isOf(g, day)) && spans.every((key) => good.content.has(key)))
+      .map((good) => `“${good.name}”的到期日说错了：${day} 是别的产品的，它是 ${good.ends.at(-1)!} 到期`);
+  });
 }
 
 /** 说已经写下了：“已经帮你记下”“已把养老理财体验周记为婉拒”“登记好了”“已改成采纳”。“点了确认就记下了”“登记了以后”不算。 */
@@ -417,6 +446,7 @@ export function exitCheck(text: string, results: string[], names: Names, { scope
     ...madeUpTitles(text, [seen, ...heard].join('\n')).map((name) => `“${name}”这个称呼没有依据，没有查到客户叫什么，只称呼“您”`),
     ...undisclosed(text, names, proposing).map(missing),
     ...misoffered(text, spoken, results, names),
+    ...misdated(text, results, names),
     ...leaks(spoken, results, names, inquiry),
   ])];
 }
