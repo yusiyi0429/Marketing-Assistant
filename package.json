@@ -32,6 +32,7 @@
     "eval:chat": "node --env-file-if-exists=.env.local evals/chat.ts",
     "eval:regrade": "node evals/regrade.ts",
     "eval:draft": "node --env-file-if-exists=.env.local evals/draft.ts",
+    "eval:extract": "node --env-file-if-exists=.env.local evals/extract.ts",
     "eval:compare": "node evals/compare.ts",
     "llm:usage": "node scripts/llm-usage.ts",
     "typecheck": "tsc && tsc -p web",

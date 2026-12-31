@@ -50,7 +50,7 @@ export type LlmCall = Pick<LlmRequest, 'purpose' | 'model'> & {
 };
 
 /** 输出的上限，思考也算在里面。设小了，JSON 会在中途截断。 */
-const MAX_TOKENS = 65_536;
+export const MAX_TOKENS = 65_536;
 
 /** record 在每次调用之后执行一次，不论成败。 */
 export function deepseek(record: (call: LlmCall) => Promise<void>, options: Pick<ClientOptions, 'fetch' | 'maxRetries'> = {}): Llm {
