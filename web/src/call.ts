@@ -111,6 +111,8 @@ export const unregisteredIn = (call: Call): { key: string; what: string; reason:
 ].flatMap(({ reason, ...rest }) => (reason === null ? [] : [{ ...rest, reason }]));
 
 const isSettled = ({ unsaved, contact }: Call) => Object.values(unsaved).every((u) => u === undefined) && errorIn(contact) === null;
+/** 离开这一页就丢了的：还在谈，还在存，或者没有登记成。 */
+const isAtRisk = (call: Call) => call.until === null || call.contact?.progress === 'saving' || !isSettled(call);
 /** 还能说没接通：主动联系，还没有结束，也没有记过客户说的任何话。 */
 export const canMiss = ({ search, until, answers, unsaved, booked, customer }: Call) => search === null && until === null && booked === null && !customer.opted_out
   && [answers, unsaved].every((marks) => Object.values(marks).every((m) => m === undefined));
@@ -361,7 +363,7 @@ export function useCall(operator: Operator) {
     leave(no);
   }
 
-  /** talked 是谈过的，新的在前。open 换到第几次，空的是回到来的地方。 */
-  return { call, talked: calls.filter(isTalked), connecting, start, open: setCurrent, write, fill, refind, ask, confirm, record, inquire, book, optOut, retry, miss, end };
+  /** talked 是谈过的，新的在前。atRisk 看的是每一次，没有登记成的也能先回去。open 换到第几次，空的是回到来的地方。 */
+  return { call, talked: calls.filter(isTalked), atRisk: calls.some(isAtRisk), connecting, start, open: setCurrent, write, fill, refind, ask, confirm, record, inquire, book, optOut, retry, miss, end };
 }
 export type Desk = ReturnType<typeof useCall>;

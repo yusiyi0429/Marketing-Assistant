@@ -226,6 +226,40 @@ describe('结束', () => {
   });
 });
 
+describe('离开这一页会不会丢东西', () => {
+  test('在谈的会，都登记好了就不会', async () => {
+    expect(page().atRisk).toBe(false);
+    await begin(LIST);
+    expect(page().atRisk).toBe(true);
+    await page().end();
+    expect(page().atRisk).toBe(false);
+  });
+  test('结束了还在存的会，先回去了也一样', async () => {
+    service.campaigns = [];
+    await begin(LIST);
+    const release = hold();
+    const ending = page().end();
+    page().open(null);
+    await vi.waitFor(() => expect(page().talked[0]?.contact?.progress).toBe('saving'));
+    expect(page().atRisk).toBe(true);
+    release();
+    await ending;
+    expect(page().atRisk).toBe(false);
+  });
+  test('没有登记成的会，回到名单、和下一位谈完了也还会，补上才不会', async () => {
+    await begin(LIST);
+    service.trouble = ['down'];
+    await page().miss();
+    page().open(null);
+    await begin(LIST);
+    await page().end();
+    expect(page()).toMatchObject({ call: null, atRisk: true });
+    page().open(1);
+    await page().retry('log_contact');
+    expect(page().atRisk).toBe(false);
+  });
+});
+
 describe('答复', () => {
   beforeEach(() => begin(LIST));
 
