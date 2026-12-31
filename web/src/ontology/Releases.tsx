@@ -1,6 +1,6 @@
 // 发布页：左边是还没有提交的改动和全部发布，右边是打开的那一个，一处一处复核，看人数怎么变，启用和回滚。见实施计划第 12.5 节。
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, CircleCheck, CircleDashed, CircleDot, PencilLine, Undo2 } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, ChevronDown, CircleCheck, CircleDashed, CircleDot, PencilLine, Undo2 } from 'lucide-react';
 import { RELEASE_STATES, type CountChange, type Operator, type RefusedFiles, type ReleaseChange, type ReleaseDetail, type Releases, type ReleaseSummary } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
@@ -98,8 +98,10 @@ function Release({ summary, running, operator, onReviewed, onActivated }: { summ
   const own = by === operator.name;
   const changes = answer?.changes ?? [];
   const left = changes.filter((c) => c.review?.verdict !== 'passed').length;
+  const rest = changes.filter((c) => c.review === null).length; // 还没有表态的，退回的不算
   const review = (change: string, verdict: { verdict: 'passed' } | { verdict: 'returned'; reason: string }) =>
     run(change, () => post<ReleaseDetail>(`/api/releases/${id}/reviews`, { operator_id: operator.id, change_id: change, ...verdict }), (now) => { put(now); onReviewed(); });
+  const passRest = () => run('rest', () => post<ReleaseDetail>(`/api/releases/${id}/pass-rest`, { operator_id: operator.id }), (now) => { put(now); onReviewed(); });
   const activate = () => run('activate', () => post<Releases>(`/api/releases/${id}/activate`, { operator_id: operator.id }), onActivated);
   const back = running !== null && id < running.id;
   return (
@@ -117,6 +119,8 @@ function Release({ summary, running, operator, onReviewed, onActivated }: { summ
       {trouble !== null ? <Trouble onRetry={again}>{trouble}</Trouble> : answer === null ? <Pending className="mt-7 h-80" /> : (
         <div className={fading(waiting && busy === null && changes.length === 0)}>
           <Part title={changes.length === 0 ? '没有改动' : `改动 ${changes.length} 处${open ? `，还有 ${left} 处没有通过${own ? '，要由另一个人复核' : ''}` : ''}`}>
+            {/* 不放在“启用”那个位置：连点两下，第二下就启用了 */}
+            {open && !own && rest > 1 && <Button className="mt-3" disabled={busy !== null} onClick={() => void passRest()}><CheckCheck data-icon="inline-start" />{rest === changes.length ? `全部通过 ${rest} 处` : `其余 ${rest} 处通过`}</Button>}
             <ul className="mt-3 flex flex-col gap-3">
               {changes.map((c) => <Change key={c.id} change={c} busy={busy === c.id} onReview={open && !own ? (verdict) => void review(c.id, verdict) : undefined} disabled={busy !== null} />)}
             </ul>

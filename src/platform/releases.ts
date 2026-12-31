@@ -438,6 +438,25 @@ export function releases(pool: Pool, stack = devStack, { spare = spareStack, roo
     }[known.state]);
   }
 
+  /** 复核都走这里：核对是谁、还能不能改，记下 write 写的。全部通过的那一刻，在同一个事务里记上复核人，这个发布就能启用了。 */
+  async function judge(id: string, operatorId: string, write: (client: Client, name: string, changes: ReleaseDetail['changes']) => Promise<void>): Promise<ReleaseDetail> {
+    const { changes } = await detail(id); // 发布存下就不变，不用在事务里算
+    await connected((client) => inTransaction(client, async () => {
+      const name = await operatorNamed(client, operatorId);
+      // 锁住这个发布：两个人同时通过最后两处，后一个才看得到前一个的
+      const { rows: [release] } = await client.query<{ created_by: string | null; reviewed_by: string | null; is_running: boolean }>(
+        'SELECT created_by, reviewed_by, release_id = (SELECT release_id FROM app.active_run) AS is_running FROM app.rule_release WHERE release_id::text = $1 FOR UPDATE', [id]);
+      const { created_by: createdBy, reviewed_by: reviewedBy, is_running: isRunning } = release!;
+      if (isRunning) throw new Rejected(409, `发布 ${id} 正在运行，不能再改`);
+      if (reviewedBy !== null || createdBy === null) throw new Rejected(409, `发布 ${id} 已经复核完了，不能再改`);
+      if (createdBy === name) throw new Rejected(409, `这一份是${name}提交的，经办和复核不能是同一个人`);
+      await write(client, name, changes);
+      const { rows: passed } = await client.query<{ change_id: string }>("SELECT change_id FROM app.release_review WHERE release_id = $1 AND verdict = 'passed'", [id]);
+      if (changes.every((c) => passed.some((p) => p.change_id === c.id))) await client.query('UPDATE app.rule_release SET reviewed_by = $2 WHERE release_id = $1', [id, name]);
+    }));
+    return detail(id);
+  }
+
   return {
     list, detail,
 
@@ -474,28 +493,23 @@ export function releases(pool: Pool, stack = devStack, { spare = spareStack, roo
       }
     },
 
-    /** 复核一处。全部通过的那一刻，在同一个事务里记上复核人，这个发布就能启用了。 */
+    /** 复核一处。 */
     async review(id: string, operatorId: string, changeId: string, { verdict, reason }: Pick<ReviewMark, 'verdict' | 'reason'>): Promise<ReleaseDetail> {
-      const { changes } = await detail(id); // 发布存下就不变，不用在事务里算
-      await connected((client) => inTransaction(client, async () => {
-        const name = await operatorNamed(client, operatorId);
-        // 锁住这个发布：两个人同时通过最后两处，后一个才看得到前一个的
-        const { rows: [release] } = await client.query<{ created_by: string | null; reviewed_by: string | null; is_running: boolean }>(
-          'SELECT created_by, reviewed_by, release_id = (SELECT release_id FROM app.active_run) AS is_running FROM app.rule_release WHERE release_id::text = $1 FOR UPDATE', [id]);
-        const { created_by: createdBy, reviewed_by: reviewedBy, is_running: isRunning } = release!;
-        if (isRunning) throw new Rejected(409, `发布 ${id} 正在运行，不能再改`);
-        if (reviewedBy !== null || createdBy === null) throw new Rejected(409, `发布 ${id} 已经复核完了，不能再改`);
-        if (createdBy === name) throw new Rejected(409, `这一份是${name}提交的，经办和复核不能是同一个人`);
+      return judge(id, operatorId, async (client, name, changes) => {
         if (!changes.some((c) => c.id === changeId)) throw new Rejected(404, '这个发布里没有这一处改动');
         await client.query(
           `INSERT INTO app.release_review (release_id, change_id, verdict, reason, reviewed_by) VALUES ($1, $2, $3, $4, $5)
            ON CONFLICT (release_id, change_id) DO UPDATE SET verdict = excluded.verdict, reason = excluded.reason, reviewed_by = excluded.reviewed_by, reviewed_at = now()`,
           [id, changeId, verdict, reason, name]);
-        const { rows: passed } = await client.query<{ change_id: string }>("SELECT change_id FROM app.release_review WHERE release_id = $1 AND verdict = 'passed'", [id]);
-        if (changes.every((c) => passed.some((p) => p.change_id === c.id))) await client.query('UPDATE app.rule_release SET reviewed_by = $2 WHERE release_id = $1', [id, name]);
-      }));
-      return detail(id);
+      });
     },
+
+    /** 还没有表态的一次全部通过。已经退回的不动。 */
+    passRest: (id: string, operatorId: string): Promise<ReleaseDetail> => judge(id, operatorId, async (client, name, changes) => {
+      await client.query(
+        `INSERT INTO app.release_review (release_id, change_id, verdict, reviewed_by) SELECT $1, unnest($2::text[]), 'passed', $3
+         ON CONFLICT (release_id, change_id) DO NOTHING`, [id, changes.map((c) => c.id), name]);
+    }),
 
     /** 启用，回滚也是它。基准日沿用正在运行的。 */
     async activate(id: string, operatorId: string): Promise<Releases> {

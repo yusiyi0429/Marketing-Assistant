@@ -16,7 +16,7 @@ import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
 const CAMPAIGNS = Object.keys(ORACLE);
-const [LIN, ZHOU] = ['1001', '1002']; // 名单里编的两位：林晓经办，周宁复核
+const [LIN, ZHOU, CHEN] = ['1001', '1002', '1003']; // 名单里编的三位：林晓经办，周宁复核，陈默也能复核
 const stack = stackOn('-releases-test', { fuseki: 33061, ontop: 38101, checker: 33062 }, join(BUILD_DIR, 'releases-test-releases'));
 const spare = stackOn('-releases-test-submit', { fuseki: 0, ontop: 38102, checker: 33063 }, join(BUILD_DIR, 'releases-test-submit'));
 /** 临时的工作目录，照仓库里的抄一份。 */
@@ -200,6 +200,27 @@ describe('从提交到回滚', () => {
       { verdict: 'returned', reason: '60 万没有依据', by: '周宁', at: expect.any(String) },
     ]);
     await refusedToStart();
+  });
+
+  test('一次通过其余的：自己提交的不行，退回的不动，单独通过的还记着原来是谁', async () => {
+    const rest = <T = ReleaseDetail>(who: string) => request<T>(`/${id}/pass-rest`, { operator_id: who });
+    await db.query('DELETE FROM app.release_review WHERE release_id = $1 AND change_id = $2', [id, WEALTH_POLICY]);
+    expect(await rest(LIN)).toEqual({ status: 409, body: { error: '这一份是林晓提交的，经办和复核不能是同一个人' } });
+    const { status, body } = await rest(CHEN);
+    expect({ status, body }).toMatchObject({ status: 200, body: { state: 'returned', reviewed_by: null } });
+    expect(body.changes.map((c) => [c.review?.verdict, c.review?.reason, c.review?.by])).toEqual([['passed', null, '周宁'], ['passed', null, '陈默'], ['returned', '60 万没有依据', '周宁']]);
+    await refusedToStart();
+  });
+
+  test('没有退回的，一次全部通过就能启用', async () => {
+    await db.query('DELETE FROM app.release_review WHERE release_id = $1', [id]);
+    const { status, body } = await request<ReleaseDetail>(`/${id}/pass-rest`, { operator_id: ZHOU });
+    expect({ status, body }).toMatchObject({ status: 200, body: { state: 'ready', reviewed_by: '周宁' } });
+    expect(body.changes.every((c) => c.review?.verdict === 'passed')).toBe(true);
+    expect(await request(`/${id}/pass-rest`, { operator_id: ZHOU })).toEqual({ status: 409, body: { error: `发布 ${id} 已经复核完了，不能再改` } });
+    // 倒回去，下面一处一处来
+    await db.query('UPDATE app.rule_release SET reviewed_by = NULL WHERE release_id = $1', [id]);
+    await review(id, AFFLUENT, ZHOU, '60 万没有依据').then(({ body: now }) => expect(now.state).toBe('returned'));
   });
 
   test('改了主意，全部通过，就记上复核人，能启用；复核完的不能再改', async () => {
