@@ -1,14 +1,14 @@
 # 放到服务器上时叠在 compose.yaml 上：加一个 Caddy 管 HTTPS 和整站口令，给每个容器设上限，模型每天有费用上限。
 # 步骤见实施计划第 3.6 节。.env.local 里除了 compose.yaml 要的两行，再写 SITE_ADDRESS、SITE_USER、SITE_PASSWORD_HASH。
 #   docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml up --build --wait
-# 上限照 2 核 4 GB 的主机定的。引擎抢光 CPU 时，同一台机器上别的都会跟着慢
+# 上限照 2 核的专用主机定的：数据库可以用满，两个引擎各最多 1 核，起停的时候不会把别的都拖住
 services:
   db:
-    cpus: 1
+    cpus: 2 # 限 1 核时，首页和名单要 3 秒
     mem_limit: 1g
 
   fuseki:
-    cpus: 0.5
+    cpus: 1
     mem_limit: 1g # 提交发布时会临时多起一个
 
   ontop:
