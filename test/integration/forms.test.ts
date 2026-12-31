@@ -390,6 +390,9 @@ afterAll(async () => {
   rmSync(directory, { recursive: true });
 });
 
+/** 有两条查询单独跑就要 27 秒，和别的测试一起跑会过 60 秒。 */
+const SLOW = 180_000;
+
 /** 均匀取 n 个左右。 */
 const sample = (ids: string[], n: number) => ids.filter((_, i) => i % Math.ceil(ids.length / n) === 0);
 
@@ -413,9 +416,9 @@ test.each(FORMS.map(([readback, form, sql], i) => ({ readback, form, sql, name: 
     expect(manifest.conditions.filter((c) => form.when || c.layer === 'contact').map((c) => c.text).join('；')).toBe(readback);
     // 人人满足或者没人满足的用例，什么也对不出来
     for (const customers of await reconcile(name, sql)) expect(customers).toBeGreaterThan(0);
-  },
+  }, SLOW,
 );
 
 test.each(MIXED.map(([shape, , sql], i) => ({ shape, sql, name: `Form${FORMS.length + i}` })))('随机组合：$shape', async ({ sql, name }) => {
   await reconcile(name, sql);
-});
+}, SLOW);
