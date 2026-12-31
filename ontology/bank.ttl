@@ -195,7 +195,7 @@
 
 # ---------- 属性：产品 ----------
 
-:productName      a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:string ;  rdfs:label "产品名称"@zh .
+:productName      a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:string ;  rdfs:label "产品名称"@zh ; :recordName "{}"@zh .
 :productRiskLevel a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:integer ; rdfs:label "产品风险等级"@zh ; :unit "级"@zh ;
     rdfs:comment "客户的风险等级不低于它才能买。存款和信用卡不分级，为空。"@zh .
 :termDays         a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range xsd:integer ; rdfs:label "产品期限"@zh ; :unit "天"@zh ;

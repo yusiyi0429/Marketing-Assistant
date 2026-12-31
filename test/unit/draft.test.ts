@@ -48,8 +48,11 @@ describe('提示词', () => {
 
   test('全部填好了；已经发布的口径用到的名字都在里面', () => {
     expect(prompt).not.toMatch(/\{\{|undefined|\[object/);
+    // 产品名称只有人能写：模型不知道有哪些产品，名字写错了不报错，数出来总是 0。它遇到了照旧报缺词
+    const byHand = ['productName'];
     const used = Object.values(sources).flatMap((text) => [...text.matchAll(/\b(?:path|link|is_a|class): (\w+)/g)].map((m) => m[1]!));
-    for (const name of new Set([...used, ...semantics.campaigns.map((c) => c.class)])) expect(prompt).toContain(`- ${name} `);
+    for (const name of new Set([...used, ...semantics.campaigns.map((c) => c.class)]).difference(new Set(byHand))) expect(prompt).toContain(`- ${name} `);
+    for (const name of byHand) expect(prompt).not.toContain(name);
     // 模型不知道有函数：策略和客群里的汇总照展开的写，它写的由程序换成引用
     expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"connected","op":"=","value":true},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
     for (const { rule } of rules.functions) expect(prompt).not.toContain(rule.function);

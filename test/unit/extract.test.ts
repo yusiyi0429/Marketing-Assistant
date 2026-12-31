@@ -47,7 +47,7 @@ describe('从现有的口径抽', () => {
   test('汇总按算法抽成函数，数换成参数，每处用法只记一次', () => {
     const functions = functionsIn(files);
     const used = Object.entries(files).filter(([file]) => file.startsWith('rules/')).reduce((sum, [, text]) => sum + [...text.matchAll(/^(?!order:).*\{function: /gm)].length, 0); // 名单的排法不是口径的条件
-    expect([functions.length, functions.reduce((sum, c) => sum + c.places.length, 0)]).toEqual([6, used]);
+    expect([functions.length, functions.reduce((sum, c) => sum + c.places.length, 0)]).toEqual([7, used]);
     const spends = functions.find((c) => 'count' in c.compute && c.compute.count.link === 'hasTransaction')!;
     expect(spends.compute).toEqual({ count: { link: 'hasTransaction', where: { all: [{ path: 'daysSinceTxn', op: '<', value: '$days_since_txn' }, { path: 'kind', op: '=', value: 'card_spend' }] } } });
     expect([spends.seen.map((s) => s.days_since_txn).sort(), rulesOf(spends)]).toEqual([[30, 90], ['R-26', 'R-28']]);
@@ -106,11 +106,11 @@ describe('口径抽出来的，和手写的客群、函数比', () => {
 
   test('客群按条件对，函数按算法对，不看名字', () => {
     const { inOntology, scores } = compared(files);
-    expect(scores.map((s) => [s.kind, s.candidates, s.matched, s.different, s.extra, s.reference, s.missed.length])).toEqual([['segment', 6, 3, 0, 3, 3, 0], ['function', 6, 6, 1, 0, 6, 0]]);
+    expect(scores.map((s) => [s.kind, s.candidates, s.matched, s.different, s.extra, s.reference, s.missed.length])).toEqual([['segment', 6, 3, 0, 3, 3, 0], ['function', 7, 7, 1, 0, 7, 0]]);
     const matches = extracted(files).flatMap((c) => { const term = inOntology.get(c.id); return term ? [[term.name, rulesOf(c).length]] : []; });
     expect(Object.fromEntries(matches)).toEqual({
       PayrollCustomer: 4, AffluentCustomer: 2, NearMaturityTimeDepositCustomer: 2,
-      phone_contacts: 1, connected_calls: 3, card_spend_count: 2, card_spend_total: 1, demand_deposit_total: 2, average_assets: 1,
+      phone_contacts: 1, connected_calls: 3, card_spend_count: 2, card_spend_total: 1, demand_deposit_total: 2, average_assets: 1, platinum_card_count: 1,
     });
   });
 
@@ -325,8 +325,8 @@ describe('报告', () => {
     const titles = [...report.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(titles).toEqual(['汇总', '多抽的', '漏抽的', '定义不同的', '两路都给不出来的', '全部候选：表结构', '全部候选：现有口径', '没有抽的列']);
     expect(report).toContain('| 表结构 | 合计 | 22 | 13 | 5 | 9 | 19 | 6 |');
-    expect(report).toContain('| 现有口径 | 合计 | 12 | 9 | 1 | 3 | 9 | 0 |');
-    expect(report).toContain('对上的 3 个客群和 6 个函数，口径里本来就在引用');
+    expect(report).toContain('| 现有口径 | 合计 | 13 | 10 | 1 | 3 | 10 | 0 |');
+    expect(report).toContain('对上的 3 个客群和 7 个函数，口径里本来就在引用');
     expect(report).toContain('| 下级类 | 画册 `Atlas` | item.item_type 里没有出现过这个取值 |');
     expect(report).toContain('| 取值 | 状态 lost `state` = `lost` | 数据里没有出现过 |');
     expect(report).toContain('有 1 条关系在表里没有外键');

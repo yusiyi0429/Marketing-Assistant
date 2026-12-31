@@ -21,7 +21,7 @@ const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 5]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([7, 6, 20, 5]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -116,7 +116,7 @@ describe('用在哪里', () => {
   test('口径的条件里每一处引用函数的都在，回读和那一条条件一样。名单的排法不是条件，不算', () => {
     const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/^(?!order:).*\{function: (\w+)/gm)].map((m) => m[1]!));
     expect(sites.map((s) => s.function).sort()).toEqual(inFiles.sort());
-    expect(sites.length).toBe(10);
+    expect(sites.length).toBe(11);
     const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
     for (const { kind, name, text } of sites) expect(conditions[kind](name), name).toContain(text);
     expect(named('functions', 'connected_calls')).toMatchObject({

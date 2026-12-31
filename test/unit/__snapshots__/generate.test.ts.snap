@@ -130,6 +130,7 @@ R-12 养老理财体验周
 R-27 白金卡升级
   R-27.1 持有信用卡
   R-27.2 属于财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）
+  R-27.3 信用卡白金卡为 0 笔
   CardSuitabilityPolicy.1 年龄不低于 18 周岁
   CardSuitabilityPolicy.2 年龄不高于 60 周岁
   CampaignContactPolicy.1 未谢绝营销

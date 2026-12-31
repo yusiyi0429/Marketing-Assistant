@@ -31,7 +31,7 @@ async function contentsOf(client: Client): Promise<Record<string, string>> {
 }
 let before: Record<string, string>;
 
-/** 现有的六个函数里没有的写法：换算过的属性取最小，where 里的“或”，“且”里面再套一层，直接拿日期算、拿日期比。 */
+/** 现有的七个函数里没有的写法：换算过的属性取最小，where 里的“或”，“且”里面再套一层，直接拿日期算、拿日期比。 */
 const EXTRA = {
   'functions/last_contact.yaml': `function: last_contact
 label: 最近一次触达是几天前
@@ -133,6 +133,7 @@ const FUNCTIONS: [path: string, value: string, label: string, isMoney?: boolean]
   ['card_spend_count?days=365', spent('count(*)', 365), byCount('笔')],
   ['card_spend_total?days=30', spent('coalesce(sum(t.amount), 0)', 30), MONEY, true],
   ['demand_deposit_total', demand, DEMAND_MONEY, true],
+  ['platinum_card_count', holdings('count(*)', "p.product_name = '信用卡白金卡'"), byCount('笔')],
   ['average_assets?months=3', assets(3), MONEY, true],
   ['average_assets?months=1', assets(1), MONEY, true],
   ['last_contact', lastContact, EVEN(20, '天')],
@@ -161,7 +162,7 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
   };
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
   for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
-  expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'recent_calls']);
+  expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'platinum_card_count', 'recent_calls']);
 });
 
 describe('函数的分布', () => {
@@ -273,6 +274,11 @@ describe('试一位客户', () => {
     expect((await tryOn('functions/demand_deposit_total', caller)).body).toEqual({
       kind: 'value', value: '0 元', records: [{ counted: false, cells: [{ text: '整存整取', met: false }, { text: '50,000 元', met: true }] }],
     });
+    // 隔着产品看的，写产品名称
+    const [{ id: holder }] = (await db.query<{ id: string }>("SELECT min(customer_id) AS id FROM holding JOIN product USING (product_id) WHERE product_name = '信用卡白金卡'")).rows as [{ id: string }];
+    const cards = (await tryOn('functions/platinum_card_count', holder)).body;
+    expect(cards).toMatchObject({ kind: 'value', value: '1 笔' });
+    if (cards.kind === 'value') expect(cards.records.filter((r) => r.counted)).toEqual([{ counted: true, cells: [{ text: '信用卡白金卡', met: true }] }]);
     // “或”写在一格里，有一样满足就算
     expect((await tryOn('functions/due_or_large', caller, { days: 30 })).body).toEqual({
       kind: 'value', value: '1 笔', records: [{ counted: true, cells: [{ text: '10 天后到期，50,000 元', met: true }] }],
@@ -359,7 +365,7 @@ describe('抽候选，和手写的本体比', () => {
 
   test('没有口径用到的四个函数，漏抽，写明原因', () => {
     const { scores } = extraction.rules;
-    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 6, 10]]);
+    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 7, 11]]);
     expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual(['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到']));
   });
 

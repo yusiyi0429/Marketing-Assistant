@@ -6,7 +6,7 @@ import { DATA_NS } from '../config.ts';
 import { judge, show } from '../engine/evidence.ts';
 import type { ActiveRun } from '../engine/release.ts';
 import { elapsed, fold } from '../rules/fold.ts';
-import { evidence, topLevel, type Judgement } from '../rules/generate.ts';
+import { evidence, topLevel } from '../rules/generate.ts';
 import { awayFrom, eventOf, formatNumber, labelOf, readback, spaced } from '../rules/readback.ts';
 import { CUSTOMER_ID } from '../rules/render.ts';
 import { conjuncts, inline, type Node, type Records, type Tallied } from '../rules/tree.ts';
@@ -20,19 +20,28 @@ const baseOf = (p: PropertyTerm) => p.derived?.from ?? p.name;
 /** 记录是不是某一类，放在哪一列。 */
 const isColumn = (property: PropertyTerm, cls: ClassTerm) => `${property.name}_is_${cls.name}`;
 
+/** 里面套着的条件。记录再走一步，例如从持有记录走到产品，走到的条件也算这条记录的。 */
+const within = (node: Node): Node[] => (node.kind === 'all' || node.kind === 'any' ? node.items : node.kind === 'exists' ? [node.where] : []);
 /** 条件里用到的属性，照先后。 */
 const propertiesIn = (node: Node): PropertyTerm[] =>
-  node.kind === 'all' || node.kind === 'any' ? node.items.flatMap(propertiesIn) : node.kind === 'compare' || node.kind === 'class' ? [node.property] : [];
-const classesIn = (node: Node): { property: PropertyTerm; class: ClassTerm }[] =>
-  node.kind === 'all' || node.kind === 'any' ? node.items.flatMap(classesIn) : node.kind === 'class' ? [node] : [];
+  node.kind === 'compare' || node.kind === 'class' ? [node.property] : within(node).flatMap(propertiesIn);
+const classesIn = (node: Node): { property: PropertyTerm; class: ClassTerm }[] => (node.kind === 'class' ? [node] : within(node).flatMap(classesIn));
+/** 每一列从记录出发怎么走。记录指向别的对象的关联都只有一个值，所以一条记录还是一行。 */
+const pathsIn = (node: Node, from = ''): [column: string, path: string][] => {
+  if (node.kind === 'compare' || node.kind === 'class') return [[baseOf(node.property), `${from}:${baseOf(node.property)}`]];
+  if (node.kind !== 'exists') return within(node).flatMap((n) => pathsIn(n, from));
+  const path = `${from}:${node.link.name}`;
+  return [[node.link.name, path], ...pathsIn(node.where, `${path}/`)];
+};
 
-/** 一条记录身上的条件，写成和在线评估一样的判定。 */
-function judgementOf(node: Node, asOf: string): Judgement {
-  if (node.kind === 'all') return { all: node.items.map((n) => judgementOf(n, asOf)) };
-  if (node.kind === 'any') return { any: node.items.map((n) => judgementOf(n, asOf)) };
+/** 一条记录满不满足它身上的条件，取值的判定和在线评估一样。 */
+function meets(node: Node, row: Row, asOf: string): boolean {
+  if (node.kind === 'all') return node.items.every((n) => meets(n, row, asOf));
+  if (node.kind === 'any') return node.items.some((n) => meets(n, row, asOf));
+  if (node.kind === 'exists') return (row[node.link.name] !== undefined && meets(node.where, row, asOf)) !== node.negated;
   const leaf = { label: '', unit: null, by: null };
-  if (node.kind === 'class') return { ...leaf, column: isColumn(node.property, node.class), test: { op: '=', value: true }, missing: 'fail' };
-  if (node.kind === 'compare') return { ...leaf, column: baseOf(node.property), test: fold(node.property.derived, node.op, node.value, asOf), missing: node.missing };
+  if (node.kind === 'class') return judge({ ...leaf, column: isColumn(node.property, node.class), test: { op: '=', value: true }, missing: 'fail' }, row) === 'met';
+  if (node.kind === 'compare') return judge({ ...leaf, column: baseOf(node.property), test: fold(node.property.derived, node.op, node.value, asOf), missing: node.missing }, row) === 'met';
   throw new Error(`记录身上不该有 ${node.kind}`);
 }
 
@@ -54,11 +63,11 @@ function said(property: PropertyTerm, raw: string | undefined, asOf: string, { p
 /** 这位客户的一类记录，每条都写明满不满足 where。measured 是要合计、平均的那个属性。 */
 async function recordsOf({ run, customerId, vocabulary }: Subject, { link, where }: Records, measured: PropertyTerm | null): Promise<TriedRecord[]> {
   const used = [...propertiesIn(where), ...(measured ? [measured] : [])];
-  const columns = [...new Set(used.map(baseOf))];
+  const columns = new Map([...pathsIn(where), ...(measured ? [[baseOf(measured), `:${baseOf(measured)}`] as const] : [])]);
   const customer = `<${DATA_NS}customer/${customerId}>`;
-  const rows = await select(run.endpoint, `SELECT ?r ${columns.map((c) => `?${c}`).join(' ')} WHERE {
+  const rows = await select(run.endpoint, `SELECT ?r ${[...columns.keys()].map((c) => `?${c}`).join(' ')} WHERE {
     ${link.inverseOf ? `?r :${link.inverseOf} ${customer} .` : `${customer} :${link.name} ?r .`}
-    ${columns.map((c) => `OPTIONAL { ?r :${c} ?${c} }`).join('\n    ')}
+    ${[...columns].map(([c, path]) => `OPTIONAL { ?r ${path} ?${c} }`).join('\n    ')}
   }`);
 
   // 所持产品这种指向别的对象的，要知道那个对象是哪一类
@@ -71,7 +80,7 @@ async function recordsOf({ run, customerId, vocabulary }: Subject, { link, where
   /** 最具体的那一类叫什么。 */
   const mostSpecific = (names: string[]) => names.map((n) => vocabulary.classes.get(n)!).toSorted((a, b) => b.ancestors.length - a.ancestors.length)[0]?.label ?? '不知道是哪一类';
 
-  const conditions = conjuncts(where).map((n) => ({ properties: [...new Set(propertiesIn(n))], judgement: judgementOf(n, run.asOf) }));
+  const conditions = conjuncts(where).map((n) => ({ properties: [...new Set(propertiesIn(n))], node: n }));
   const dated = used.find((p) => p.derived !== null || p.range === 'xsd:date');
   /** 离基准日多远，近的排在前面。 */
   const distanceOf = (raw: Row) => (dated && raw[baseOf(dated)] !== undefined ? Math.abs(elapsed(dated.derived?.by ?? 'daysUntil', raw[baseOf(dated)]!, run.asOf)) : Infinity);
@@ -82,7 +91,7 @@ async function recordsOf({ run, customerId, vocabulary }: Subject, { link, where
       const text = properties.map((p) => (p.kind === 'object' ? mostSpecific(kindOf(raw, p)) : said(p, raw[baseOf(p)], run.asOf, vocabulary))).join('，');
       cells.set(text, (cells.get(text) ?? true) && met);
     };
-    for (const { properties, judgement } of conditions) add(properties, judge(judgement, row) === 'met');
+    for (const { properties, node } of conditions) add(properties, meets(node, row, run.asOf));
     if (measured) add([measured], raw[baseOf(measured)] !== undefined);
     return {
       // 没有值的不参与合计和平均

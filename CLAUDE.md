@@ -88,6 +88,7 @@
 - PostgreSQL 重启后，Ontop 的连接会不会自己恢复，两次实测不同：M1 时不会，2026-12-29 在容器里会，原因没有查。`pnpm stack:up` 仍然会重启 Ontop
 - Ontop 对空集合求平均得 0，不是没有值。要另取记录数来判断
 - 客户这一层的“或”，每一支写一个子查询再 UNION，不要合成 FILTER(EXISTS … || EXISTS …)：旁边有频控这类 OPTIONAL 取的值时，Ontop 5.5.0 会圈错人，不报错（实施计划第 8.2 节）
+- “没有某款产品”不要写成 `not_exists`，圈得对，但批量会从 2 秒变成 5 分钟。写成函数，数出来等于 0（实施计划第 17 节第 34 条）
 - Ontop 的 JDBC 地址里 `autosave=always` 不能去掉。没有它，一条查询在 PostgreSQL 里报错后，那条连接带着中止的事务回到连接池，别的查询轮到它也会失败
 - pg 的一个 Client 不能同时跑几条查询。并发时用 src/db/client.ts 的 openPool
 - 锁着业务表去等 Ontop，会和重新生成数据互相等，PostgreSQL 看不出来。先锁 app.active_run，再碰业务表（实施计划第 17 节第 31 条）

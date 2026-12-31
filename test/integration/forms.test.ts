@@ -46,6 +46,7 @@ const THIS = '{campaign}';
 const AGE = `date_part('year', age(${D}, c.birth_date))`;
 const classes = (...names: string[]) => `p.product_class IN (${names.map((n) => `'${n}'`).join(', ')})`;
 const TIME_DEPOSIT = classes('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit');
+const PLATINUM = "p.product_name = '信用卡白金卡'";
 const holdings = (select: string, where = 'true') =>
   `(SELECT ${select} FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND ${where})`;
 const contacts = (select: string, where = 'true') => `(SELECT ${select} FROM contact t WHERE t.customer_id = c.customer_id AND ${where})`;
@@ -299,6 +300,7 @@ const FORMS: Form[] = [
     ['近 90 天内信用卡消费为 0 笔', named('card_spend_count', { days: 90 }, '=', 0), `${txns('count(*)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 90`)} = 0`],
     ['近 30 天内信用卡消费的交易金额合计不低于 5,000 元', named('card_spend_total', { days: 30 }, '>=', 5000), `${txns('coalesce(sum(t.amount), 0)', `t.kind = 'card_spend' AND ${D} - t.txn_date < 30`)} >= 5000`],
     ['活期存款的持有金额合计不低于 200,000 元', named('demand_deposit_total', {}, '>=', 200_000), `${demandTotal} >= 200000`],
+    ['信用卡白金卡为 0 笔', named('platinum_card_count', {}, '=', 0), `${holdings('count(*)', PLATINUM)} = 0`],
     ['近 2 个整月的月日均资产平均不低于 500,000 元', named('average_assets', { months: 2 }, '>=', 500_000), `${assets('avg(a.avg_aum)', `${MONTHS_AGO} BETWEEN 1 AND 2`)} >= 500000`],
   ] as const).map(([readback, call, sql]): Form => [
     `${readback}；近 30 天内电话触达少于 2 次`, { ...when(call), ...unless(named('phone_contacts', { days: 30 }, '>=', 2)) }, `${sql} AND ${calls(30)} < 2`,

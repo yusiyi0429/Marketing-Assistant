@@ -13,7 +13,8 @@ const HIDDEN = 'evals/draft-docs';
 const HIDDEN_TIMES = 3;
 /**
  * 词汇表写不出来的要求，应当报缺词。这里写的是报出来的说法里会有的字。
- * 前两份在 campaign_docs/ 里，参考口径没有写这条要求，补本体还是改文档等用户定。悄悄漏掉时人群反而相同，所以只看报没报，不比人群。
+ * 前两份在 campaign_docs/ 里。白金卡的参考口径用产品名称写了，但提示词里没有产品名称，模型还是写不出来。
+ * 退货的参考口径没有写，补本体还是改文档等用户定，悄悄漏掉时人群反而相同。所以都只看报没报，不比人群。
  */
 export const MUST_REPORT: Record<string, string> = { platinum_upgrade: '白金卡', frequent_spender_cashback: '退货', tax_lecture: '参加过' };
 

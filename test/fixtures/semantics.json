@@ -2310,7 +2310,7 @@
       "range": "xsd:string",
       "inverseOf": null,
       "derived": null,
-      "recordName": null
+      "recordName": "{}"
      }
     ],
     [

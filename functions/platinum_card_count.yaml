@@ -1,0 +1,14 @@
+function: platinum_card_count
+label: 信用卡白金卡笔数
+description: 照产品名称数名下的信用卡白金卡，没有时是 0
+on: Customer
+compute:
+  count:
+    link: holds
+    where:
+      all:
+        - exists:
+            link: ofProduct
+            where:
+              all:
+                - {path: productName, op: "=", value: 信用卡白金卡}
