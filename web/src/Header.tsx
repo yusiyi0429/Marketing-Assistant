@@ -1,6 +1,6 @@
 // 两个入口共用的页头：左边是现在这个入口，点开换到另一个，中间和右边由各自的页面放，最右边换深浅色。narrow 是窄屏上中间那块怎么放：alone 只留它，below 放到第二行。
 import { useState, type ReactNode } from 'react';
-import { ArrowUpRight, Check, ChevronsUpDown, Moon, Sun } from 'lucide-react';
+import { Check, ChevronsUpDown, Moon, Sun } from 'lucide-react';
 import { Button } from '#ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '#ui/dropdown-menu';
 import { SITES } from './places.ts';
@@ -13,7 +13,7 @@ export const Header = ({ name, center, narrow, children }: { name: string; cente
   </header>
 );
 
-/** 另一个入口在新标签页打开，正在谈的不受影响。 */
+/** 在当前标签页换过去。正在谈的，App.tsx 会让浏览器先问一声。 */
 const Switcher = ({ name }: { name: string }) => (
   <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="lg" className="gap-2.5 justify-self-start pl-0 group-data-[narrow=alone]/header:max-sm:hidden" />} aria-label={`${name}，换到别的页面`}>
@@ -24,7 +24,7 @@ const Switcher = ({ name }: { name: string }) => (
     <DropdownMenuContent className="w-auto min-w-52" sideOffset={8}>
       {SITES.map((site) => site.name === name
         ? <DropdownMenuItem key={site.path} aria-current="page">{site.name}<Check className="ml-auto" /></DropdownMenuItem>
-        : <DropdownMenuItem key={site.path} render={<a href={site.path} target="_blank" />}>{site.name}<ArrowUpRight className="ml-auto text-muted-foreground" /></DropdownMenuItem>)}
+        : <DropdownMenuItem key={site.path} render={<a href={site.path} />}>{site.name}</DropdownMenuItem>)}
     </DropdownMenuContent>
   </DropdownMenu>
 );
