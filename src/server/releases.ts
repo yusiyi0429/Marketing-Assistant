@@ -31,5 +31,6 @@ export function releaseRoutes(pool: Pool, stack = devStack, options: ReleaseOpti
       const { operator_id: operatorId, change_id: changeId, ...mark } = await read(c, NewReview);
       return c.json(await page.review(c.req.param('id'), operatorId, changeId, { reason: null, ...mark }));
     })
+    .post('/:id/pass-rest', async (c) => c.json(await page.passRest(c.req.param('id'), (await read(c, Signed)).operator_id)))
     .post('/:id/activate', async (c) => c.json(await page.activate(c.req.param('id'), (await read(c, Signed)).operator_id)));
 }
