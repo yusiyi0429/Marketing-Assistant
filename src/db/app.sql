@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS app.rule_release (
   files        JSONB       NOT NULL,                   -- 路径到全文
   created_by   TEXT,                                   -- 经办。第一个发布由 stack:up 存，经办和复核是空的
   reviewed_by  TEXT CHECK (reviewed_by <> created_by), -- 复核
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  against      INTEGER     REFERENCES app.rule_release, -- 在页面上提交时正在运行的发布，改动和人数都和它比。命令行存的是空的
+  counts       JSONB                                   -- 提交时算的人数变化，见 src/api.ts 的 CountChange
 );
 
 -- 正在运行的发布和基准日。最多一行，切换期间锁着。
@@ -142,11 +144,39 @@ CREATE TABLE IF NOT EXISTS app.action_log (
   FOREIGN KEY (session_id, reply_seq) REFERENCES app.message
 );
 
+-- 抽出来的候选，和人怎么处置的。同一个出处再抽到是同一行：内容没有变就沿用上次的处置，变了才重新问。
+CREATE TABLE IF NOT EXISTS app.candidate (
+  candidate_id TEXT        PRIMARY KEY,               -- 出处加种类，见 src/extract/candidate.ts
+  source       TEXT        NOT NULL,                  -- tables、rules、documents
+  content      JSONB       NOT NULL,                  -- 抽出来的原样
+  fingerprint  TEXT        NOT NULL,                  -- 内容的哈希，看变没变。数据的条数不算
+  extracted_at TIMESTAMPTZ NOT NULL,                  -- 最近一次抽到
+  disposal     JSONB,                                 -- 见 src/api.ts 的 Disposal，待定的是空的
+  decided_by   TEXT        REFERENCES app.operator,
+  decided_at   TIMESTAMPTZ,
+  written_at   TIMESTAMPTZ,                           -- 写进文件的时间，没有写的是空的
+  CHECK ((disposal IS NULL) = (decided_by IS NULL) AND (disposal IS NULL) = (decided_at IS NULL)),
+  CHECK (written_at IS NULL OR disposal IS NOT NULL)
+);
+
+-- 复核，一处改动一行，改了主意就换掉。全部通过时才填 app.rule_release.reviewed_by，能不能启用只看那一列。
+CREATE TABLE IF NOT EXISTS app.release_review (
+  release_id  INTEGER     NOT NULL REFERENCES app.rule_release,
+  change_id   TEXT        NOT NULL,                   -- 见 src/api.ts 的 ReleaseChange
+  verdict     TEXT        NOT NULL CHECK (verdict IN ('passed', 'returned')),
+  reason      TEXT,
+  reviewed_by TEXT        NOT NULL,
+  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (release_id, change_id),
+  CHECK (verdict = 'passed' OR reason IS NOT NULL)
+);
+
 -- 旧库补成和新建的一样，业务表见 src/synth/schema.sql。
 -- 2026-12-30 以前的：会话没有记客户经理，反馈存在 app.feedback，触达没有自动编号。
 -- M8 第 2 步以前的：会话的工号用外键指着 app.operator，没有 manager，触达和反馈各少一列。客户和产品新加的列、
 -- 视图 last_answer、约定和咨询两张表不在这里补，重新生成数据时才有。
 -- M8 第 3 步以前的：推荐没有存 context。M8 第 4 步以前的：会话没有存 needs。
+-- M7 第 4 步以前的：发布没有存 against 和 counts。
 -- 改表要等用着它的事务都做完，后来的又都要等它，所以先看缺不缺，缺了才改。
 DO $$
 BEGIN
@@ -167,6 +197,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'app.recommendation'::regclass AND attname = 'context') THEN
     ALTER TABLE app.recommendation ADD COLUMN context JSONB;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'app.rule_release'::regclass AND attname = 'against') THEN
+    ALTER TABLE app.rule_release ADD COLUMN against INTEGER REFERENCES app.rule_release, ADD COLUMN counts JSONB;
   END IF;
 
   IF to_regclass('public.customer') IS NOT NULL AND to_regclass('public.feedback') IS NULL THEN

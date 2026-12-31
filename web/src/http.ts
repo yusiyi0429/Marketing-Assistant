@@ -1,12 +1,14 @@
 import type { Health } from '../../src/api.ts';
 
-/** 服务没有照办。status 是状态码，连不上的是空的；message 是服务给的说明，可以直接给客户经理看。 */
+/** 服务没有照办。status 是状态码，连不上的是空的；message 是服务给的说明，可以直接给人看；answer 是整个回答。 */
 export class Refused extends Error {
   readonly status: number | null;
+  readonly answer: unknown;
 
-  constructor(status: number | null, message: string) {
+  constructor(status: number | null, message: string, answer: unknown = null) {
     super(message);
     this.status = status;
+    this.answer = answer;
   }
 }
 
@@ -16,7 +18,7 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
   }).catch(() => null);
   // 服务没有起来时，开发服务器代答一个空的 500
   const answer = await res?.json().catch(() => null) as (T & { error?: string }) | null | undefined;
-  if (!res?.ok || !answer) throw new Refused(res?.status ?? null, answer?.error ?? '连不上服务，看看 pnpm dev 还在不在运行');
+  if (!res?.ok || !answer) throw new Refused(res?.status ?? null, answer?.error ?? '连不上服务，看看 pnpm dev 还在不在运行', answer);
   return answer;
 }
 export const get = <T>(path: string) => request<T>('GET', path);

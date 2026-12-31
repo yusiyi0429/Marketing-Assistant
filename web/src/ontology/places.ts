@@ -8,20 +8,36 @@ export const SUBJECT = 'Customer';
 export type Group = 'functions' | 'segments' | 'derived' | 'actions';
 export const GROUPS: Record<Group, string> = { functions: '汇总', segments: '客群', derived: '换算', actions: '动作' };
 
-/** 本体页上的 name 是类、属性、关系、策略、活动的名字，它们在一个命名空间里，不会重。没有选的是空的。 */
+/** 四页照一条线的先后：抽出来，进本体，变成函数和动作，再发布。 */
+export const PAGES = { extraction: '抽取', ontology: '本体', functions: '函数和动作', releases: '发布' } as const;
+export type Page = keyof typeof PAGES;
+
+/** 本体页上的 name 是类、属性、关系、策略、活动的名字，它们在一个命名空间里，不会重。抽取页上是候选的编号，发布页上是发布号。没有选的是空的。 */
 export type Place =
-  | { page: 'ontology'; name: string | null }
+  | { page: 'extraction' | 'ontology' | 'releases'; name: string | null }
   | { page: 'functions'; group: Group | null; name: string | null; params: Record<string, number> };
 
 export function placeOf(hash: string): Place {
   const [path = '', query] = hash.replace(/^#?\/?/, '').split('?');
   const [first = '', name = ''] = path.split('/');
+  if (first === 'extraction' || first === 'releases') return { page: first, name: decoded(name) };
   if (!Object.hasOwn(GROUPS, first)) return { page: 'ontology', name: first || null };
   const params = Object.fromEntries([...new URLSearchParams(query)].map(([key, value]) => [key, Number(value)]));
   return { page: 'functions', group: name === '' ? null : first as Group, name: name || null, params };
 }
 
+/** 候选的编号里有冒号和中文，地址里要转一道。转坏了的当作没有选。 */
+function decoded(name: string): string | null {
+  try {
+    return decodeURIComponent(name) || null;
+  } catch {
+    return null;
+  }
+}
+
 export const termAt = (name: string): string => `#/${name}`;
+export const candidateAt = (id: string): string => `#/extraction/${encodeURIComponent(id)}`;
+export const releaseAt = (id: number): string => `#/releases/${id}`;
 export function itemAt(group: Group, name: string, params: Record<string, number> = {}): string {
   const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])).toString();
   return `#/${group}/${name}${query === '' ? '' : `?${query}`}`;

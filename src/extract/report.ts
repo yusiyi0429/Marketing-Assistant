@@ -25,11 +25,11 @@ export function summaryOf({ tables, rules }: Extraction) {
   return ([['表结构', tables.scores], ['现有口径', rules.scores]] as const).flatMap(([source, scores]) => [...scores.map((s) => row(source, KIND_WORDS[s.kind], [s])), row(source, '合计', scores)]);
 }
 
-function sourceOf(c: Shown): string {
+export function sourceOf(c: Shown): string {
   if (c.source === 'rules') return c.places.map((p) => `${p.rule}（${p.file}${p.line === null ? '' : `:${p.line}`}）`).join('、');
   return c.kind === 'class' ? c.table : `${c.table}.${c.column}`;
 }
-function dataOf(c: Shown): string {
+export function dataOf(c: Shown): string {
   if (c.source === 'tables') {
     const { count, unit, empty = 0, distinct } = c.data;
     return [`${formatNumber(count)} ${unit}`, ...(empty > 0 ? [`空的 ${formatNumber(empty)}`] : []), ...(distinct !== undefined ? [`${formatNumber(distinct)} ${c.kind === 'relation' || c.kind === 'inverse' ? '个不同的' : '种'}`] : [])].join('，');
@@ -39,7 +39,7 @@ function dataOf(c: Shown): string {
     return `${filled === '' ? '' : `${filled} 时 `}${formatNumber(customers)} 人${c.kind === 'function' ? '有记录' : ''}`;
   }).join('；');
 }
-function rulesOf(use: InRules): string {
+export function rulesOf(use: InRules): string {
   switch (use.status) {
     case 'used': return `在用：${use.by.slice(0, 3).join('、')}${use.by.length > 3 ? ` 等 ${use.by.length} 处` : ''}`;
     case 'usable': return '能写，现在没有谁用';

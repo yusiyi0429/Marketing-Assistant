@@ -2,6 +2,7 @@
 // 抽取（tables.ts、rules.ts）只写 Candidate，看不到手写的本体；和本体对比（compare.ts）之后才是 Judged。
 import type { Condition, FunctionRule } from '../rules/schema.ts';
 import type { Derivation } from '../semantic/vocabulary.ts';
+import type { Merged } from './documents.ts';
 
 /** 文本列的取值。只有看着像编码的才列出来，别的只说有几种：备注这样的自由文本不能带出库。 */
 export type Values = { listed: { code: string; rows: number }[] } | { withheld: string };
@@ -65,6 +66,17 @@ export type Judged<C extends Candidate = Candidate> = C & {
 /** 客户里有多少人：客群数满足条件的，只有一组空的参数；函数每一组见过的参数各数一次，数至少有一条记录算进去的。 */
 export type Reach = { params: Record<string, number>; customers: number };
 export type JudgedRule = Judged<RuleCandidate> & { reach: Reach[] };
+
+/** 活动文档来的一条，几遍抽到的已经并在一起，原句也核对过。 */
+export type DocumentRecord = {
+  source: 'documents'; id: string; kind: Merged['kind']; label: string; name: string | null; type: Merged['type'];
+  /** 类的上级，属性和同义词挂在什么上：表名、表名.列名，或者中文名。 */
+  of: string[];
+  definition: string | null;
+  places: { file: string; line: number | null; quote: string }[];
+};
+/** 存进 app.candidate 的内容。toTable 是关系指向哪张表，别的是空的。 */
+export type CandidateRecord = (Judged<TableCandidate> & { toTable: string | null }) | JudgedRule | DocumentRecord;
 
 /** 几个词拼成一个名字，每个词的头一个字母大写。下划线、空格、连字符都算分隔。 */
 export const pascal = (...parts: string[]): string =>

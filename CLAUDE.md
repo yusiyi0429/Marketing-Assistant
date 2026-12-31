@@ -10,7 +10,7 @@
 |---|---|
 | `pnpm stack:up`、`stack:down`、`stack:status` | 起停 PostgreSQL、Fuseki、Ontop。库是空的时先生成默认数据，再把工作目录存成第一个发布 |
 | `pnpm release:create --by <经办> --reviewed-by <复核> --use` | 检查 ontology/、rules/、functions/ 和 actions/，每个动作照着写一遍再撤销，通过了存成一个发布并切过去。不带 `--use` 只存不切。两个名字必填，不能相同 |
-| `pnpm release:use <发布号> --as-of 2027-01-01`、`release:list` | 切换发布或基准日，回滚也用它；列出全部发布 |
+| `pnpm release:use <发布号> --as-of 2027-01-01`、`release:list` | 切换发布或基准日，回滚也用它；列出全部发布和状态。在页面上提交、还没有全部通过的，切不过去 |
 | `pnpm draft:create campaign_docs/<活动>.md` | 从活动文档起草口径，草稿在 build/drafts/，评审报告在 build/review/。要密钥，每份 1 到 3 次调用 |
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检。中间提交过动作的，校验和本来就会不同，会写明提交过几个 |
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
@@ -32,7 +32,7 @@
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
 | `pnpm data:generate` | 重新生成合成数据，替换原有业务表，清掉批量结果，并重启 Fuseki 和 Ontop。动作改过的数据和反馈也一起没有了，动作的记录还在。可带 `--customers 1000000 --seed 42 --as-of 2026-12-28`，默认 10 万客户 |
 | `pnpm data:check` | 数据质量检查，结果写进 app.dq_result，有不合格时退出码为 1 |
-| `pnpm ontology:extract` | 从表结构和现有口径抽本体的候选，和手写的本体比，写到 build/extract/（report.md 给人看，candidates.json 给程序用）。比的是正在运行的发布。只读，不调用模型，约 2 秒 |
+| `pnpm ontology:extract` | 从表结构和现有口径抽本体的候选，和手写的本体比，写到 build/extract/（report.md 给人看，candidates.json 给程序用）。比的是正在运行的发布。只读，不调用模型，约 2 秒。加 `--save` 把本体里没有的存进 app.candidate，在抽取页上处置；再加 `--documents build/evals/extract/<目录>`，连同 `pnpm eval:extract` 存下的文档结果 |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test:unit` | 单元测试，不需要起进程 |
 | `pnpm test` | 全部测试，要先 `pnpm stack:up` |
@@ -53,7 +53,8 @@
 - 主动联系的首页和名单在 src/outreach/：lists.ts 排名单，standing.ts 管规则管不到的约定、当天没接通几次和名额。推荐的先后在 src/engine/rank.ts
 - 客户来问在 src/inquiry/：fit.ts 判断一款产品能不能卖、合不合需要，products.ts 从库里取，shelf.ts 挂上正在做的活动。三样需要存在 app.session.needs，页面和助手填的是同一份
 - 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。客户来问的中间那一栏是 Inquiry.tsx、Needs.tsx、Products.tsx。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
-- 本体平台现在有两页，本体、函数和动作，只看不改。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
+- 本体平台有四页：抽取、本体、函数和动作、发布。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
+- 采纳候选、写进文件在 src/extract/：review.ts 管处置，adopt.ts 拼出改完的文件，write.ts 核对过才写。发布的提交、复核、启用在 src/platform/releases.ts。管本体的人在 app.operator，和客户经理是两份名单
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
 
@@ -64,7 +65,8 @@
 - 业务数据只能经动作改。助手只能提议，客户经理确认了才写
 - 只用合成数据。DEEPSEEK_API_KEY 只从 .env.local 读，不打印、不提交
 - docs/spike/ 是实验证据，不改
-- 草稿只写到 build/，放进 rules/ 和 ontology/ 由人来做
+- 起草的口径只写到 build/，放进 rules/ 由人来做。抽取的候选，人逐条采纳、看过要写的行、点了“写进文件”，程序才写 ontology/、functions/、rules/（用户 2026-12-31 定的）。只加不改，例外只有提成函数时口径换成引用。不提交 git，生效还要走发布
+- 真人的名字只加进开发库的 app.operator，不写进仓库
 - 改了 prompts/draft/，先用 `pnpm eval:draft` 重跑一遍再说好坏，数字记进实施计划第 20 节
 - 给客户经理看的文字都要先过出口检查（src/agents/exit-check.ts）。改了检查规则，拿 app.message.drafts 里存着的稿子重放一遍，看有没有多拦或漏拦
 - 客户经理的页面的设计要求，用户定的：先看成熟产品怎么做再动手；组件优先用 shadcn/ui 现成的；用户的设计系统 Yoshi 只定基调，在它上面可以放开设计，要优美典雅；不用绿色；按钮圆润灵动，不要四四方方；不放引导性的说明文字；流程一条线，一个功能只放一处

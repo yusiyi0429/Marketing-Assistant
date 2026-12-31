@@ -387,3 +387,103 @@ export type Trial =
   | { kind: 'value'; /** 没有值的是空的，例如没有记录可以平均。 */ value: string | null; records: TriedRecord[] }
   | { kind: 'records'; records: TriedRecord[] }
   | { kind: 'member'; isMember: boolean; conditions: (Pick<Condition, 'text' | 'status' | 'shown'> & { records: TriedRecord[] })[] };
+
+// ---------- 抽取页，见实施计划第 16 节的 M7 ----------
+
+export const REJECT_REASONS = { no_data: '数据里没有', duplicate: '和已有的重复', not_concept: '不是业务概念' } as const;
+export type RejectReason = keyof typeof REJECT_REASONS;
+
+/** 采纳时人可以改的。comment 是说明；parent 是类的上级，或者属性、关系属于哪个类，不用选的是空的。 */
+export type Adoption = { name: string; label: string; comment: string | null; parent: string | null };
+/** 怎么处置。合并是把这个说法加成 into 的同义词。 */
+export type Disposal =
+  | { status: 'adopted'; adoption: Adoption }
+  | { status: 'merged'; into: string }
+  | { status: 'rejected'; reason: RejectReason };
+/** 没有处置过的是 pending。written 是已经写进文件，写了就不能在这里反悔。 */
+export type Ruling = { status: 'pending' } | (Disposal & { by: string; at: string; written: boolean });
+
+export type CandidateSource = 'tables' | 'rules' | 'documents';
+export type ReviewedCandidate = {
+  id: string;
+  source: CandidateSource;
+  kind: 'class' | 'subclass' | 'property' | 'relation' | 'inverse' | 'derived' | 'segment' | 'function' | 'synonym';
+  /** 默认的名字，采纳时先填着它。同义词的 parent 是它说的那一条。 */
+  proposed: Adoption;
+  definition: string;
+  /** 出处。line 找不到的是空的；quote 是文档里的原句，只有文档来的有。 */
+  places: { file: string; line: number | null; quote: string | null }[];
+  /** 数据里有多少，说成一句中文。没有数据可数的是空的。 */
+  data: string | null;
+  /** 写进口径会怎么样，说成一句中文。 */
+  rules: string;
+  /** 采纳之前要知道的，例如数据里没有这个产品类，条件会永远成立。 */
+  warnings: string[];
+  /** 采纳不了的原因，能采纳的是空的。 */
+  blocked: string | null;
+  ruling: Ruling;
+};
+export type Extracted = {
+  release: number;
+  /** 各个来源上一次什么时候抽的，没有抽过的是空的。 */
+  extracted_at: Record<CandidateSource, string | null>;
+  candidates: ReviewedCandidate[];
+  /** 可以选作上级、属于、合并到哪一条的。 */
+  terms: { name: string; label: string; kind: 'class' | 'property' | 'relation' }[];
+  /** 这里能不能写文件。容器里不能，写明原因。 */
+  read_only: string | null;
+};
+/** 写进文件之前先看的：每个文件加哪几行、换掉哪几行。ids 是这一次要写的候选。 */
+export type WritePlan = {
+  ids: string[];
+  files: { file: string; hunks: { line: number; removed: string[]; added: string[] }[] }[];
+  /** 核对出来的问题，有就写不了。 */
+  problems: string[];
+  /** 写完还要人做的。 */
+  after: string[];
+  /** 照这份计划写。文件在这期间变过，就对不上，要重新看。 */
+  token: string;
+};
+/** 照这样采纳一条，文件里会加哪几行。refused 是为什么不能这样采纳，能采纳的是空的。 */
+export type AdoptionPreview = { refused: string | null; files: WritePlan['files'] };
+/** 写了哪几个文件。 */
+export type WrittenFiles = { files: string[] };
+
+// ---------- 发布页 ----------
+
+/** 复核一处改动。退回的要写原因。 */
+export type ReviewMark = { verdict: 'passed' | 'returned'; reason: string | null; by: string; at: string };
+/** 和正在运行的发布相比的一处改动，一条定义算一处。 */
+export type ReleaseChange = {
+  /** 文件和定义的名字，同一个发布里不重复。 */
+  id: string;
+  file: string;
+  title: string;
+  kind: 'added' | 'changed' | 'removed';
+  /** 一条一条说成中文，从什么改成什么。 */
+  says: string[];
+  before: string | null;
+  after: string | null;
+  review: ReviewMark | null;
+};
+/** running 正在运行；ready 能启用；in_review 等复核；returned 有退回的，启用不了。 */
+export const RELEASE_STATES = { running: '正在运行', ready: '能启用', in_review: '等复核', returned: '有退回的' } as const;
+export type ReleaseState = keyof typeof RELEASE_STATES;
+export type ReleaseSummary = { id: number; state: ReleaseState; created_by: string | null; reviewed_by: string | null; created_at: string };
+/** 一个活动的人数变化。例子不带客户号，是没过的条件和折算后的实际值。 */
+export type CountChange = { campaign: string; label: string; before: number; after: number; added: number; removed: number; added_examples: string[]; removed_examples: string[] };
+export type ReleaseDetail = ReleaseSummary & {
+  /** 提交时正在运行的是哪个，改动和人数都和它比。命令行存的没有记，是空的。 */
+  against: number | null;
+  changes: ReleaseChange[];
+  /** 没有算过的是空的。 */
+  counts: CountChange[] | null;
+};
+export type Releases = {
+  as_of: string;
+  /** 工作目录里还没有提交的改动，没有的是空的。 */
+  working: ReleaseChange[];
+  releases: ReleaseSummary[];
+};
+/** 提交时检查不过，状态码是 409。at 是条件的位置，例如 when.all[0].is_a；line 说不出来的是空的。 */
+export type RefusedFiles = { error: string; problems: { file: string; line: number | null; at: string; message: string }[] };

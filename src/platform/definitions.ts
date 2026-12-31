@@ -26,7 +26,7 @@ export type Definitions = {
   view: Omit<Ontology, 'release' | 'as_of' | 'classes'> & { classes: Omit<OntologyClass, 'count'>[] };
 };
 
-const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
+const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:dateTime': '日期和时间', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
 
 /** 一条条件用到的类、属性、关系。客群连同它的定义一起算。 */
 export function* termsIn(node: Node): Generator<string> {

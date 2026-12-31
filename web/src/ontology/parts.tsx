@@ -19,6 +19,23 @@ export const Part = ({ title, children }: { title: ReactNode; children: ReactNod
   <section className="mt-7"><h2 className="text-xs font-medium text-muted-foreground">{title}</h2>{children}</section>
 );
 
+/** 打开的那一样叫什么，右边放能对它做的事。 */
+export const Title = ({ action, children }: { action?: ReactNode; children: ReactNode }) => (
+  <div className="flex flex-wrap items-center gap-x-4 gap-y-3"><h1 className="font-heading text-3xl leading-tight font-semibold">{children}</h1>{action && <div className="ml-auto">{action}</div>}</div>
+);
+
+/** 打开的那一样：左边是它自己，右边是旁边要对着看的，没有的就不留。 */
+export const Sheet = ({ title, action, about, children, aside }: { title: ReactNode; action?: ReactNode; about: string | null; children: ReactNode; aside: ReactNode }) => (
+  <div className={`grid animate-in duration-300 fade-in ${aside ? 'xl:min-h-full xl:grid-cols-[minmax(0,1fr)_22rem]' : 'mx-auto max-w-4xl'}`}>
+    <div className="px-6 py-6 md:px-9 md:py-8">
+      <Title action={action}>{title}</Title>
+      {about && <p className="mt-2.5 text-base leading-relaxed text-muted-foreground">{about}</p>}
+      {children}
+    </div>
+    {aside && <aside className="m-3 rounded-3xl bg-background px-6 pt-0 pb-6 max-xl:mt-0 xl:ml-0">{aside}</aside>}
+  </div>
+);
+
 export const Points = ({ children }: { children: ReactNode }) => <ul className="mt-2 flex flex-col gap-2.5 text-sm">{children}</ul>;
 /** 一条条件。children 是它的依据，小一号写在下面。 */
 export const Point = ({ text, children }: { text: string; children?: ReactNode }) => (
@@ -101,6 +118,9 @@ export const Pending = ({ className }: { className: string }) => <div className=
 export const Trouble = ({ children, onRetry }: { children: string; onRetry: () => void }) => (
   <p className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-destructive">{children}<Button variant="outline" size="sm" onClick={onRetry}>重试</Button></p>
 );
+
+/** 点了没有做成，写明原因。几条的一条一行。 */
+export const Failed = ({ children }: { children: string }) => <p role="alert" className="mt-5 rounded-3xl bg-destructive/10 px-5 py-4 text-sm whitespace-pre-line wrap-anywhere text-destructive">{children}</p>;
 
 /** 地址里写的那一样，这个发布里没有：换过发布，或者写错了。 */
 export const Missing = ({ ontology, name }: { ontology: Ontology; name: string }) => (

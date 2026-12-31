@@ -4,8 +4,11 @@
 //   pnpm release:list
 import { parseArgs } from 'node:util';
 import type { Client } from 'pg';
+import { RELEASE_STATES } from '../src/api.ts';
 import { connect } from '../src/db/client.ts';
 import { activate, createRelease, currentRun } from '../src/engine/release.ts';
+import { summaries } from '../src/platform/releases.ts';
+import { Rejected } from '../src/rejected.ts';
 import { RuleProblems } from '../src/rules/load.ts';
 import { datasetAsOf } from '../src/synth/generate.ts';
 
@@ -35,9 +38,10 @@ async function list(client: Client): Promise<void> {
     'SELECT release_id, content_hash, created_by, reviewed_by, created_at FROM app.rule_release ORDER BY release_id',
   );
   const current = await currentRun(client);
+  const states = new Map((await summaries(client)).map((s) => [s.id, RELEASE_STATES[s.state]]));
   console.table(rows.map((r) => ({
     发布号: r.release_id, 内容哈希: r.content_hash.slice(0, 12), 时间: r.created_at.toLocaleString('zh-CN'), 经办: r.created_by, 复核: r.reviewed_by,
-    生效: r.release_id === current?.releaseId ? `基准日 ${current.asOf}` : '',
+    状态: states.get(r.release_id), 生效: r.release_id === current?.releaseId ? `基准日 ${current.asOf}` : '',
   })));
 }
 
@@ -56,8 +60,9 @@ try {
     process.exitCode = 2;
   }
 } catch (e) {
-  if (!(e instanceof RuleProblems)) throw e;
-  console.error(`口径、函数和动作有 ${e.problems.length} 处问题：\n${e.message}`);
+  if (e instanceof RuleProblems) console.error(`口径、函数和动作有 ${e.problems.length} 处问题：\n${e.message}`);
+  else if (e instanceof Rejected) console.error(e.message);
+  else throw e;
   process.exitCode = 1;
 } finally {
   await client.end();

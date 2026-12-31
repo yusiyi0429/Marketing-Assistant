@@ -2,23 +2,14 @@
 // 只认字面：名字是本体里的标签、同义词，或者 extract-aliases.ts 里写着的说法才算对上。对不上的不等于错，要人看。
 import type { ActivityDoc } from '../src/agents/draft-check.ts';
 import type { Judged, TableCandidate } from '../src/extract/candidate.ts';
-import type { DocumentCandidate, DocumentRun, Names } from '../src/extract/documents.ts';
+import { merge, type DocumentCandidate, type DocumentRun, type Merged, type Names } from '../src/extract/documents.ts';
 import type { Semantics } from '../src/semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm, Term } from '../src/semantic/vocabulary.ts';
 import { AFTER, BEFORE } from './extract-aliases.ts';
 
+export { merge };
+
 export type Kind = DocumentCandidate['kind'];
-export type Merged = {
-  kind: Kind;
-  label: string;
-  /** 类的上级，属性和同义词挂在什么上。几遍写得不一样的，多的在前。 */
-  of: string[];
-  definition: string | null;
-  /** 每份文档留一句。doc 是第几份，从 1 数起。 */
-  places: { doc: number; quote: string }[];
-  /** 几遍抽到。 */
-  times: number;
-};
 export type Match = {
   name: string; label: string;
   /** 靠什么对上的：标签或同义词，事先写好的说法，看过结果补的说法。 */
@@ -37,23 +28,6 @@ export type Expected = {
   found: Match['by'] | null;
   times: number;
 };
-
-const most = (values: string[]) => [...Map.groupBy(values, (v) => v)].sort(([, a], [, b]) => b.length - a.length).map(([v]) => v);
-
-export function merge(runs: DocumentRun[]): Merged[] {
-  const all = runs.flatMap((r, run) => (r.candidates ?? []).map((c) => ({ c, run })));
-  // 同一个叫法说的是不同的东西，算两条
-  const keyOf = (c: DocumentCandidate) => (c.kind === 'synonym' ? `${c.kind}:${c.phrase}:${c.of}` : `${c.kind}:${c.label}`);
-  return [...Map.groupBy(all, ({ c }) => keyOf(c)).values()].map((group): Merged => {
-    const { c } = group[0]!;
-    return {
-      kind: c.kind, label: c.kind === 'synonym' ? c.phrase : c.label, definition: c.kind === 'synonym' ? null : c.definition,
-      of: most(group.flatMap(({ c: k }) => (k.kind === 'class' ? k.parent ?? [] : k.of))),
-      places: [...Map.groupBy(group.flatMap(({ c: k }) => k.quotes), (q) => q.doc).values()].map((same) => same[0]!),
-      times: new Set(group.map((g) => g.run)).size,
-    };
-  });
-}
 
 export function scoreDocuments(runs: DocumentRun[], docs: ActivityDoc[], tables: Judged<TableCandidate>[], { vocabulary: { classes, properties, enumValues }, bindings }: Semantics) {
   const terms: Term[] = [...classes.values(), ...properties.values(), ...enumValues];
