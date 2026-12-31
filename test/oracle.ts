@@ -60,7 +60,7 @@ const CAMPAIGNS: Record<string, Expected> = {
   FirstCardOffer: { eligible: `NOT ${holds(cls('CreditCard'))} AND ${payroll}`, ...card },
   CardInstallment: { eligible: `${holds(cls('CreditCard'))} AND ${txn('coalesce(sum(t.amount), 0)', 'card_spend', 30)} >= 5000`, ...card },
   CardReactivation: { eligible: `${holds(cls('CreditCard'))} AND ${txn('count(*)', 'card_spend', 90)} = 0`, ...card },
-  PlatinumUpgrade: { eligible: `${holds(cls('CreditCard'))} AND ${affluent}`, ...card },
+  PlatinumUpgrade: { eligible: `${holds(cls('CreditCard'))} AND NOT ${holds("p.product_name = '信用卡白金卡'")} AND ${affluent}`, ...card },
   FrequentSpenderCashback: { eligible: `${txn('count(*)', 'card_spend', 30)} >= 5`, ...card },
   PayrollBenefits: { eligible: `${payroll} AND ${DAYS_OPEN} >= 365`, ...service },
   WealthCheckup: {

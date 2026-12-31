@@ -88,6 +88,10 @@ function describe(where: Node, record: ClassTerm, codes: EnumTerm[]): { window: 
       // “距到期天数在 0 至 30 天之间”说成“0 至 30 天内到期”
       const [from, to] = n.value as number[];
       modifiers.push(`${from} 至 ${to} 天内${eventOf(n.property)}`);
+    } else if (n.kind === 'exists' && !n.negated && n.link.recordName && name === null) {
+      // “所持产品是信用卡白金卡的持有记录”说成“信用卡白金卡”
+      const { window: when, modifiers: which, name: called } = describe(n.where, n.record, codes);
+      name = n.link.recordName.replace('{}', `${when}${which}${called ?? n.record.label}`);
     } else modifiers.push(n.kind === 'any' ? `（${readback(n, codes)}）` : readback(n, codes));
   }
   return { window, modifiers: modifiers.length > 0 ? `${modifiers.join('且')}的` : '', name };

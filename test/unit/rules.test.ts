@@ -109,7 +109,7 @@ describe('value_from', () => {
 describe('名单的排法、约好了可以放过的策略', () => {
   test.each<Case>([
     ['排法引用的函数没有', LARGE, 'order: {function: demand_deposit_total}', 'order: {function: demand_deposits}',
-      '9 order.function functions/ 里没有 demand_deposits，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts'],
+      '9 order.function functions/ 里没有 demand_deposits，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts、platinum_card_count'],
     ['排法少写了参数', INVITE, 'with: {months: 3}}', 'with: {}}', '9 order.with 缺参数 months（月数）'],
     ['排法的参数名字不对', INVITE, 'with: {months: 3}}', 'with: {days: 3}}', '9 order.with.days average_assets 没有参数 days', '9 order.with 缺参数 months（月数）'],
     ['排法的参数超出范围', INVITE, 'with: {months: 3}}', 'with: {months: 300}}', '9 order.with.months 300 超出了范围，最小是 1，最大是 6'],

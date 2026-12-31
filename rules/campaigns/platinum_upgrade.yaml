@@ -1,6 +1,6 @@
 rule: R-27
 campaign: PlatinumUpgrade
-version: 1
+version: 2
 effective: {from: 2026-12-01, to: 2027-05-31}
 subject: Customer
 when:
@@ -12,4 +12,5 @@ when:
             - {path: ofProduct, is_a: CreditCard}
       quote: "已经持有我行信用卡"
     - {is_a: AffluentCustomer, quote: "最近 3 个完整自然月的月日均资产，平均不低于 50 万元"}
+    - {function: platinum_card_count, op: "=", value: 0, quote: "已经持有白金卡的客户，改为介绍现有权益"}
 source: {doc: campaign_docs/platinum_upgrade.md, section: "二、目标客群"}

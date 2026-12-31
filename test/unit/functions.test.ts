@@ -36,9 +36,9 @@ const connected = (days: number) => ({ link: 'hasContact', where: { all: [{ path
 const phone = (days: number) => ({ link: 'hasContact', where: { all: [{ path: 'channel', op: '=', value: 'phone' }, { path: 'daysSinceContact', op: '<', value: days }] } });
 const spent = (days: number) => ({ link: 'hasTransaction', where: { all: [{ path: 'kind', op: '=', value: 'card_spend' }, { path: 'daysSinceTxn', op: '<', value: days }] } });
 
-describe('现有的六个', () => {
+describe('现有的七个', () => {
   test('定义都通过检查，口径里的汇总全是引用', () => {
-    expect(functions.map((f) => f.rule.function)).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'phone_contacts']);
+    expect(functions.map((f) => f.rule.function)).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'phone_contacts', 'platinum_card_count']);
     expect(problemsOf(files)).toEqual([]);
   });
 
@@ -131,7 +131,7 @@ describe('定义写错一处，引用它的地方不跟着报', () => {
 describe('引用写错一处', () => {
   test.each<Case>([
     ['没有这个函数', WEALTH_POLICY, 'connected_calls', 'sms_contacts',
-      '8  unless.any[0].function  functions/ 里没有 sms_contacts，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts'],
+      '8  unless.any[0].function  functions/ 里没有 sms_contacts，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts、platinum_card_count'],
     ['缺参数', WEALTH_POLICY, ', with: {days: 30}', '', '8  unless.any[0].with  缺参数 days（天数）'],
     ['多了参数', WEALTH_POLICY, '{days: 30}', '{days: 30, channel: sms}', '8  unless.any[0].with.channel  connected_calls 没有参数 channel'],
     ['参数不是整数', WEALTH_POLICY, '{days: 30}', '{days: "30"}', '8  unless.any[0].with.days  "30" 不对，要写整数'],
@@ -181,7 +181,7 @@ describe('存发布时，口径里的汇总只能是引用', () => {
     ['where 里有引文', CALLS.replace('value: phone}', 'value: phone, quote: 电话}'), refused(WRITE_THIS)],
     ['条件换了先后', CALLS.replace(/( +- .*)\n( +- .*)/, '$2\n$1'), refused(LOOK_FIRST)],
     ['参数超出了范围', CALLS.replace('value: 30}', 'value: 400}'), refused(LOOK_FIRST)],
-    ['数的是别的记录', CALLS.replace('hasContact', 'holds').replace(/( +- .*)\n( +- .*)\n( +- .*)/, '        - {path: ofProduct, is_a: Fund}'), refused('functions/ 里没有算这个的，先加一个')],
+    ['数的是别的记录', CALLS.replace('hasContact', 'hasMonthlyAsset').replace(/( +- .*)\n( +- .*)\n( +- .*)/, '        - {path: monthsAgo, op: "<", value: 3}'), refused('functions/ 里没有算这个的，先加一个')],
     ['在里层的“或”里', `- all:\n    - any:\n${CALLS.replaceAll(/^/gm, '        ')}`, refused(WRITE_THIS, 11, 'unless.any[0].all[0].any[0].count')],
   ])('%s', (_what, text, problems) => {
     expect(problemsOf(capped(text))).toEqual(problems);
