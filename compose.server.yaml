@@ -1,0 +1,49 @@
+# 放到服务器上时叠在 compose.yaml 上：加一个 Caddy 管 HTTPS 和整站口令，给每个容器设上限，模型每天有费用上限。
+# 步骤见实施计划第 3.6 节。.env.local 里除了 compose.yaml 要的两行，再写 SITE_ADDRESS、SITE_USER、SITE_PASSWORD_HASH。
+#   docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml up --build --wait
+# 上限照 2 核 4 GB 的主机定的。引擎抢光 CPU 时，同一台机器上别的都会跟着慢
+services:
+  db:
+    cpus: 1
+    mem_limit: 1g
+
+  fuseki:
+    cpus: 0.5
+    mem_limit: 1g # 提交发布时会临时多起一个
+
+  ontop:
+    cpus: 1
+    mem_limit: 1536m # 同上
+
+  app:
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      LLM_DAILY_USD: ${LLM_DAILY_USD:-1}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    init: true
+    cpus: 0.5 # 核对口令是故意算得慢的，有人一直试也占不满
+    mem_limit: 128m
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?.env.local 里要有 SITE_ADDRESS，对外的域名}
+      SITE_USER: ${SITE_USER:?.env.local 里要有 SITE_USER}
+      SITE_PASSWORD_HASH: ${SITE_PASSWORD_HASH:?.env.local 里要有 SITE_PASSWORD_HASH，两边加单引号}
+    ports:
+      - 80:80
+      - 443:443
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # 证书
+      - caddy-config:/config
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2019/config/]
+      interval: 1m
+      start_period: 1m
+      start_interval: 1s
+
+volumes:
+  caddy-data:
+  caddy-config:
