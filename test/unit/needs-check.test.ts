@@ -25,8 +25,8 @@ describe('客户经理说过的，都放行', () => {
   test.each(['能接受大一点的波动', '他说亏了自己认', '风险大点没关系', '他敢冒点险', '跌一点无所谓', '想搏一搏'])(
     '较大的波动：%s', (heard) => expect(check(heard, { fluctuation: 'large' })).toEqual([]));
 
-  // 说法列不完，拦错了会把有风险的列给怕亏的客户
-  test.each(['一点都不能亏', '本儿不能动', '老人家求个安心', '睡得着觉的那种'])(
+  // 说法列不完，拦错了会把有风险的列给怕亏的客户：话里有一点看不懂的，就放行
+  test.each(['一点都不能亏', '本儿不能动', '老人家求个安心', '睡得着觉的那种', '有 5 万，半年内要用，别的不求', '客户说要踏实的', '钱不多，5 万，稳健一点', '他有 5 万，亏不起'])(
     '不能亏、小幅，不看字眼：%s', (heard) => expect([check(heard, { fluctuation: 'none' }), check(heard, { fluctuation: 'small' })]).toEqual([[], []]));
 
   test('前面几轮说的也算；和已经填好的一样，不用再说一遍', () => {
@@ -52,6 +52,11 @@ describe('没有说过的，指出来', () => {
     ['手上有 5 万，有没有一年期的', { amount: 50_000, needed_in: '1y', fluctuation: 'large' }, ['needed_in', 'fluctuation']],
     ['他的风险测评过期了吗', { fluctuation: 'large' }, ['fluctuation']],
     ['稳健理财 30 天怎么样', { fluctuation: 'large', needed_in: '30d' }, ['needed_in', 'fluctuation']],
+    // 每一句都看得懂，说的都是钱、时间和产品
+    ['客户有 5 万，半年内要用，问稳健理财 180 天行不行。', { amount: 50_000, needed_in: '6m', fluctuation: 'none' }, ['fluctuation']],
+    ['客户手上有五万，问能买什么。', { amount: 50_000, fluctuation: 'small' }, ['fluctuation']],
+    ['客户 26 天后有 13 万到手，三个月以后要用，能买哪几款？', { fluctuation: 'none' }, ['fluctuation']],
+    ['大额存单行不行？', { fluctuation: 'none' }, ['fluctuation']],
   ])('%s %j', (heard, filled, expected) => expect(check(heard, filled)).toEqual(expected));
 
   test('参数不成样子的不管，留给工具去拒绝', () => {
