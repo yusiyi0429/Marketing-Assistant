@@ -20,3 +20,15 @@ export function expectSameCustomers(actual: string[], expected: string[], what =
   expect({ 人数: a.size, 多圈: extra.length, 漏圈: missing.length, 例子: [...extra.slice(0, 5), ...missing.slice(0, 5)] }, what)
     .toEqual({ 人数: b.size, 多圈: 0, 漏圈: 0, 例子: [] });
 }
+
+/** 从活动文档采纳的，库里还没有数据：产品目录里没有这样归类的，客户的下级没有写判定条件，别的没有绑定。按名字排好。 */
+export const NAMED_ONLY = {
+  products: [
+    'BondFund', 'CashManagementProduct', 'CoBrandedCreditCard', 'FixedIncomePlusProduct', 'GoldCreditCard', 'HybridFund',
+    'MoneyMarketFund', 'NegotiableCertificateOfDeposit', 'PensionTargetFund', 'PensionWealthProduct', 'PlatinumCreditCard', 'StandardCreditCard',
+  ],
+  others: [
+    'BillInstallment', 'CardSpendingCredit', 'CreditCardHolder', 'DemandDepositCustomer', 'DormantCustomer', 'FundAIP', 'FundCustomer', 'HighFrequencySpender',
+    'InstantDiscount', 'NearRetirementCustomer', 'NewCustomer', 'PersonalPensionAccount', 'SeniorCustomer', 'WealthProductMaturityCustomer', 'YoungCustomer',
+  ],
+};

@@ -12,13 +12,13 @@ import { scripted } from '../../src/llm/scripted.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { readSemantics, readTree, stockedIn } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const sources = readTree('rules', 'functions');
 const rules = parseRules(sources);
 const { campaigns } = generate(compileRules(rules, semantics), semantics.vocabulary.enumValues, '2026-12-28');
-const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns, functions: rules.functions };
+const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, stocked: stockedIn(semantics), rules, campaigns, functions: rules.functions };
 
 const docOf = (name: string): ActivityDoc => ({ path: `campaign_docs/${name}.md`, text: readTree('campaign_docs')[`campaign_docs/${name}.md`]! });
 const exampleOf = (name: string) => JSON.parse(readFileSync(join(PROMPTS_DIR, 'draft', `${name}.json`), 'utf8')) as Draft;
@@ -34,7 +34,7 @@ function changed(change: (draft: Draft) => void): string {
 const GOOD = changed(() => {});
 
 describe('提示词', () => {
-  const prompt = systemPrompt(semantics, rules);
+  const prompt = systemPrompt(base);
 
   test('整份提示词和存着的一样：本体里加的东西没有混进来。确实要改的，用 vitest -u 更新，再重跑起草回归', () => expect(prompt).toMatchFileSnapshot('../fixtures/draft-prompt.md'));
 
@@ -53,6 +53,12 @@ describe('提示词', () => {
     // 模型不知道有函数：策略和客群里的汇总照展开的写，它写的由程序换成引用
     expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"connected","op":"=","value":true},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
     for (const { rule } of rules.functions) expect(prompt).not.toContain(rule.function);
+  });
+
+  test('只有名称、一款产品也没有的产品类不列', () => {
+    expect(semantics.vocabulary.classes.has('MoneyMarketFund')).toBe(true);
+    expect(prompt).toContain('- Fund 基金');
+    expect(prompt).not.toContain('MoneyMarketFund');
   });
 
   test('除了两个示例，别的活动的答案不在里面', () => {

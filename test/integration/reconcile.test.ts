@@ -17,7 +17,7 @@ import { loadVocabulary } from '../../src/semantic/vocabulary.ts';
 import { select } from '../../src/sparql.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { judgeProducts, offeredWith, type Asked } from '../oracle.ts';
-import { expectSameCustomers, inParallel } from './helpers.ts';
+import { expectSameCustomers, inParallel, NAMED_ONLY } from './helpers.ts';
 
 let db: Client;
 let asOf: string;
@@ -46,6 +46,7 @@ const PRODUCT_CLASSES: Record<string, string> = {
   WealthProduct: product('WealthProduct'),
   Fund: product('Fund'),
   CreditCard: product('CreditCard'),
+  ...Object.fromEntries(NAMED_ONLY.products.map((name) => [name, product(name)])),
 };
 
 const CLASSES: Record<string, string> = {

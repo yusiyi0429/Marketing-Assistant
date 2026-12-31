@@ -13,6 +13,12 @@ function* classesIn(part: unknown, path: Path = []): Generator<{ path: Path; nam
   for (const [key, inner] of Array.isArray(part) ? part.entries() : Object.entries(part)) yield* classesIn(inner, [...path, key]);
 }
 
+/** 数据里有的产品类，连同它们的上级。只有名称、一款产品也没有的不在里面。 */
+export async function stockedClasses(client: Client, { vocabulary: { classes } }: Pick<Semantics, 'vocabulary'>): Promise<Set<string>> {
+  const { rows } = await client.query<{ name: string }>('SELECT DISTINCT product_class AS name FROM product');
+  return new Set(rows.flatMap((r) => classes.get(r.name)!.ancestors));
+}
+
 /** 类名取自数据列的（现在只有 product.product_class），这一列里它自己和下级一个都没有，就是一处问题。口径要先编译通过。 */
 export async function absentClasses(client: Client, rules: RuleSet, files: Files, { bindings, vocabulary: { classes } }: Pick<Semantics, 'bindings' | 'vocabulary'>): Promise<Problem[]> {
   const problems: Problem[] = [];

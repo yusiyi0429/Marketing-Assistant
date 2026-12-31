@@ -13,8 +13,10 @@ import { parseRules } from '../../src/rules/load.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 type Files = Record<string, string>;
-const files = readTree('ontology', 'functions', 'rules', 'actions');
 const [BANK, MAPPING] = ['ontology/bank.ttl', 'ontology/mapping.ttl'];
+const tree = readTree('ontology', 'functions', 'rules', 'actions');
+/** 从文档采纳来的，上面都写着出处。它们会越来越多，先去掉，加在哪里才不跟着变。 */
+const files: Files = { ...tree, [BANK]: tree[BANK]!.replace(/(?:^# campaign_docs\/.*\n)+:[^]*? \.\n/gm, '') };
 
 const fromTables = (own: object) =>
   ({ source: 'tables', id: JSON.stringify(own), name: '', data: { count: 1, unit: '行' }, definition: '', ontology: null, rules: { status: 'usable' }, toTable: null, ...own }) as unknown as CandidateRecord;

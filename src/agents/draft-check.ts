@@ -34,6 +34,8 @@ export type Base = {
   releaseId: number;
   asOf: string;
   semantics: Semantics;
+  /** 数据里有的产品类，见 src/quality/products.ts。 */
+  stocked: Set<string>;
   rules: RuleSet;
   campaigns: ManifestCampaign[];
   /** 工作目录里的函数：草稿要放进工作目录，引用得对着那里的写。 */

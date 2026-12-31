@@ -16,8 +16,8 @@ export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 
     // 结果里有整存整取，回复就可以说定期存款；反过来不行
     products: under('Product').map((c) => ({ words: wordsOf(c.name), covers: c.descendants.flatMap(wordsOf), disclosure: c.disclosure })),
     goods,
-    // “定期存款即将到期的客户”是大白话，不是名字
-    segments: under('Customer').flatMap((c) => wordsOf(c.name)).filter((name) => !name.includes('的客户')),
+    // 有口径文件的才是客群，“新客户”“年轻客户”这样只有名称的类照样可以说。“定期存款即将到期的客户”是大白话，不是名字
+    segments: under('Customer').filter((c) => c.definedIn !== null).flatMap((c) => wordsOf(c.name)).filter((name) => !name.includes('的客户')),
   };
 }
 

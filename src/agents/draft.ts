@@ -8,6 +8,7 @@ import { previewDraft, type Preview } from '../engine/preview.ts';
 import { devStack } from '../engine/processes.ts';
 import { activeRun, releasedFiles, workingFunctions } from '../engine/release.ts';
 import type { Llm, Usage } from '../llm/client.ts';
+import { stockedClasses } from '../quality/products.ts';
 import { parseRules } from '../rules/load.ts';
 import { loadSemantics } from '../semantic/semantics.ts';
 import { checkDraft, type ActivityDoc, type Base, type Outcome } from './draft-check.ts';
@@ -35,7 +36,7 @@ export async function loadBase(client: Client, stack = devStack): Promise<Base> 
   try {
     const { releaseId, asOf, campaigns } = await activeRun(client, stack);
     const [rules, semantics] = [parseRules(await releasedFiles(client)), await loadSemantics(stack.fuseki.endpoint)];
-    return { releaseId, asOf, campaigns, rules, semantics, functions: workingFunctions() };
+    return { releaseId, asOf, campaigns, rules, semantics, stocked: await stockedClasses(client, semantics), functions: workingFunctions() };
   } finally {
     await client.query('COMMIT');
   }
@@ -44,7 +45,7 @@ export async function loadBase(client: Client, stack = devStack): Promise<Base> 
 /** 第 1 到第 3 步。 */
 export async function draftRule(llm: Llm, model: string, doc: ActivityDoc, base: Base): Promise<DraftRun> {
   const messages: ChatCompletionMessageParam[] = [
-    { role: 'system', content: systemPrompt(base.semantics, base.rules) },
+    { role: 'system', content: systemPrompt(base) },
     { role: 'user', content: doc.text },
   ];
   const attempts: Attempt[] = [];

@@ -1,6 +1,6 @@
 // 搜索：名称、别的说法、代码里的名字、枚举的取值，都找得到。
 import type { Ontology } from '../../../src/api.ts';
-import { itemAt, nameOf, SUBJECT, termAt } from './places.ts';
+import { isSegment, itemAt, nameOf, termAt } from './places.ts';
 
 /** words 是名称以外也能搜到它的说法。 */
 export type Entry = { label: string; kind: string; name: string; href: string; words: string[] };
@@ -9,7 +9,7 @@ export type Hit = Entry & { /** 不是靠名称搜到的，写明是哪个说法
 export function entriesOf({ classes, properties, relations, functions, policies, campaigns, actions }: Ontology): Entry[] {
   const labelOf = (cls: string) => classes.find((c) => c.name === cls)?.label ?? cls;
   return [
-    ...classes.map(({ name, label, synonyms, parent }) => ({ name, label, kind: parent === SUBJECT ? '客群' : '类', href: termAt(name), words: synonyms })),
+    ...classes.map((c) => ({ name: c.name, label: c.label, kind: isSegment(c) ? '客群' : '类', href: termAt(c.name), words: c.synonyms })),
     ...properties.map(({ name, label, synonyms, of }) => ({ name, label, kind: `${labelOf(of)}的属性`, href: termAt(name), words: synonyms })),
     ...properties.flatMap((p) => p.values.map(({ code, label }) => ({ name: code, label, kind: `${p.label}的取值`, href: termAt(p.name), words: [] }))),
     ...relations.map(({ name, label, synonyms, of }) => ({ name, label, kind: `${labelOf(of)}的关系`, href: termAt(name), words: synonyms })),
