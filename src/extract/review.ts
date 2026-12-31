@@ -3,17 +3,19 @@ import { escapeIdentifier, type Client, type Pool } from 'pg';
 import type { Adoption, AdoptionPreview, CandidateSource, Disposal, Extracted, ReviewedCandidate, WritePlan, WrittenFiles } from '../api.ts';
 import { ROOT } from '../config.ts';
 import { devStack } from '../engine/processes.ts';
-import { currentRun, workingDocs, workingFiles, type Files } from '../engine/release.ts';
+import { workingDocs, workingFiles, type Files } from '../engine/release.ts';
 import { Rejected } from '../rejected.ts';
 import type { Derivation } from '../semantic/vocabulary.ts';
 import { flawOfName, flawsOfFunction, functionOf, kindOf, namesIn, obstacle, phraseOf, type Choice } from './adopt.ts';
 import type { CandidateRecord } from './candidate.ts';
+import { markWritten, pendingOf, storedChanges } from './changes.ts';
+import { deskOn } from './desk.ts';
 import { extract } from './extract.ts';
 import { BANK, lineage, MAPPING, readMaps, readStatements, type Statement, type TableMap } from './ontology-text.ts';
 import { fromExtraction } from './records.ts';
 import { dataOf, rulesOf, sourceOf } from './report.ts';
-import { decide, LOCK, saveCandidates, storedCandidates, type Stored } from './store.ts';
-import { linesFor, prepare, replaceFiles, stateOf } from './write.ts';
+import { decide, saveCandidates, storedCandidates, type Stored } from './store.ts';
+import { linesFor, prepare, replaceFiles, stateOf, type Prepared } from './write.ts';
 
 type Term = Extracted['terms'][number] & Pick<Statement, 'synonyms' | 'parent'>;
 /** 判断一条候选要看的：工作目录里的文件，库里的候选。 */
@@ -132,40 +134,7 @@ function against(c: CandidateRecord, adoption: Adoption, known: Known, taken: Se
 
 /** root 是写进哪个工作目录，测试时换成临时的。 */
 export function reviews(pool: Pool, stack = devStack, root = ROOT) {
-  const readOnly = stack.checker.keeper === undefined ? null : '在容器里运行，文件在镜像里，写了也留不住。到本机的工作目录里做';
-
-  async function connected<T>(work: (client: Client) => Promise<T>): Promise<T> {
-    const client = await pool.connect();
-    try {
-      return await work(client);
-    } finally {
-      client.release();
-    }
-  }
-  /** 处置和写文件，一次只做一件。 */
-  const alone = <T>(operatorId: string, work: (client: Client) => Promise<T>): Promise<T> => connected(async (client) => {
-    if (readOnly !== null) throw new Rejected(409, readOnly);
-    await client.query('BEGIN');
-    try {
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [LOCK]);
-      await assertOperator(client, operatorId);
-      const result = await work(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    }
-  });
-  async function assertOperator(client: Client, operatorId: string): Promise<void> {
-    const { rowCount } = await client.query('SELECT FROM app.operator WHERE operator_id = $1', [operatorId]);
-    if (rowCount === 0) throw new Rejected(400, '没有这个工号，请重新签入');
-  }
-  async function running(client: Client) {
-    const run = await currentRun(client);
-    if (!run) throw new Rejected(409, '还没有生效的发布，先执行 pnpm stack:up');
-    return run;
-  }
+  const { readOnly, connected, alone, assertOperator, running } = deskOn(pool, stack);
 
   async function load(client: Client): Promise<Known> {
     const [files, rows] = [workingFiles(root), await storedCandidates(client)];
@@ -191,10 +160,11 @@ export function reviews(pool: Pool, stack = devStack, root = ROOT) {
 
   const waitingIn = (rows: Stored[]): Choice[] =>
     rows.flatMap(({ id, content, disposal, written }) => (written || disposal === null || disposal.status === 'rejected' ? [] : [{ id, content, disposal }]));
-  async function choices(client: Client): Promise<Choice[]> {
-    const found = waitingIn(await storedCandidates(client));
-    if (found.length === 0) throw new Rejected(409, '没有要写的，先采纳或者合并');
-    return found;
+  /** 照等着写的候选和改动算一份计划。 */
+  async function prepared(client: Client): Promise<Prepared> {
+    const [choices, changes] = [waitingIn(await storedCandidates(client)), await storedChanges(client)];
+    if (choices.length + changes.length === 0) throw new Rejected(409, '没有要写的，先采纳候选，或者改一条定义');
+    return prepare(stack, root, choices, changes, (await running(client)).asOf);
   }
 
   const list = (): Promise<Extracted> => connected(async (client) => {
@@ -206,7 +176,8 @@ export function reviews(pool: Pool, stack = devStack, root = ROOT) {
     };
     return {
       release: releaseId, extracted_at: { tables: latest('tables'), rules: latest('rules'), documents: latest('documents') },
-      candidates: known.rows.map((row) => review(row, known)), terms: known.terms.map(({ name, label, kind }) => ({ name, label, kind })), read_only: readOnly,
+      candidates: known.rows.map((row) => review(row, known)), terms: known.terms.map(({ name, label, kind }) => ({ name, label, kind })),
+      changes: (await storedChanges(client)).map((c) => pendingOf(c, known.files)), read_only: readOnly,
     };
   });
 
@@ -272,15 +243,16 @@ export function reviews(pool: Pool, stack = devStack, root = ROOT) {
       return list();
     },
 
-    plan: (operatorId: string): Promise<WritePlan> => alone(operatorId, async (client) =>
-      (await prepare(stack, root, await choices(client), (await running(client)).asOf)).plan),
+    plan: (operatorId: string): Promise<WritePlan> => alone(operatorId, async (client) => (await prepared(client)).plan),
 
     /** 照看过的那份计划写。重新算一遍，和看过的不一样就不写。 */
     write: (operatorId: string, token: string): Promise<WrittenFiles> => alone(operatorId, async (client) => {
-      const { plan, changed, basis } = await prepare(stack, root, await choices(client), (await running(client)).asOf);
+      const { plan, changed, basis } = await prepared(client);
       if (plan.token !== token) throw new Rejected(409, '看过以后，文件或者处置又变了，没有写。重新看一遍');
       if (plan.problems.length > 0) throw new Rejected(409, `核对没有通过，没有写：\n${plan.problems.join('\n')}`);
+      if (plan.files.length === 0) throw new Rejected(409, '没有能写的，原文都变过了，要重新改');
       await client.query('UPDATE app.candidate SET written_at = now() WHERE candidate_id = ANY($1)', [plan.ids]);
+      await markWritten(client, plan.changes);
       if (stateOf(root) !== basis) throw new Rejected(409, '核对的时候文件又变了，没有写。重新看一遍');
       replaceFiles(root, changed);
       return { files: Object.keys(changed) };

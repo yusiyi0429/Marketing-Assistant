@@ -1,10 +1,11 @@
 // 本体页：左边是图，右边是打开的那一样。窄的时候先看图，再窄就先看列表，打开了换成详情。
 import { useSyncExternalStore } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import type { Ontology, OntologyClass } from '../../../src/api.ts';
+import type { Ontology, OntologyClass, Operator } from '../../../src/api.ts';
 import { Button } from '#ui/button';
 import { Card } from '#ui/card';
 import { Details, termOf, type Term } from './Details.tsx';
+import { Editing } from './Editing.tsx';
 import { Graph, type Lit } from './Graph.tsx';
 import { count, FOCUS, Missing, useTitle } from './parts.tsx';
 import { SUBJECT, termAt } from './places.ts';
@@ -29,9 +30,11 @@ function litBy(open: Term | null): Lit {
   }
 }
 
-export function OntologyPage({ ontology, name }: { ontology: Ontology; name: string | null }) {
+/** editor 是签入的人，正在改打开的这一样；只是看的是空的。 */
+export function OntologyPage({ ontology, name, editor }: { ontology: Ontology; name: string | null; editor: Operator | null }) {
   const two = useSyncExternalStore(onTwo, () => TWO.matches);
-  const picked = termOf(ontology, name);
+  const valued = ontology.properties.find((p) => p.values.some((v) => v.name === name)); // 取值没有自己的一页，看的是它的属性
+  const picked = termOf(ontology, valued?.name ?? name);
   const open = picked ?? (two && name === null ? termOf(ontology, SUBJECT) : null); // 宽屏右边不空着，先放客户
   useTitle(picked?.term.label ?? null);
   return (
@@ -44,9 +47,9 @@ export function OntologyPage({ ontology, name }: { ontology: Ontology; name: str
         </section>
       )}
       {(two || name !== null) && (
-        <Card key={open?.term.name ?? name} className="mx-auto block min-h-0 w-full max-w-3xl overflow-y-auto px-6 py-6 shadow-xl shadow-shade/5 md:px-7 md:py-7">
-          {!two && <Button variant="ghost" size="sm" className="mb-3 -ml-2" nativeButton={false} render={<a href="#/" />}><ArrowLeft data-icon="inline-start" />全部</Button>}
-          <div className="animate-in duration-300 fade-in slide-in-from-bottom-1">{open ? <Details ontology={ontology} open={open} /> : <Missing ontology={ontology} name={name!} />}</div>
+        <Card key={editor ? `${name}/edit` : open?.term.name ?? name} className="mx-auto block min-h-0 w-full max-w-3xl overflow-y-auto px-6 py-6 shadow-xl shadow-shade/5 md:px-7 md:py-7">
+          {!two && !editor && <Button variant="ghost" size="sm" className="mb-3 -ml-2" nativeButton={false} render={<a href="#/" />}><ArrowLeft data-icon="inline-start" />全部</Button>}
+          <div className="animate-in duration-300 fade-in slide-in-from-bottom-1">{editor && picked ? <Editing target={name!} operator={editor} back={termAt(picked.term.name)} /> : open ? <Details ontology={ontology} open={open} /> : <Missing ontology={ontology} name={name!} />}</div>
         </Card>
       )}
     </main>

@@ -196,7 +196,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       })),
       properties: inOrder(own.filter((p) => p.kind === 'data').map((p) => ({
         ...common(p), of: p.domain!, type: TYPE_WORDS[p.range ?? 'xsd:string']!, unit: p.unit, limits: limitsOf(p), source: sourceOf(p),
-        values: inOrder(enumValues.filter((e) => e.property === p.name)).map(({ code, label, comment }) => ({ code, label, comment })),
+        values: inOrder(enumValues.filter((e) => e.property === p.name)).map(({ name, code, label, comment }) => ({ name, code, label, comment })),
         derivedFrom: p.derived?.from ?? null,
       }))),
       // appliesTo 和 notAlongside 没有写指向哪个类：它们指向活动类本身，不是某个活动

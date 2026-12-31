@@ -312,7 +312,7 @@ export type OntologyProperty = Term & {
   /** 必填、取值范围。 */
   limits: string[];
   /** 枚举的取值，code 是数据里存的。 */
-  values: { code: string; label: string; comment: string | null }[];
+  values: { name: string; code: string; label: string; comment: string | null }[];
   /** 从哪个属性换算来的，没有换算的是空的。 */
   derivedFrom: string | null;
 };
@@ -430,12 +430,19 @@ export type Extracted = {
   candidates: ReviewedCandidate[];
   /** 可以选作上级、属于、合并到哪一条的。 */
   terms: { name: string; label: string; kind: 'class' | 'property' | 'relation' }[];
+  /** 在页面上改了定义，等着和候选一起写的。 */
+  changes: PendingChange[];
   /** 这里能不能写文件。容器里不能，写明原因。 */
   read_only: string | null;
 };
-/** 写进文件之前先看的：每个文件加哪几行、换掉哪几行。ids 是这一次要写的候选。 */
+/** 写进文件之前先看的：每个文件加哪几行、换掉哪几行。ids 是这一次要写的候选，changes 是要写的改动。 */
 export type WritePlan = {
   ids: string[];
+  changes: string[];
+  /** 原文后来又变了的改动，这一次不写，要重新改。 */
+  skipped: string[];
+  /** 查询会变的活动，圈到的人可能会变。 */
+  affected: string[];
   files: { file: string; hunks: { line: number; removed: string[]; added: string[] }[] }[];
   /** 核对出来的问题，有就写不了。 */
   problems: string[];
@@ -448,6 +455,41 @@ export type WritePlan = {
 export type AdoptionPreview = { refused: string | null; files: WritePlan['files'] };
 /** 写了哪几个文件。 */
 export type WrittenFiles = { files: string[] };
+
+// ---------- 在页面上改定义，见实施计划第 16 节的 M7 ----------
+
+/** 填表能改的几项。没有的那一项就是不能改：取值没有单位，客群不能换上级，没有写在 shapes.ttl 里的没有限制。 */
+export type TermFields = {
+  label: string;
+  synonyms: string[];
+  comment: string | null;
+  unit?: string | null;
+  /** 类的直接上级。 */
+  parent?: string | null;
+  /** 日期怎么换算。 */
+  derivation?: keyof typeof DERIVATION_WORDS;
+  /** range 是空的就不是数字，没有大小可限。 */
+  limits?: { required: boolean; range: { min: number | null; max: number | null } | null };
+};
+export const DERIVATION_WORDS = { yearsSince: '过了几周年', monthsSince: '过了几个整月', daysSince: '过了几天', daysUntil: '还有几天' } as const;
+/** 填好的表，或者整份原文。 */
+export type NewDefinition = { fields: TermFields } | { text: string };
+/** 改了还没有写进文件的。target 是英文名，或者函数、客群的文件；name 都是英文名；stale 是原文后来又变了，写不进去，要重新改。 */
+export type PendingChange = { target: string; name: string; title: string; by: string; at: string; stale: boolean };
+/** 打开一条来改。definition 是工作目录里现在的样子，存着待写的就是待写的样子。 */
+export type Editable = {
+  target: string;
+  title: string;
+  definition: NewDefinition;
+  /** 可以选作上级的类，不能换上级的是空的。 */
+  parents: { name: string; label: string }[];
+  /** 从正在运行的发布到工作目录，这一条哪里不一样。 */
+  drift: WritePlan['files'];
+  change: PendingChange | null;
+  read_only: string | null;
+};
+/** 这样改会动哪几行。refused 是为什么存不了，能存的是空的；problems 里也有别的文件的，要一起改好才写得进去。 */
+export type CheckedDefinition = { refused: string | null; files: WritePlan['files']; problems: RefusedFiles['problems'] };
 
 // ---------- 发布页 ----------
 

@@ -54,7 +54,7 @@
 - 客户来问在 src/inquiry/：fit.ts 判断一款产品能不能卖、合不合需要，products.ts 从库里取，shelf.ts 挂上正在做的活动。三样需要存在 app.session.needs，页面和助手填的是同一份
 - 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。客户来问的中间那一栏是 Inquiry.tsx、Needs.tsx、Products.tsx。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - 本体平台有四页：抽取、本体、函数和动作、发布。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
-- 采纳候选、写进文件在 src/extract/：review.ts 管处置，adopt.ts 拼出改完的文件，write.ts 核对过才写。发布的提交、复核、启用在 src/platform/releases.ts。管本体的人在 app.operator，和客户经理是两份名单
+- 采纳候选、改定义、写进文件在 src/extract/：review.ts 管处置，adopt.ts 拼出改完的文件，changes.ts 管在页面上改的定义（存在 app.change），edit-text.ts 只换一句里要改的地方，write.ts 核对过才写。发布的提交、复核、启用在 src/platform/releases.ts。管本体的人在 app.operator，和客户经理是两份名单
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
 
@@ -65,7 +65,7 @@
 - 业务数据只能经动作改。助手只能提议，客户经理确认了才写
 - 只用合成数据。DEEPSEEK_API_KEY 只从 .env.local 读，不打印、不提交
 - docs/spike/ 是实验证据，不改
-- 起草的口径只写到 build/，放进 rules/ 由人来做。抽取的候选，人逐条采纳、看过要写的行、点了“写进文件”，程序才写 ontology/、functions/、rules/（用户 2026-12-31 定的）。只加不改，例外只有提成函数时口径换成引用。不提交 git，生效还要走发布
+- 起草的口径只写到 build/，放进 rules/ 由人来做。抽取的候选，人逐条采纳、看过要写的行、点了“写进文件”，程序才写 ontology/、functions/、rules/（用户 2026-12-31 定的）。采纳只加不改，例外只有提成函数时口径换成引用；在页面上改定义，程序可以改已有的那一句，或者函数、客群的整个文件，同样是人看过、点了才写。策略、活动口径和动作只能改文件。不提交 git，生效还要走发布
 - 真人的名字只加进开发库的 app.operator，不写进仓库
 - 改了 prompts/draft/，先用 `pnpm eval:draft` 重跑一遍再说好坏，数字记进实施计划第 20 节
 - 给客户经理看的文字都要先过出口检查（src/agents/exit-check.ts）。改了检查规则，拿 app.message.drafts 里存着的稿子重放一遍，看有没有多拦或漏拦
