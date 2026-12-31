@@ -8,6 +8,7 @@ import type { RuleSet } from '../rules/load.ts';
 import { boundNames, hasData } from '../semantic/bindings.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm, Term, Vocabulary } from '../semantic/vocabulary.ts';
+import type { Base } from './draft-check.ts';
 import { fill, readPrompt } from './template.ts';
 
 /** 做示例的两个活动，写的是文档的文件名。答案就在提示词里，评测时不计分。 */
@@ -17,9 +18,9 @@ const read = (name: string) => readPrompt(join('draft', name));
 
 export const retryPrompt = (problems: string[]): string => fill(read('retry.md'), { problems: problems.join('\n') });
 
-export function systemPrompt(semantics: Semantics, rules: RuleSet): string {
+export function systemPrompt({ semantics, rules, stocked }: Pick<Base, 'semantics' | 'rules' | 'stocked'>): string {
   return fill(read('system.md'), {
-    vocabulary: describeVocabulary(semantics, rules), policies: describePolicies(semantics, rules),
+    vocabulary: describeVocabulary(semantics, rules, stocked), policies: describePolicies(semantics, rules),
     examples: EXAMPLES.map((name) =>
       `### ${name}\n\n活动文档：\n\n${quoteBlock(readFileSync(join(ROOT, 'campaign_docs', `${name}.md`), 'utf8'))}\n\n输出：\n\n\`\`\`json\n${read(`${name}.json`)}\`\`\``).join('\n\n'),
   });
@@ -35,7 +36,7 @@ const item = (term: Term, ...details: (string | null)[]) => {
   return `- ${named(term)}${said.length === 0 ? '' : `：${said.join('。')}`}`;
 };
 
-function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, rules: RuleSet): string {
+function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, rules: RuleSet, stocked: Set<string>): string {
   const { classes, properties, enumValues } = vocabulary;
   const bound = boundNames(bindings);
 
@@ -54,7 +55,8 @@ function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, ru
 
   return [
     ...records.map((c) => `### ${named(c)}的属性\n\n${own(c.name).map(describe).join('\n')}`),
-    `### 产品类\n\n${tree(vocabulary, 'Product')}`,
+    // 只有名称的产品类不告诉模型：写进口径，一个人也圈不到
+    `### 产品类\n\n${tree(vocabulary, 'Product', (name) => stocked.has(name))}`,
     `### 具名客群\n\n${rules.segments.map((f) => item(classes.get(f.rule.segment)!, `定义是 ${JSON.stringify(f.rule.when)}`)).join('\n')}`,
     `### 活动类\n\n${tree(vocabulary, 'Campaign')}`,
   ].join('\n\n');
@@ -66,11 +68,11 @@ const describePolicies = ({ vocabulary, policies }: Semantics, rules: RuleSet): 
     return `- ${p.label}：挂在 ${p.appliesTo}（${vocabulary.classes.get(p.appliesTo)!.label}）上，对它和下级类的活动生效。排除 ${JSON.stringify(unless)}`;
   }).join('\n');
 
-/** 一个类的全部下级，每低一级缩进一层。 */
-function tree({ classes }: Vocabulary, root: string): string {
+/** 一个类的全部下级，每低一级缩进一层。wanted 是要列哪些。 */
+function tree({ classes }: Vocabulary, root: string, wanted = (_name: string) => true): string {
   const depth = (name: string) => classes.get(name)!.ancestors.length;
   const path = (c: ClassTerm) => c.ancestors.toSorted((a, b) => depth(a) - depth(b)).join('/');
-  return classes.get(root)!.descendants.filter((name) => name !== root).map((name) => classes.get(name)!)
+  return classes.get(root)!.descendants.filter((name) => name !== root && wanted(name)).map((name) => classes.get(name)!)
     .sort((a, b) => (path(a) < path(b) ? -1 : 1))
     .map((c) => `${'  '.repeat(depth(c.name) - depth(root) - 1)}${item(c)}`).join('\n');
 }

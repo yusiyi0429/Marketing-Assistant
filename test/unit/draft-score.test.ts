@@ -11,7 +11,7 @@ import { PROMPTS_DIR } from '../../src/config.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import { readSemantics, readTree } from '../fixtures.ts';
+import { readSemantics, readTree, stockedIn } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const facts = semantics.campaigns.find((c) => c.name === 'PensionWeek')!;
@@ -98,7 +98,7 @@ describe('藏在注意事项里的要求', () => {
 describe('专门写的文档', () => {
   const rules = parseRules(readTree('rules', 'functions'));
   const { campaigns } = generate(compileRules(rules, semantics), semantics.vocabulary.enumValues, '2026-12-28');
-  const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, rules, campaigns, functions: rules.functions };
+  const base: Base = { releaseId: 1, asOf: '2026-12-28', semantics, stocked: stockedIn(semantics), rules, campaigns, functions: rules.functions };
   const docs = hiddenDocs();
 
   test.each(docs)('$name：答案通得过检查，活动事实和文档一致，注意事项里藏着一条', ({ name, doc, answer, careless }) => {

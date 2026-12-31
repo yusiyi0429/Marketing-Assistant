@@ -2,7 +2,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import type { Ontology } from '../../../src/api.ts';
-import { HEAD, layoutOf } from './layout.ts';
+import { HEAD, layoutOf, NAMED } from './layout.ts';
 import { count, FOCUS } from './parts.tsx';
 import { SUBJECT, termAt } from './places.ts';
 
@@ -58,6 +58,8 @@ export function Graph({ ontology, lit, className }: { ontology: Ontology; lit: L
             <><span className="font-heading text-xl font-semibold">{classOf(layout.subject.name).label}</span><span className="text-xs opacity-65">{count(classOf(layout.subject.name).count)}</span></>)}
           {layout.segments.map((p) => node(p.name, `${PILL_LOOK} border border-dashed border-foreground/30 bg-background`, { left: p.x, top: p.y, width: p.width }, inside(p.name)))}
           {layout.records.map((p) => node(p.name, `${PILL_LOOK} bg-card shadow-md ring-1 shadow-shade/5 ring-foreground/5`, { left: p.x, top: p.y, width: p.width }, inside(p.name)))}
+          {layout.named.pills.length > 0 && <span style={{ left: layout.named.at.x, top: layout.named.at.y }} className="absolute -translate-1/2 text-xs whitespace-nowrap text-muted-foreground">{NAMED}</span>}
+          {layout.named.pills.map((p) => node(p.name, `${PILL_LOOK} bg-muted/60 text-muted-foreground hover:text-foreground`, { left: p.x, top: p.y, width: p.width }, classOf(p.name).label))}
           {layout.trees.map((tree) => (
             <div key={tree.name} style={{ left: tree.x, top: tree.y, width: tree.width, height: tree.height }} className="absolute rounded-4xl bg-card px-2 shadow-md ring-1 shadow-shade/5 ring-foreground/5">
               <a href={termAt(tree.name)} aria-current={lit.cls === tree.name ? 'true' : undefined} style={{ height: HEAD - 8 }}

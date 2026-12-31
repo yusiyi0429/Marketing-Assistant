@@ -23,9 +23,11 @@ test('单元测试用的快照和本体一致。本体改了就用 vitest -u 更
 describe('类闭包', () => {
   test('产品：直接和间接的下级都在，含自己', () => {
     expect(vocabulary.classes.get('Product')!.descendants).toEqual([
-      'CreditCard', 'DemandDeposit', 'Fund', 'InstallmentDeposit', 'LumpSumDeposit', 'Product', 'TimeDeposit', 'WealthProduct',
+      'BondFund', 'CashManagementProduct', 'CoBrandedCreditCard', 'CreditCard', 'DemandDeposit', 'FixedIncomePlusProduct', 'Fund', 'GoldCreditCard', 'HybridFund',
+      'InstallmentDeposit', 'LumpSumDeposit', 'MoneyMarketFund', 'NegotiableCertificateOfDeposit', 'PensionTargetFund', 'PensionWealthProduct', 'PlatinumCreditCard',
+      'Product', 'StandardCreditCard', 'TimeDeposit', 'WealthProduct',
     ]);
-    expect(vocabulary.classes.get('TimeDeposit')!.descendants).toEqual(['InstallmentDeposit', 'LumpSumDeposit', 'TimeDeposit']);
+    expect(vocabulary.classes.get('TimeDeposit')!.descendants).toEqual(['InstallmentDeposit', 'LumpSumDeposit', 'NegotiableCertificateOfDeposit', 'TimeDeposit']);
     expect(vocabulary.classes.get('LumpSumDeposit')!.ancestors).toEqual(['LumpSumDeposit', 'Product', 'TimeDeposit']);
   });
 

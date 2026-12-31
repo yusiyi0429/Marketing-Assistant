@@ -2,8 +2,10 @@
 import type { Ontology } from '../../../src/api.ts';
 
 export const NAME = '本体平台';
-/** 口径都从客户出发，见 src/rules/compile.ts。它的下级就是客群。 */
+/** 口径都从客户出发，见 src/rules/compile.ts。 */
 export const SUBJECT = 'Customer';
+/** 客户的下级里，写了判定条件的才是客群。别的只有名称，圈不出人。 */
+export const isSegment = (c: Ontology['classes'][number]) => c.conditions.length > 0;
 
 export type Group = 'functions' | 'segments' | 'derived' | 'actions';
 export const GROUPS: Record<Group, string> = { functions: '汇总', segments: '客群', derived: '换算', actions: '动作' };

@@ -63,6 +63,46 @@
      }
     ],
     [
+     "BillInstallment",
+     {
+      "name": "BillInstallment",
+      "label": "账单分期",
+      "synonyms": [],
+      "comment": "将信用卡账单金额分若干期偿还的服务",
+      "unit": null,
+      "ancestors": [
+       "BillInstallment"
+      ],
+      "descendants": [
+       "BillInstallment"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "BondFund",
+     {
+      "name": "BondFund",
+      "label": "债券基金",
+      "synonyms": [],
+      "comment": "主要投资于债券的基金",
+      "unit": null,
+      "ancestors": [
+       "BondFund",
+       "Fund",
+       "Product"
+      ],
+      "descendants": [
+       "BondFund"
+      ],
+      "definedIn": null,
+      "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+      "dealsIn": []
+     }
+    ],
+    [
      "Campaign",
      {
       "name": "Campaign",
@@ -112,6 +152,67 @@
      }
     ],
     [
+     "CardSpendingCredit",
+     {
+      "name": "CardSpendingCredit",
+      "label": "刷卡金",
+      "synonyms": [],
+      "comment": "信用卡活动中赠送、可在账单中抵扣的金额",
+      "unit": null,
+      "ancestors": [
+       "CardSpendingCredit"
+      ],
+      "descendants": [
+       "CardSpendingCredit"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "CashManagementProduct",
+     {
+      "name": "CashManagementProduct",
+      "label": "现金管理类理财产品",
+      "synonyms": [],
+      "comment": "以现金管理为主要用途的一类理财产品",
+      "unit": null,
+      "ancestors": [
+       "CashManagementProduct",
+       "Product",
+       "WealthProduct"
+      ],
+      "descendants": [
+       "CashManagementProduct"
+      ],
+      "definedIn": null,
+      "disclosure": "理财非存款，产品有风险，投资须谨慎。",
+      "dealsIn": []
+     }
+    ],
+    [
+     "CoBrandedCreditCard",
+     {
+      "name": "CoBrandedCreditCard",
+      "label": "信用卡联名卡",
+      "synonyms": [],
+      "comment": "由机构与合作方联合发行的信用卡卡种",
+      "unit": null,
+      "ancestors": [
+       "CoBrandedCreditCard",
+       "CreditCard",
+       "Product"
+      ],
+      "descendants": [
+       "CoBrandedCreditCard"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "Contact",
      {
       "name": "Contact",
@@ -147,7 +248,32 @@
        "Product"
       ],
       "descendants": [
-       "CreditCard"
+       "CoBrandedCreditCard",
+       "CreditCard",
+       "GoldCreditCard",
+       "PlatinumCreditCard",
+       "StandardCreditCard"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "CreditCardHolder",
+     {
+      "name": "CreditCardHolder",
+      "label": "信用卡持卡客户",
+      "synonyms": [],
+      "comment": "持有本机构信用卡的客户",
+      "unit": null,
+      "ancestors": [
+       "CreditCardHolder",
+       "Customer"
+      ],
+      "descendants": [
+       "CreditCardHolder",
+       "HighFrequencySpender"
       ],
       "definedIn": null,
       "disclosure": null,
@@ -167,9 +293,19 @@
       ],
       "descendants": [
        "AffluentCustomer",
+       "CreditCardHolder",
        "Customer",
+       "DemandDepositCustomer",
+       "DormantCustomer",
+       "FundCustomer",
+       "HighFrequencySpender",
        "NearMaturityTimeDepositCustomer",
-       "PayrollCustomer"
+       "NearRetirementCustomer",
+       "NewCustomer",
+       "PayrollCustomer",
+       "SeniorCustomer",
+       "WealthProductMaturityCustomer",
+       "YoungCustomer"
       ],
       "definedIn": null,
       "disclosure": null,
@@ -192,6 +328,26 @@
       ],
       "descendants": [
        "DemandDeposit"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "DemandDepositCustomer",
+     {
+      "name": "DemandDepositCustomer",
+      "label": "活期资金客户",
+      "synonyms": [],
+      "comment": "活期账户中留有较多资金的客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "DemandDepositCustomer"
+      ],
+      "descendants": [
+       "DemandDepositCustomer"
       ],
       "definedIn": null,
       "disclosure": null,
@@ -222,6 +378,26 @@
      }
     ],
     [
+     "DormantCustomer",
+     {
+      "name": "DormantCustomer",
+      "label": "睡眠客户",
+      "synonyms": [],
+      "comment": "长期没有动账或交易的客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "DormantCustomer"
+      ],
+      "descendants": [
+       "DormantCustomer"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "Feedback",
      {
       "name": "Feedback",
@@ -241,6 +417,27 @@
      }
     ],
     [
+     "FixedIncomePlusProduct",
+     {
+      "name": "FixedIncomePlusProduct",
+      "label": "固收增强类理财产品",
+      "synonyms": [],
+      "comment": "以固收增强策略为主的一类理财产品",
+      "unit": null,
+      "ancestors": [
+       "FixedIncomePlusProduct",
+       "Product",
+       "WealthProduct"
+      ],
+      "descendants": [
+       "FixedIncomePlusProduct"
+      ],
+      "definedIn": null,
+      "disclosure": "理财非存款，产品有风险，投资须谨慎。",
+      "dealsIn": []
+     }
+    ],
+    [
      "Fund",
      {
       "name": "Fund",
@@ -255,10 +452,33 @@
        "Product"
       ],
       "descendants": [
-       "Fund"
+       "BondFund",
+       "Fund",
+       "HybridFund",
+       "MoneyMarketFund",
+       "PensionTargetFund"
       ],
       "definedIn": null,
       "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+      "dealsIn": []
+     }
+    ],
+    [
+     "FundAIP",
+     {
+      "name": "FundAIP",
+      "label": "基金定投",
+      "synonyms": [],
+      "comment": "按固定周期申购基金的买入方式",
+      "unit": null,
+      "ancestors": [
+       "FundAIP"
+      ],
+      "descendants": [
+       "FundAIP"
+      ],
+      "definedIn": null,
+      "disclosure": null,
       "dealsIn": []
      }
     ],
@@ -286,6 +506,68 @@
      }
     ],
     [
+     "FundCustomer",
+     {
+      "name": "FundCustomer",
+      "label": "基金客户",
+      "synonyms": [],
+      "comment": "已经持有基金的客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "FundCustomer"
+      ],
+      "descendants": [
+       "FundCustomer"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "GoldCreditCard",
+     {
+      "name": "GoldCreditCard",
+      "label": "信用卡金卡",
+      "synonyms": [],
+      "comment": "信用卡中的金卡等级卡种",
+      "unit": null,
+      "ancestors": [
+       "CreditCard",
+       "GoldCreditCard",
+       "Product"
+      ],
+      "descendants": [
+       "GoldCreditCard"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "HighFrequencySpender",
+     {
+      "name": "HighFrequencySpender",
+      "label": "高频消费客户",
+      "synonyms": [],
+      "comment": "近期信用卡消费笔数较多的持卡客户",
+      "unit": null,
+      "ancestors": [
+       "CreditCardHolder",
+       "Customer",
+       "HighFrequencySpender"
+      ],
+      "descendants": [
+       "HighFrequencySpender"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "Holding",
      {
       "name": "Holding",
@@ -301,6 +583,27 @@
       ],
       "definedIn": null,
       "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "HybridFund",
+     {
+      "name": "HybridFund",
+      "label": "混合基金",
+      "synonyms": [],
+      "comment": "同时投资于多种资产的混合型基金",
+      "unit": null,
+      "ancestors": [
+       "Fund",
+       "HybridFund",
+       "Product"
+      ],
+      "descendants": [
+       "HybridFund"
+      ],
+      "definedIn": null,
+      "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
       "dealsIn": []
      }
     ],
@@ -338,6 +641,25 @@
       ],
       "descendants": [
        "InstallmentDeposit"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "InstantDiscount",
+     {
+      "name": "InstantDiscount",
+      "label": "立减金",
+      "synonyms": [],
+      "comment": "可在支付或缴费时抵扣的奖励金",
+      "unit": null,
+      "ancestors": [
+       "InstantDiscount"
+      ],
+      "descendants": [
+       "InstantDiscount"
       ],
       "definedIn": null,
       "disclosure": null,
@@ -385,6 +707,27 @@
      }
     ],
     [
+     "MoneyMarketFund",
+     {
+      "name": "MoneyMarketFund",
+      "label": "货币基金",
+      "synonyms": [],
+      "comment": "主要投资于货币市场工具的基金",
+      "unit": null,
+      "ancestors": [
+       "Fund",
+       "MoneyMarketFund",
+       "Product"
+      ],
+      "descendants": [
+       "MoneyMarketFund"
+      ],
+      "definedIn": null,
+      "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+      "dealsIn": []
+     }
+    ],
+    [
      "MonthlyAsset",
      {
       "name": "MonthlyAsset",
@@ -421,6 +764,67 @@
        "NearMaturityTimeDepositCustomer"
       ],
       "definedIn": "rules/segments/near_maturity_time_deposit.yaml",
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "NearRetirementCustomer",
+     {
+      "name": "NearRetirementCustomer",
+      "label": "临近退休客户",
+      "synonyms": [],
+      "comment": "年龄接近退休、手中有定期存款即将到期的客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "NearRetirementCustomer"
+      ],
+      "descendants": [
+       "NearRetirementCustomer"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "NegotiableCertificateOfDeposit",
+     {
+      "name": "NegotiableCertificateOfDeposit",
+      "label": "大额存单",
+      "synonyms": [],
+      "comment": "起存金额较高、按约定条件发行的大额存款产品",
+      "unit": null,
+      "ancestors": [
+       "NegotiableCertificateOfDeposit",
+       "Product",
+       "TimeDeposit"
+      ],
+      "descendants": [
+       "NegotiableCertificateOfDeposit"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "NewCustomer",
+     {
+      "name": "NewCustomer",
+      "label": "新客户",
+      "synonyms": [],
+      "comment": "开户时间较短的新开户客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "NewCustomer"
+      ],
+      "descendants": [
+       "NewCustomer"
+      ],
+      "definedIn": null,
       "disclosure": null,
       "dealsIn": []
      }
@@ -472,6 +876,88 @@
      }
     ],
     [
+     "PensionTargetFund",
+     {
+      "name": "PensionTargetFund",
+      "label": "养老目标基金",
+      "synonyms": [],
+      "comment": "以养老资金配置为目标的基金",
+      "unit": null,
+      "ancestors": [
+       "Fund",
+       "PensionTargetFund",
+       "Product"
+      ],
+      "descendants": [
+       "PensionTargetFund"
+      ],
+      "definedIn": null,
+      "disclosure": "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。",
+      "dealsIn": []
+     }
+    ],
+    [
+     "PensionWealthProduct",
+     {
+      "name": "PensionWealthProduct",
+      "label": "养老理财产品",
+      "synonyms": [],
+      "comment": "面向养老资金配置的一类理财产品",
+      "unit": null,
+      "ancestors": [
+       "PensionWealthProduct",
+       "Product",
+       "WealthProduct"
+      ],
+      "descendants": [
+       "PensionWealthProduct"
+      ],
+      "definedIn": null,
+      "disclosure": "理财非存款，产品有风险，投资须谨慎。",
+      "dealsIn": []
+     }
+    ],
+    [
+     "PersonalPensionAccount",
+     {
+      "name": "PersonalPensionAccount",
+      "label": "个人养老金资金账户",
+      "synonyms": [],
+      "comment": "用于个人养老金缴存和投资的专用资金账户",
+      "unit": null,
+      "ancestors": [
+       "PersonalPensionAccount"
+      ],
+      "descendants": [
+       "PersonalPensionAccount"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "PlatinumCreditCard",
+     {
+      "name": "PlatinumCreditCard",
+      "label": "信用卡白金卡",
+      "synonyms": [],
+      "comment": "信用卡中的白金等级卡种",
+      "unit": null,
+      "ancestors": [
+       "CreditCard",
+       "PlatinumCreditCard",
+       "Product"
+      ],
+      "descendants": [
+       "PlatinumCreditCard"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "Policy",
      {
       "name": "Policy",
@@ -504,14 +990,46 @@
        "Product"
       ],
       "descendants": [
+       "BondFund",
+       "CashManagementProduct",
+       "CoBrandedCreditCard",
        "CreditCard",
        "DemandDeposit",
+       "FixedIncomePlusProduct",
        "Fund",
+       "GoldCreditCard",
+       "HybridFund",
        "InstallmentDeposit",
        "LumpSumDeposit",
+       "MoneyMarketFund",
+       "NegotiableCertificateOfDeposit",
+       "PensionTargetFund",
+       "PensionWealthProduct",
+       "PlatinumCreditCard",
        "Product",
+       "StandardCreditCard",
        "TimeDeposit",
        "WealthProduct"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "SeniorCustomer",
+     {
+      "name": "SeniorCustomer",
+      "label": "长辈客户",
+      "synonyms": [],
+      "comment": "年龄较高的年长客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "SeniorCustomer"
+      ],
+      "descendants": [
+       "SeniorCustomer"
       ],
       "definedIn": null,
       "disclosure": null,
@@ -539,6 +1057,27 @@
      }
     ],
     [
+     "StandardCreditCard",
+     {
+      "name": "StandardCreditCard",
+      "label": "信用卡普卡",
+      "synonyms": [],
+      "comment": "信用卡中的普通等级卡种",
+      "unit": null,
+      "ancestors": [
+       "CreditCard",
+       "Product",
+       "StandardCreditCard"
+      ],
+      "descendants": [
+       "StandardCreditCard"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
      "TimeDeposit",
      {
       "name": "TimeDeposit",
@@ -556,6 +1095,7 @@
       "descendants": [
        "InstallmentDeposit",
        "LumpSumDeposit",
+       "NegotiableCertificateOfDeposit",
        "TimeDeposit"
       ],
       "definedIn": null,
@@ -625,10 +1165,53 @@
        "WealthProduct"
       ],
       "descendants": [
+       "CashManagementProduct",
+       "FixedIncomePlusProduct",
+       "PensionWealthProduct",
        "WealthProduct"
       ],
       "definedIn": null,
       "disclosure": "理财非存款，产品有风险，投资须谨慎。",
+      "dealsIn": []
+     }
+    ],
+    [
+     "WealthProductMaturityCustomer",
+     {
+      "name": "WealthProductMaturityCustomer",
+      "label": "理财到期客户",
+      "synonyms": [],
+      "comment": "持有的理财产品即将到期的客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "WealthProductMaturityCustomer"
+      ],
+      "descendants": [
+       "WealthProductMaturityCustomer"
+      ],
+      "definedIn": null,
+      "disclosure": null,
+      "dealsIn": []
+     }
+    ],
+    [
+     "YoungCustomer",
+     {
+      "name": "YoungCustomer",
+      "label": "年轻客户",
+      "synonyms": [],
+      "comment": "25至45周岁的年轻客户",
+      "unit": null,
+      "ancestors": [
+       "Customer",
+       "YoungCustomer"
+      ],
+      "descendants": [
+       "YoungCustomer"
+      ],
+      "definedIn": null,
+      "disclosure": null,
       "dealsIn": []
      }
     ]

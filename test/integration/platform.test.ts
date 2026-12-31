@@ -11,7 +11,7 @@ import { activate, createRelease } from '../../src/engine/release.ts';
 import { extract, writeExtraction, type Extraction } from '../../src/extract/extract.ts';
 import { createApp } from '../../src/server/app.ts';
 import { readTree } from '../fixtures.ts';
-import { inParallel, temporaryDatabase } from './helpers.ts';
+import { inParallel, temporaryDatabase, NAMED_ONLY } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
 const D = `DATE '${AS_OF}'`;
@@ -157,6 +157,7 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
     NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
     PayrollCustomer: await counted(`customer c WHERE EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`),
     AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),
+    ...Object.fromEntries([...NAMED_ONLY.products, ...NAMED_ONLY.others].map((name) => [name, 0])),
   };
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
   for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
@@ -319,6 +320,7 @@ describe('抽候选，和手写的本体比', () => {
     const { candidates, scores, values } = extraction.tables;
     expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason]))).toEqual([
       ['Answer', 'last_answer 是视图，没有抽'],
+      ...NAMED_ONLY.products.map((name) => [name, 'product.product_class 里没有出现过这个取值']),
       ...[['answer', 'outcome'], ['answerDate', 'feedback_date'], ['answerAbout', 'campaign'], ['answerOf', 'customer_id'], ['hasAnswer', 'customer_id'], ['daysSinceAnswer', 'feedback_date']]
         .map(([name, column]) => [name, `last_answer.${column} 没有抽：在视图里，是从别的表算出来的`]),
     ]);

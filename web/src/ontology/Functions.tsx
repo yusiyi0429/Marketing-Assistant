@@ -7,7 +7,7 @@ import { Button } from '#ui/button';
 import { Card } from '#ui/card';
 import { get } from '../http.ts';
 import { Code, count, fading, FOCUS, Missing, Part, Pending, Point, Points, Sheet, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
-import { GROUPS, itemAt, labelIn, nameOf, SUBJECT, termAt, type Group, type Place } from './places.ts';
+import { GROUPS, isSegment, itemAt, labelIn, nameOf, SUBJECT, termAt, type Group, type Place } from './places.ts';
 import { Chart, Steps } from './Spread.tsx';
 import { Trial } from './Trial.tsx';
 
@@ -17,7 +17,7 @@ const ICONS = { functions: Sigma, segments: Users, derived: Timer, actions: Hand
 type Entry = { name: string; label: string; side: string; href: string };
 const entriesIn = (o: Ontology): Record<Group, Entry[]> => ({
   functions: o.functions.map(({ name, label, initial, calls }) => ({ name, label: nameOf(label), side: `${calls.length} 处`, href: itemAt('functions', name, initial) })),
-  segments: o.classes.filter((c) => c.parent === SUBJECT).map((c) => ({ name: c.name, label: c.label, side: `${count(c.count)} ${c.unit}`, href: itemAt('segments', c.name) })),
+  segments: o.classes.filter(isSegment).map((c) => ({ name: c.name, label: c.label, side: `${count(c.count)} ${c.unit}`, href: itemAt('segments', c.name) })),
   derived: o.properties.filter((p) => p.derivedFrom !== null).map((p) => ({ name: p.name, label: p.label, side: labelIn(o, p.of), href: itemAt('derived', p.name) })),
   actions: o.actions.map((a) => ({ name: a.name, label: a.label, side: [...new Set(a.writes.map((x) => labelIn(o, x.class)))].join('、'), href: itemAt('actions', a.name) })),
 });

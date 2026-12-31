@@ -1,7 +1,8 @@
 // 本体图怎么摆：客户在中间，客群在上面，只和客户有关系的记录在左边和下面，连着产品、活动的记录在右边，有下级的类列成一张卡。
+// 只有名称的类，没有判定条件，也没有关系，连不到哪里，一行一行排在最下面。
 // 只算位置，不管画。多一个类、少一个类都摆得开，见 test/unit/ontology-page.test.ts。
 import type { Ontology } from '../../../src/api.ts';
-import { SUBJECT } from './places.ts';
+import { isSegment, SUBJECT } from './places.ts';
 
 export type Point = { x: number; y: number };
 /** x、y 是中心。 */
@@ -13,11 +14,14 @@ export type Layout = {
   height: number; rowHeight: number;
   subject: Point & { name: string; radius: number };
   segments: Pill[]; records: Pill[]; trees: Tree[]; lines: Line[];
+  /** 只有名称的类，和它们上面那几个字写在哪里。 */
+  named: { pills: Pill[]; at: Point };
   /** 从客群到客户的虚线，和“客群”两个字写在哪里。 */
   members: { paths: string[]; at: Point };
 };
 
 export const PILL = 44;
+export const NAMED = '只有名称';
 export const HEAD = 48;
 const FOOT = 12;
 const RADIUS = 64;
@@ -62,7 +66,9 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
   const drawn = relations.filter((r) => rootOf(r.of) !== rootOf(r.to) && (r.inverse === null || r.of === SUBJECT || (r.to !== SUBJECT && r.name < r.inverse)));
   const others = (name: string) => drawn.flatMap((r) => (r.of === name ? [rootOf(r.to)] : r.to === name ? [rootOf(r.of)] : []));
   const treeOf = (name: string) => others(name).find(isTree);
-  const pills = roots.filter((c) => !isTree(c.name));
+  const segments = classes.filter((c) => rootOf(c.name) === SUBJECT && isSegment(c));
+  const named = classes.filter((c) => c.name !== SUBJECT && !segments.includes(c) && (rootOf(c.name) === SUBJECT || (c.parent === null && !isTree(c.name) && others(c.name).length === 0)));
+  const pills = roots.filter((c) => !isTree(c.name) && !named.includes(c));
   const beside = pills.filter((c) => treeOf(c.name) !== undefined && others(c.name).includes(SUBJECT)); // 客户和树之间
   const under = pills.filter((c) => treeOf(c.name) !== undefined && !beside.includes(c)); // 只和树有关系，放在树下面
   const around = pills.filter((c) => treeOf(c.name) === undefined);
@@ -92,7 +98,6 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
 
   // ---------- 中间：左右都要放得下一枚记录 ----------
   const widest = (list: typeof classes) => Math.max(0, ...list.map(pillWidth));
-  const segments = childrenOf(SUBJECT);
   const rows: (typeof classes)[] = [];
   for (let i = segments.length; i > 0; i -= 3) rows.unshift(segments.slice(Math.max(0, i - 3), i));
   const left = widest(around) + GAP + RADIUS;
@@ -143,9 +148,15 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     return Math.abs(dx) > (crowded ? w / 2 : Math.abs(dy)) ? { x: px + (Math.sign(dx) * w) / 2, y: py, out: { x: Math.sign(dx), y: 0 } }
       : { x: px + clamp(-w / 4, dx * 0.15, w / 4), y: py + (Math.sign(dy) * PILL) / 2, out: { x: 0, y: Math.sign(dy) } };
   };
-  /** 连到树的左边：在来的那道和树的中间取中，不出这张卡。连到下级的，对着那一行。 */
+  /** 连到树的左边：在来的那道和树的中间取中，不出这张卡，挨着的两条至少隔 24。连到下级的，对着那一行。 */
+  const ends = new Map<Tree, { from: number; y: number }[]>();
+  for (const { tree, y: from } of lanes) {
+    const above = ends.get(tree) ?? [];
+    const own = clamp(tree.y + HEAD, (from + tree.y + tree.height / 2) / 2, tree.y + tree.height - 28);
+    ends.set(tree, [...above, { from, y: Math.max(own, (above.at(-1)?.y ?? -Infinity) + 24) }]);
+  }
   const atTree = (tree: Tree, end: string, from: number) => ({
-    x: tree.x, y: tree.rows.find((r) => r.name === end)?.y ?? clamp(tree.y + HEAD, (from + tree.y + tree.height / 2) / 2, tree.y + tree.height - 28), out: { x: -1, y: 0 },
+    x: tree.x, y: tree.rows.find((r) => r.name === end)?.y ?? ends.get(tree)!.find((e) => e.from === from)!.y, out: { x: -1, y: 0 },
   });
   const members = {
     paths: placedSegments.map((p) => curve({ x: p.x, y: p.y + PILL / 2, out: { x: 0, y: 1 } }, atSubject({ x: x + (p.x - x) * 0.6, y: middle - RADIUS * 2 })).path),
@@ -195,5 +206,18 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
   });
   const passed = curves.map(({ on }) => (on ? Array.from({ length: 101 }, (_, i) => on(i / 100)) : []));
   const lines = curves.map(({ on, ...line }, i): Line => (on ? { ...line, at: write(line.label, on, passed.flatMap((points, k) => (k === i ? [] : points))) } : line));
-  return { height, rowHeight, subject, segments: placedSegments, records, trees, lines, members };
+
+  // ---------- 最下面：只有名称的，从左往右排，排满了换行 ----------
+  const namedAt = { x: textWidth(NAMED, 12) / 2 + 6, y: height + 36 };
+  let [along, line] = [0, namedAt.y + 16 + PILL / 2];
+  const placedNamed = named.map((c): Pill => {
+    const w = Math.ceil(36 + textWidth(c.label, 14));
+    if (along > 0 && along + w > width) [along, line] = [0, line + PILL + 12];
+    along += w + 12;
+    return { name: c.name, width: w, x: along - 12 - w / 2, y: line };
+  });
+  return {
+    height: named.length > 0 ? line + PILL / 2 : height, rowHeight, subject, segments: placedSegments, records, trees, lines, members,
+    named: { pills: placedNamed, at: namedAt },
+  };
 }

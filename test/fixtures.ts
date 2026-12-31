@@ -14,6 +14,9 @@ export const toJson = (semantics: Semantics): string =>
 export const readSemantics = (): Semantics =>
   JSON.parse(readFileSync(FIXTURE, 'utf8'), (_key, value) => (Array.isArray(value?.map) ? new Map(value.map) : value)) as Semantics;
 
+/** 数据里有的产品类，连同它们的上级。 */
+export const stockedIn = ({ vocabulary: { classes } }: Semantics): Set<string> => new Set(PRODUCTS.flatMap((p) => classes.get(p.productClass)!.ancestors));
+
 /** 工具参数里的枚举：全部活动，和信用卡以外的产品。 */
 export const choicesIn = (semantics: Semantics): Choices =>
   ({ campaigns: semantics.campaigns.map((c) => c.name), products: PRODUCTS.filter((p) => p.productClass !== 'CreditCard').map((p) => p.name) });

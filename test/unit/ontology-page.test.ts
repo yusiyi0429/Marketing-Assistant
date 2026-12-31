@@ -5,7 +5,7 @@ import { definitionsOf } from '../../src/platform/definitions.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import { layoutOf, PILL, textWidth, type Layout } from '../../web/src/ontology/layout.ts';
+import { layoutOf, NAMED, PILL, textWidth, type Layout } from '../../web/src/ontology/layout.ts';
 import { candidateAt, itemAt, nameOf, placeOf, releaseAt, termAt } from '../../web/src/ontology/places.ts';
 import { entriesOf, search } from '../../web/src/ontology/search.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
@@ -17,13 +17,13 @@ const ontology: Ontology = { release: 1, as_of: '2026-12-28', ...view, classes: 
 
 describe('图怎么摆', () => {
   type Box = { name: string; left: number; right: number; top: number; bottom: number; round?: boolean };
-  const boxesOf = ({ subject, segments, records, trees }: Layout): Box[] => [
+  const boxesOf = ({ subject, segments, records, trees, named }: Layout): Box[] => [
     { name: '搜索框', left: 0, right: 320, top: 0, bottom: 44 },
     { name: subject.name, left: subject.x - subject.radius, right: subject.x + subject.radius, top: subject.y - subject.radius, bottom: subject.y + subject.radius, round: true },
-    ...[...segments, ...records].map((p) => ({ name: p.name, left: p.x - p.width / 2, right: p.x + p.width / 2, top: p.y - PILL / 2, bottom: p.y + PILL / 2 })),
+    ...[...segments, ...records, ...named.pills].map((p) => ({ name: p.name, left: p.x - p.width / 2, right: p.x + p.width / 2, top: p.y - PILL / 2, bottom: p.y + PILL / 2 })),
     ...trees.map((t) => ({ name: t.name, left: t.x, right: t.x + t.width, top: t.y, bottom: t.y + t.height })),
   ];
-  const labelsOf = ({ lines, members }: Layout): Box[] => [...lines, { relation: '客群', label: '客群', at: members.at }].map(({ relation, label, at }) =>
+  const labelsOf = ({ lines, members, named }: Layout): Box[] => [...lines, { relation: '客群', label: '客群', at: members.at }, { relation: NAMED, label: NAMED, at: named.at }].map(({ relation, label, at }) =>
     ({ name: relation, left: at.x - textWidth(label, 12) / 2, right: at.x + textWidth(label, 12) / 2, top: at.y - 8, bottom: at.y + 8 }));
   /** 客户是圆的，角上空着的不算压着。 */
   const inCircle = (p: Box, c: Box) => {
@@ -77,9 +77,17 @@ describe('图怎么摆', () => {
     }
   });
 
+  test('没有判定条件的不算客群，没有关系的不围着客户，都排在最下面', () => {
+    const { segments, records, named } = layoutOf(ontology, 984, 804);
+    expect(segments.map((s) => s.name).sort()).toEqual(['AffluentCustomer', 'NearMaturityTimeDepositCustomer', 'PayrollCustomer']);
+    expect(records.map((r) => r.name)).not.toContain('CardSpendingCredit');
+    expect(named.pills.map((p) => p.name)).toEqual(expect.arrayContaining(['YoungCustomer', 'HighFrequencySpender', 'CardSpendingCredit']));
+    expect(entriesOf(ontology).filter((e) => e.kind === '客群').map((e) => e.name).sort()).toEqual(segments.map((s) => s.name).sort());
+  });
+
   test('一个类、一条关系都不少。一列有正反两个说法的只画一条', () => {
-    const { subject, segments, records, trees, lines } = layoutOf(ontology, 984, 804);
-    const placed = [subject.name, ...segments.map((s) => s.name), ...records.map((r) => r.name), ...trees.flatMap((t) => [t.name, ...t.rows.map((r) => r.name)])];
+    const { subject, segments, records, trees, lines, named } = layoutOf(ontology, 984, 804);
+    const placed = [subject.name, ...segments.map((s) => s.name), ...records.map((r) => r.name), ...named.pills.map((p) => p.name), ...trees.flatMap((t) => [t.name, ...t.rows.map((r) => r.name)])];
     expect(placed.sort()).toEqual(ontology.classes.map((c) => c.name).sort());
     expect(lines.map((l) => l.relation).sort()).toEqual(['aboutCampaign', 'answerAbout', 'appliesTo', 'appointmentAbout', 'appointmentOf', 'contactableFor', 'feedbackOf', 'hasAnswer', 'hasContact', 'hasMonthlyAsset', 'hasTransaction', 'holds', 'inquiryAbout', 'inquiryOf', 'managedBy', 'ofProduct', 'suitableFor']);
     expect(trees.map((t) => t.rows.map((r) => [r.name, r.depth]).slice(0, 4))).toEqual([
@@ -102,7 +110,7 @@ describe('搜索', () => {
   });
 
   test('一模一样的在最前，开头一样的其次。没有写字、找不到都是空的', () => {
-    expect(found('基金').map(([label]) => label).slice(0, 3)).toEqual(['基金', '基金类活动', '基金申购']);
+    expect(found('基金').map(([label]) => label).slice(0, 3)).toEqual(['基金', '基金客户', '基金定投']);
     expect(found('定期')[0]).toEqual(['定期存款', '类', null]);
     expect([found(''), found('   '), found('没有这个词')]).toEqual([[], [], []]);
   });
