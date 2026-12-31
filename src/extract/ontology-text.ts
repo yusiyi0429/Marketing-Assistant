@@ -4,6 +4,7 @@ import type { Derivation } from '../semantic/vocabulary.ts';
 
 export const BANK = 'ontology/bank.ttl';
 export const MAPPING = 'ontology/mapping.ttl';
+export const SHAPES = 'ontology/shapes.ttl';
 
 /** 一句声明在第几行到第几行，从 0 数起，两头都算。 */
 type Lines = { start: number; end: number };
@@ -19,12 +20,14 @@ export type Statement = Lines & {
   inverseOf: string | null;
   derivedFrom: string | null;
   definedIn: string | null;
+  /** 自己写着的必须披露语，不算上级的。 */
+  disclosure: string | null;
   /** 在哪一节：上面最近的那条分节线在第几行。 */
   section: number;
 };
 
-const LITERAL = '"(?:[^"\\\\]|\\\\.)*"';
-const LITERALS = `${LITERAL}(?:@\\w+)?(?:\\s*,\\s*${LITERAL}(?:@\\w+)?)*`;
+export const LITERAL = '"(?:[^"\\\\]|\\\\.)*"';
+export const LITERALS = `${LITERAL}(?:@\\w+)?(?:\\s*,\\s*${LITERAL}(?:@\\w+)?)*`;
 /** 去掉字符串里的字和行尾的注释，剩下的才是写法。 */
 const syntaxOf = (text: string) => text.replace(new RegExp(LITERAL, 'g'), '""').replace(/(^|\s)#.*$/gm, '');
 
@@ -53,7 +56,7 @@ export function readStatements(text: string): Statement[] {
     return [{
       name, start, end, section, kind: type ? KINDS[type] : 'other', label: literals('rdfs:label')[0] ?? name, synonyms: literals('skos:altLabel'),
       parent: term('rdfs:subClassOf'), domain: term('rdfs:domain'), range: term('rdfs:range'), inverseOf: term('owl:inverseOf'), derivedFrom: term(':derivedFrom'),
-      definedIn: literals(':definedIn')[0] ?? null,
+      definedIn: literals(':definedIn')[0] ?? null, disclosure: literals(':productDisclosure')[0] ?? null,
     }];
   });
 }
@@ -124,7 +127,7 @@ function neighbor(d: Declaration, all: Statement[]): Statement {
   return last((s) => isProperty(s) && s.inverseOf === null && s.derivedFrom === null)!;
 }
 
-const said = (text: string) => `${JSON.stringify(text)}@zh`;
+export const said = (text: string) => `${JSON.stringify(text)}@zh`;
 const ref = (name: string) => (name.startsWith('xsd:') ? name : `:${name}`);
 
 function sentence(d: Declaration, width: number): string[] {

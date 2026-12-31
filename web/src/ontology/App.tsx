@@ -1,4 +1,4 @@
-// 本体平台，见实施计划第 12.5 节，四页：抽取，本体，函数和动作，发布。中间两页看的是正在运行的发布，只看不改，不用签入。
+// 本体平台，见实施计划第 12.5 节，四页：抽取，本体，函数和动作，发布。中间两页看的是正在运行的发布，看不用签入，改要签入。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { LogOut } from 'lucide-react';
 import type { Ontology, Operator } from '../../../src/api.ts';
@@ -70,12 +70,13 @@ export function App() {
   };
 
   function page() {
-    if (place.page === 'extraction' || place.page === 'releases') {
-      if (operator === null) return (operators ?? absent) !== null && <SignIn operators={operators ?? []} none="没有这个人" trouble={absent} onPick={sign} />;
+    const needsName = place.page === 'extraction' || place.page === 'releases' || place.editing;
+    if (needsName && operator === null) return (operators ?? absent) !== null && <SignIn operators={operators ?? []} none="没有这个人" trouble={absent} onPick={sign} />;
+    if (operator && (place.page === 'extraction' || place.page === 'releases')) {
       // 启用、写进文件以后，别的页看的也是新的。换一位签入就从头来
       return place.page === 'extraction' ? <ExtractionPage key={operator.id} operator={operator} name={place.name} /> : <ReleasesPage key={operator.id} operator={operator} name={place.name} onActivated={load} />;
     }
-    if (ontology) return place.page === 'functions' ? <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} /> : <OntologyPage ontology={ontology} name={place.name} />;
+    if (ontology) return place.page === 'functions' ? <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} editor={place.editing ? operator : null} /> : <OntologyPage ontology={ontology} name={place.name} editor={place.editing ? operator : null} />;
     if (trouble === null) return <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" />;
     return <Empty><EmptyHeader><EmptyTitle>{trouble}</EmptyTitle></EmptyHeader><EmptyContent><Button onClick={load}>重试</Button></EmptyContent></Empty>;
   }

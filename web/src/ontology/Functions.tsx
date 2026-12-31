@@ -1,13 +1,14 @@
 // 函数和动作页：左边四组，右边是打开的那一样怎么定义、客户怎么分布、用在哪几处，也可以拿一位客户试。
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { ArrowLeft, ArrowRight, Hand, Sigma, Timer, Users } from 'lucide-react';
-import type { Ontology, OntologyAction, OntologyClass, OntologyFunction, OntologyProperty, Spread } from '../../../src/api.ts';
+import type { Ontology, OntologyAction, OntologyClass, OntologyFunction, OntologyProperty, Operator, Spread } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { Card } from '#ui/card';
 import { get } from '../http.ts';
-import { Code, count, fading, FOCUS, Missing, Part, Pending, Point, Points, Sheet, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
-import { GROUPS, isSegment, itemAt, labelIn, nameOf, SUBJECT, termAt, type Group, type Place } from './places.ts';
+import { Editing } from './Editing.tsx';
+import { Code, count, Edit, fading, FOCUS, Missing, Part, Pending, Point, Points, Sheet, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
+import { editAt, GROUPS, isSegment, itemAt, labelIn, nameOf, SUBJECT, termAt, type Group, type Place } from './places.ts';
 import { Chart, Steps } from './Spread.tsx';
 import { Trial } from './Trial.tsx';
 
@@ -22,13 +23,19 @@ const entriesIn = (o: Ontology): Record<Group, Entry[]> => ({
   actions: o.actions.map((a) => ({ name: a.name, label: a.label, side: [...new Set(a.writes.map((x) => labelIn(o, x.class)))].join('、'), href: itemAt('actions', a.name) })),
 });
 
-export function FunctionsPage({ ontology, place, trial }: { ontology: Ontology; place: Extract<Place, { page: 'functions' }>; trial: TrialProps }) {
+/** 客群和函数改的是文件的原文，换算填表。动作不能在页面上改。 */
+const targetOf = (o: Ontology, group: Group, name: string): string | null =>
+  (group === 'derived' ? name : group === 'actions' ? null : (group === 'functions' ? o.functions : o.classes).find((x) => x.name === name)?.definition?.file ?? null);
+
+/** editor 是签入的人，正在改打开的这一样；只是看的是空的。 */
+export function FunctionsPage({ ontology, place, trial, editor }: { ontology: Ontology; place: Extract<Place, { page: 'functions' }>; trial: TrialProps; editor: Operator | null }) {
   const entries = entriesIn(ontology);
   const groups = (Object.keys(GROUPS) as Group[]).filter((g) => entries[g].length > 0); // 早先的发布里没有函数和动作
   const picked = place.name !== null;
   // 宽屏右边不空着，先放第一个
   const [group, name] = picked ? [place.group!, place.name!] : [groups[0]!, entries[groups[0]!][0]!.name];
   const known = entries[group].find((e) => e.name === name);
+  const target = editor && known ? targetOf(ontology, group, name) : null;
   useTitle(picked && known ? known.label : null);
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { if (picked) void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, [group, name]);
@@ -53,9 +60,9 @@ export function FunctionsPage({ ontology, place, trial }: { ontology: Ontology; 
           );
         })}
       </nav>
-      <Card key={`${group}/${name}`} className={`block min-h-0 gap-0 overflow-y-auto py-0 shadow-xl shadow-shade/5 ${picked ? '' : 'max-lg:hidden'}`}>
-        <Button variant="ghost" size="sm" className="mt-5 ml-4 lg:hidden" nativeButton={false} render={<a href="#/functions" />}><ArrowLeft data-icon="inline-start" />全部</Button>
-        {known ? <Opened ontology={ontology} group={group} name={name} params={place.params} trial={trial} /> : <Missing ontology={ontology} name={name} />}
+      <Card key={`${group}/${name}/${target}`} className={`block min-h-0 gap-0 overflow-y-auto py-0 shadow-xl shadow-shade/5 ${picked ? '' : 'max-lg:hidden'}`}>
+        {target === null && <Button variant="ghost" size="sm" className="mt-5 ml-4 lg:hidden" nativeButton={false} render={<a href="#/functions" />}><ArrowLeft data-icon="inline-start" />全部</Button>}
+        {editor && target !== null ? <div className="mx-auto max-w-4xl animate-in px-6 py-6 duration-300 fade-in md:px-9 md:py-8"><Editing target={target} operator={editor} back={known!.href} /></div> : known ? <Opened ontology={ontology} group={group} name={name} params={place.params} trial={trial} /> : <Missing ontology={ontology} name={name} />}
       </Card>
     </main>
   );
@@ -96,7 +103,7 @@ function FunctionItem({ ontology, item, params, trial }: { ontology: Ontology; i
     return param ? <Param key={part} {...param} value={given[part]!} onChange={(n) => location.replace(itemAt('functions', item.name, { ...given, [part]: n }))} /> : part.trim();
   });
   return (
-    <Sheet title={title} about={item.comment} aside={
+    <Sheet title={title} action={<Edit href={editAt(`functions/${item.name}.yaml`, item.name)} />} about={item.comment} aside={
       <>
         <Part title={item.calls.length === 0 ? '还没有口径用到' : `用在 ${item.calls.length} 处`}>
           <ul className="mt-1">
@@ -149,7 +156,7 @@ function SegmentItem({ ontology, item, trial }: { ontology: Ontology; item: Onto
   const all = ontology.classes.find((c) => c.name === item.parent)!.count;
   const share = all === 0 ? 0 : (100 * item.count) / all;
   return (
-    <Sheet title={item.label} about={item.comment} aside={<><Uses ontology={ontology} usage={item.usage} stay /><Trial ontology={ontology} path={`/api/ontology/segments/${item.name}/trial`} params={{}} {...trial} /></>}>
+    <Sheet title={item.label} action={item.definition && <Edit href={editAt(item.definition.file, item.name)} label="改口径" />} about={item.comment} aside={<><Uses ontology={ontology} usage={item.usage} stay /><Trial ontology={ontology} path={`/api/ontology/segments/${item.name}/trial`} params={{}} {...trial} /></>}>
       <p className="mt-8 flex flex-wrap items-baseline gap-x-3"><span className="font-heading text-4xl font-semibold">{count(item.count)} <span className="text-lg">{item.unit}</span></span><span className="text-sm text-muted-foreground">占全部客户的 {share.toFixed(1)}%</span></p>
       <p className="mt-4 h-3.5 rounded-full bg-muted" aria-hidden><span style={{ width: `${share}%` }} className="block h-full min-w-3.5 rounded-full bg-foreground" /></p>
       <Part title="口径"><Points>{item.conditions.map((text) => <Point key={text} text={text} />)}</Points></Part>
@@ -162,7 +169,7 @@ function DerivedItem({ ontology, item, trial }: { ontology: Ontology; item: Onto
   const path = `/api/ontology/derived/${item.name}`;
   const of = ontology.classes.find((c) => c.name === item.of)!;
   return (
-    <Sheet title={item.label} about={item.comment} aside={<><Uses ontology={ontology} usage={item.usage} stay /><Trial ontology={ontology} path={`${path}/trial`} params={{}} {...trial} /></>}>
+    <Sheet title={item.label} action={<Edit href={`${itemAt('derived', item.name)}/edit`} />} about={item.comment} aside={<><Uses ontology={ontology} usage={item.usage} stay /><Trial ontology={ontology} path={`${path}/trial`} params={{}} {...trial} /></>}>
       <Distribution ontology={ontology} path={`${path}/spread`} from={of.label} what={of.name === SUBJECT ? '位客户' : `条${of.label}`} />
       <SourceFile definition={item.definition} />
     </Sheet>

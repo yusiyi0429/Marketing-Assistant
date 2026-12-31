@@ -6,13 +6,16 @@ import { compileActions } from '../actions/compile.ts';
 import type { WritePlan } from '../api.ts';
 import type { Stack } from '../engine/processes.ts';
 import { semanticsOf, workingDocs, workingFiles, type Files } from '../engine/release.ts';
-import { aligned } from '../line-diff.ts';
 import { lostQuotes } from '../quality/quotes.ts';
 import { compileRules } from '../rules/compile.ts';
 import { generate } from '../rules/generate.ts';
 import { parseRules, RuleProblems } from '../rules/load.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import { compose, type Choice, type Composed } from './adopt.ts';
+import { movesPeople, pendingOf, withChanges, type StoredChange } from './changes.ts';
+import { readTerm } from './edit-text.ts';
+import { hunksOf } from './hunks.ts';
+import { BANK, lineage, readStatements } from './ontology-text.ts';
 
 // ---------- 核对 ----------
 
@@ -33,7 +36,36 @@ const itemsIn = ({ vocabulary: { classes, properties, enumValues }, constraints,
   ...policies.map((p) => [`策略 ${p.label}`, flat(p)] as const),
 ]);
 
-/** 加完以后应当读出来的样子。 */
+/** 填表改的几条应当读出来的样子。files 是改完、还没有加候选的文件。 */
+function edited(before: Semantics, files: Files, changes: StoredChange[]): Semantics {
+  const after = structuredClone(before);
+  const { classes, properties, enumValues } = after.vocabulary;
+  for (const { target } of changes) {
+    const fields = readTerm(files, target);
+    if (fields === null) continue; // 函数和客群的原文不在本体里
+    const { label, synonyms, comment, unit, derivation, limits } = fields;
+    const term = { label, synonyms, comment };
+    for (const value of enumValues) if (value.name === target) Object.assign(value, term);
+    const known = classes.get(target) ?? properties.get(target);
+    if (known) Object.assign(known, term, unit === undefined ? {} : { unit });
+    const property = properties.get(target);
+    if (property?.derived && derivation) property.derived.by = derivation;
+    const limit = limits && after.constraints.find((c) => c.property === target && c.class === property!.domain);
+    if (limit) Object.assign(limit, { required: limits.required }, limits.range ?? {});
+  }
+  // 换了上级，上下几级、披露语、活动继承的策略都跟着变
+  const statements = readStatements(files[BANK]!);
+  const disclosures = new Map(statements.map((s) => [s.name, s.disclosure]));
+  for (const c of classes.values()) {
+    c.ancestors = lineage(statements, c.name);
+    c.disclosure = c.ancestors.map((name) => disclosures.get(name)).find((d) => typeof d === 'string') ?? null;
+  }
+  for (const c of classes.values()) c.descendants = [...classes.values()].filter((other) => other.ancestors.includes(c.name)).map((other) => other.name);
+  for (const c of after.campaigns) c.policies = after.policies.filter((p) => classes.get(c.class)!.ancestors.includes(p.appliesTo));
+  return after;
+}
+
+/** 再加上候选以后应当读出来的样子。 */
 function expected(before: Semantics, { declared, bindings, synonyms }: Composed): Semantics {
   const after = structuredClone(before);
   const { classes, properties } = after.vocabulary;
@@ -78,40 +110,38 @@ function problemsIn(e: unknown): string[] {
   return [`${file}:${wrong[1]}  ${wrong[2]}`];
 }
 
-/** 改完的能不能编译，原来的东西有没有变。没有问题返回空。 */
-async function check(stack: Stack, before: Files, composed: Composed, docs: Files, asOf: string): Promise<string[]> {
-  if (composed.problems.length > 0) return composed.problems;
+type Checked = { problems: string[]; /** 查询会变的活动。 */ affected: string[] };
+
+/** 等着写的都落上去以后的文件。changed 是落上了改动、还没有加候选的。 */
+type Applied = { composed: Composed; changed: Files; changes: StoredChange[] };
+
+/** 改完的能不能编译，不该变的有没有变。quiet 是只落上不该影响圈客的那些，和全部落上的一样时是空的。 */
+async function check(stack: Stack, before: Files, { composed, changed, changes }: Applied, quiet: Files | null, docs: Files, asOf: string): Promise<Checked> {
+  if (composed.problems.length > 0) return { problems: composed.problems, affected: [] };
   const queriesOf = (files: Files, semantics: Semantics, forRelease: boolean) =>
     generate(compileRules(parseRules(files, { forRelease }), semantics, forRelease ? docs : undefined), semantics.vocabulary.enumValues, asOf).files;
+  const bare = (query = '') => query.replace(/^\s*#.*\n/gm, ''); // 注释里写着中文名，改了说法就跟着变，圈的还是同一批人
+  const different = (a: Files, b: Files) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((name) => name.endsWith('.rq') && bare(a[name]) !== bare(b[name]));
   try {
     const [was, is] = [await semanticsOf(stack, before), await semanticsOf(stack, composed.files)];
     const queries = { before: queriesOf(before, was, false), after: queriesOf(composed.files, is, true) };
     compileActions(composed.files, is); // 动作也照本体检查，编译不了的存不了发布
-    const changed = [...new Set([...Object.keys(queries.before), ...Object.keys(queries.after)])]
-      .filter((name) => name.endsWith('.rq') && queries.before[name] !== queries.after[name]);
+    const middle = quiet === null ? queries.after : queriesOf(quiet, await semanticsOf(stack, quiet), false);
+    const moved = new Set(different(middle, queries.after).map((name) => name.split('.')[0]));
     const lost = lostQuotes(composed.files, docs).map(({ file, line, message }) => `${file}:${line}  ${message}`);
-    return [...lost, ...differences(expected(was, composed), is), ...changed.map((name) => `${name} 和原来的不同，圈到的人可能会变`)];
+    return {
+      problems: [
+        ...lost, ...differences(expected(edited(was, changed, changes), composed), is),
+        ...different(queries.before, middle).map((name) => `${name} 和原来的不同，圈到的人可能会变`),
+      ],
+      affected: is.campaigns.filter((c) => moved.has(c.name)).map((c) => c.label),
+    };
   } catch (e) {
-    return problemsIn(e);
+    return { problems: problemsIn(e), affected: [] };
   }
 }
 
 // ---------- 计划 ----------
-
-/** 连着的几行算一处。line 是改完的文件里从第几行起，从 1 数起。 */
-export function hunksOf(before: string, after: string): WritePlan['files'][number]['hunks'] {
-  const linesOf = (text: string) => (text === '' ? [] : text.replace(/\n$/, '').split('\n').map((line) => ({ text: line })));
-  const hunks: WritePlan['files'][number]['hunks'] = [];
-  let [line, isOpen] = [1, false];
-  for (const { mark, line: { text } } of aligned(linesOf(before), linesOf(after))) {
-    if (mark !== 'same' && !isOpen) hunks.push({ line, removed: [], added: [] });
-    isOpen = mark !== 'same';
-    if (mark === 'gone') hunks.at(-1)!.removed.push(text);
-    else line++;
-    if (mark === 'come') hunks.at(-1)!.added.push(text);
-  }
-  return hunks;
-}
 
 /** 每个文件改了哪几处。 */
 const filesChanged = (before: Files, after: Files): WritePlan['files'] =>
@@ -122,14 +152,13 @@ export function linesFor(files: Files, others: Choice[], choice: Choice): WriteP
   return filesChanged(compose(files, others).files, compose(files, [...others, choice]).files);
 }
 
-/** 写完还要人做的。 */
-function chores(changed: string[]): string[] {
-  const functions = changed.filter((file) => file.startsWith('functions/'));
+/** 写完还要人做的。added 是新加的文件。 */
+function chores(changed: string[], added: string[], affected: string[]): string[] {
+  const functions = added.filter((file) => file.startsWith('functions/'));
   return [
-    ...(changed.some((file) => file.startsWith('ontology/')) ? [
-      '更新单元测试的快照：pnpm exec vitest run -u --project integration semantic',
-      '起草时给模型看的词汇变了，重跑 pnpm eval:draft。要调用模型，要花钱',
-    ] : []),
+    ...(affected.length > 0 ? ['圈到的人可能变了，在发布页看人数，同步改 test/oracle.ts'] : []),
+    ...(changed.some((file) => file.startsWith('ontology/')) ? ['更新单元测试的快照：pnpm exec vitest run -u --project integration semantic'] : []),
+    ...(changed.includes(BANK) ? ['起草时给模型看的词汇变了，重跑 pnpm eval:draft。要调用模型，要花钱'] : []),
     ...(functions.length > 0 ? [`参数能填的范围是照口径里现有的数写的，要放宽就改 ${functions.join('、')}`] : []),
   ];
 }
@@ -140,20 +169,30 @@ export const stateOf = (root: string): string => hashOf([workingFiles(root), wor
 
 export type Prepared = { plan: WritePlan; /** 要写的文件，和写完的全文。 */ changed: Files; /** 照着算的文件是什么样子，写之前再看一眼。 */ basis: string };
 
-export async function prepare(stack: Stack, root: string, choices: Choice[], asOf: string): Promise<Prepared> {
+export async function prepare(stack: Stack, root: string, choices: Choice[], waiting: StoredChange[], asOf: string): Promise<Prepared> {
   const [before, docs, basis] = [workingFiles(root), workingDocs(root), stateOf(root)];
-  let composed: Composed;
-  try {
-    composed = compose(before, choices);
-  } catch (e) {
-    composed = { files: before, declared: [], bindings: [], synonyms: [], problems: problemsIn(e) }; // 客群要对着现有的函数写，函数文件改到一半就写不成
+  /** 先改已有的，再加候选：候选可能是加给改过的那一条的同义词。 */
+  function apply(changes: StoredChange[]): Applied {
+    const { files } = withChanges(before, changes);
+    try {
+      return { composed: compose(files, choices), changed: files, changes };
+    } catch (e) {
+      return { composed: { files: before, declared: [], bindings: [], synonyms: [], problems: problemsIn(e) }, changed: files, changes }; // 客群要对着现有的函数写，函数文件改到一半就写不成
+    }
   }
-  const changed = Object.fromEntries(Object.entries(composed.files).filter(([file, text]) => before[file] !== text));
-  const problems = await check(stack, before, composed, docs, asOf);
+  const { done, stale } = withChanges(before, waiting);
+  const still = done.filter((c) => !movesPeople(before, c));
+  const all = apply(done);
+  const { files } = all.composed;
+  const changed = Object.fromEntries(Object.entries(files).filter(([file, text]) => before[file] !== text));
+  const names = Object.keys(changed);
+  const { problems, affected } = await check(stack, before, all, still.length === done.length ? null : apply(still).composed.files, docs, asOf);
+  const [ids, changes] = [choices.map((c) => c.id), done.map((c) => c.target)];
   return {
     changed, basis,
     plan: {
-      ids: choices.map((c) => c.id), problems, after: chores(Object.keys(changed)), token: hashOf([basis, changed]),
+      ids, changes, skipped: stale.map((c) => pendingOf(c, before).title), affected, problems,
+      after: chores(names, names.filter((file) => before[file] === undefined), affected), token: hashOf([basis, changed, ids, changes]),
       files: filesChanged(before, changed),
     },
   };

@@ -1,10 +1,10 @@
 // 抽取页：左边是候选，按来源分组；中间是这一条和采纳后要写的几行；右边是出处，文档来的标出那一句。处置完一起写进文件。见实施计划第 12.5 节。
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, CircleDashed, FileCheck, FilePen, Merge, RotateCw, TriangleAlert, X } from 'lucide-react';
-import { REJECT_REASONS, type Adoption, type AdoptionPreview, type CandidateSource, type Disposal, type Extracted, type Operator, type RejectReason, type ReviewedCandidate, type Ruling, type WritePlan, type WrittenFiles } from '../../../src/api.ts';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, CircleDashed, FileCheck, FilePen, Merge, RotateCw, TriangleAlert, Undo2, X } from 'lucide-react';
+import { REJECT_REASONS, type Adoption, type AdoptionPreview, type CandidateSource, type Disposal, type Extracted, type Operator, type PendingChange, type RejectReason, type ReviewedCandidate, type Ruling, type WritePlan, type WrittenFiles } from '../../../src/api.ts';
+import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { Card } from '#ui/card';
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '#ui/combobox';
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '#ui/empty';
 import { Input } from '#ui/input';
 import { Kbd } from '#ui/kbd';
@@ -14,11 +14,9 @@ import { get, post } from '../http.ts';
 import { useLatest } from '../latest.ts';
 import { useDoing } from './doing.ts';
 import { Hunks } from './Diff.tsx';
-import { Failed, FOCUS, Part, Pending, Point, Points, Sheet, Title, Trouble, useTitle } from './parts.tsx';
-import { candidateAt } from './places.ts';
-
-/** 写进文件之前先看的那一页，在地址里占候选编号的位置。候选的编号里都有冒号，撞不上。 */
-const WRITING = 'writing';
+import { Field, TermPicker } from './fields.tsx';
+import { Failed, FOCUS, Part, Pending, Point, Points, Sheet, timeOf, Title, Trouble, useTitle } from './parts.tsx';
+import { candidateAt, editAt, WRITING } from './places.ts';
 
 const SOURCES: Record<CandidateSource, string> = { documents: '活动文档', rules: '现有口径', tables: '表结构' };
 const KINDS: Record<ReviewedCandidate['kind'], string> = {
@@ -30,7 +28,6 @@ const nameOf = (c: ReviewedCandidate) => {
   return label || name;
 };
 const isWaiting = ({ ruling: r }: ReviewedCandidate) => (r.status === 'adopted' || r.status === 'merged') && !r.written;
-const timeOf = (at: string) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 type Page = { answer: Extracted; operator: Operator; put: (answer: Extracted) => void };
 
@@ -49,11 +46,11 @@ export function ExtractionPage({ operator, name }: { operator: Operator; name: s
   if (answer === null) return trouble === null ? <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" /> : <div className="mx-auto px-6"><Trouble onRetry={again}>{trouble}</Trouble></div>;
   const page: Page = { answer, operator, put };
   const refresh = () => void run('refresh', () => post<Extracted>('/api/extraction/refresh', { operator_id: operator.id }), put);
-  if (all.length === 0) return (
+  if (all.length + answer.changes.length === 0 && name !== WRITING) return (
     <Empty><EmptyHeader><EmptyTitle>还没有抽取过</EmptyTitle></EmptyHeader><EmptyContent><Button onClick={refresh} disabled={busy !== null}>{busy ? '正在抽取' : '抽取'}</Button>{refused && <Failed>{refused.message}</Failed>}</EmptyContent></Empty>
   );
 
-  const waiting = all.filter(isWaiting);
+  const waiting = all.filter(isWaiting).length + answer.changes.length;
   // 能整批采纳的：表结构来的，有中文名，名字不撞
   const easy = all.filter((c) => c.source === 'tables' && c.ruling.status === 'pending' && c.blocked === null && c.proposed.label !== '' && !answer.terms.some((t) => t.name === c.proposed.name));
   const last = answer.extracted_at.tables;
@@ -92,15 +89,15 @@ export function ExtractionPage({ operator, name }: { operator: Operator; name: s
         </nav>
         {refused && <Failed>{refused.message}</Failed>}
         <div className="flex items-center gap-2 max-lg:sticky max-lg:bottom-0 max-lg:bg-background max-lg:py-3">
-          {waiting.length > 0 && open !== WRITING && <Button size="lg" className="flex-1" nativeButton={false} render={<a href={candidateAt(WRITING)} />}><FilePen data-icon="inline-start" />写进文件 {waiting.length} 条</Button>}
-          <Button variant="secondary" size="lg" className={waiting.length > 0 && open !== WRITING ? '' : 'flex-1'} disabled={busy !== null} onClick={refresh} title={last === null ? undefined : `上次 ${timeOf(last)}`}>
+          {waiting > 0 && open !== WRITING && <Button size="lg" className="flex-1" nativeButton={false} render={<a href={candidateAt(WRITING)} />}><FilePen data-icon="inline-start" />写进文件 {waiting} 条</Button>}
+          <Button variant="secondary" size="lg" className={waiting > 0 && open !== WRITING ? '' : 'flex-1'} disabled={busy !== null} onClick={refresh} title={last === null ? undefined : `上次 ${timeOf(last)}`}>
             <RotateCw data-icon="inline-start" className={busy === 'refresh' ? 'animate-spin' : ''} />{busy === 'refresh' ? '正在抽取' : '重新抽取'}
           </Button>
         </div>
       </div>
       <Card key={open} className={`block min-h-0 gap-0 overflow-y-auto py-0 shadow-xl shadow-shade/5 ${name === null ? 'max-lg:hidden' : ''}`}>
         <Button variant="ghost" size="sm" className="mt-5 ml-4 lg:hidden" nativeButton={false} render={<a href="#/extraction" />}><ArrowLeft data-icon="inline-start" />全部</Button>
-        {open === WRITING ? <Writing operator={operator} count={waiting.length} onWritten={again} />
+        {open === WRITING ? <Writing operator={operator} count={waiting} changes={answer.changes} onChanged={again} />
           : picked ? <Candidate key={picked.ruling.status} c={picked} {...page} onDisposed={(now) => next(now, picked.id)} />
           : <Empty><EmptyHeader><EmptyTitle>没有这条候选</EmptyTitle></EmptyHeader></Empty>}
       </Card>
@@ -203,26 +200,6 @@ function Fields({ c, draft, onChange, terms }: { c: ReviewedCandidate; draft: Ad
     </div>
   );
 }
-const Field = ({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) => (
-  <label className={`block ${wide ? 'sm:col-span-2' : ''}`}><span className="mb-1.5 block pl-3 text-xs font-medium text-muted-foreground">{label}</span>{children}</label>
-);
-
-type Term = Extracted['terms'][number];
-/** 从本体里选一条，中文名和英文名都搜得到。 */
-function TermPicker({ label, terms, value, onChange, canClear = false, autoFocus = false, className = '' }: {
-  label: string; terms: Term[]; value: string | null; onChange: (name: string | null) => void; canClear?: boolean; autoFocus?: boolean; className?: string;
-}) {
-  return (
-    <Combobox items={terms} value={terms.find((t) => t.name === value) ?? null} onValueChange={(t: Term | null) => onChange(t?.name ?? null)} autoHighlight
-      itemToStringLabel={(t: Term) => t.label} filter={(t: Term, query: string) => [t.label, t.name].some((text) => text.toLowerCase().includes(query.trim().toLowerCase()))}>
-      <ComboboxInput aria-label={label} autoFocus={autoFocus} showClear={canClear && value !== null} className={`h-11 ${className}`} />
-      <ComboboxContent>
-        <ComboboxEmpty>没有这一条</ComboboxEmpty>
-        <ComboboxList>{(t: Term) => <ComboboxItem key={t.name} value={t}>{t.label}<span className="ml-auto text-xs font-normal text-muted-foreground">{t.name}</span></ComboboxItem>}</ComboboxList>
-      </ComboboxContent>
-    </Combobox>
-  );
-}
 
 /** 停下来才去问会写哪几行。新的没到，旧的淡着。 */
 function Preview({ id, draft }: { id: string; draft: Adoption }) {
@@ -300,13 +277,14 @@ function Marked({ text, quote }: { text: string; quote: string }) {
 
 // ---------- 写进文件 ----------
 
-function Writing({ operator, count, onWritten }: { operator: Operator; count: number; onWritten: () => void }) {
+function Writing({ operator, count, changes, onChanged }: { operator: Operator; count: number; changes: PendingChange[]; onChanged: () => void }) {
   const [plan, setPlan] = useState<WritePlan | null>(null);
   const [done, setDone] = useState<{ files: string[]; after: string[] } | null>(null);
   const { busy, refused, run } = useDoing();
   const look = () => void run('plan', () => post<WritePlan>('/api/extraction/plan', { operator_id: operator.id }), setPlan);
-  useEffect(() => { if (count > 0) look(); }, []);
-  const write = () => run('write', () => post<WrittenFiles>('/api/extraction/write', { operator_id: operator.id, token: plan!.token }), ({ files }) => { setDone({ files, after: plan!.after }); onWritten(); });
+  useEffect(() => { if (count > 0) look(); }, [count]); // 撤回一条，计划就要重新算
+  const write = () => run('write', () => post<WrittenFiles>('/api/extraction/write', { operator_id: operator.id, token: plan!.token }), ({ files }) => { setDone({ files, after: plan!.after }); onChanged(); });
+  const withdraw = ({ target }: PendingChange) => void run(target, () => post(`/api/changes/${encodeURIComponent(target)}`, { operator_id: operator.id, definition: null }), onChanged);
 
   if (done) return (
     <div className="mx-auto max-w-4xl animate-in px-6 py-6 duration-300 fade-in md:px-9 md:py-8">
@@ -320,12 +298,26 @@ function Writing({ operator, count, onWritten }: { operator: Operator; count: nu
   return (
     <div className="mx-auto max-w-4xl animate-in px-6 py-6 duration-300 fade-in md:px-9 md:py-8">
       <Title action={plan && (stale ? <Button size="lg" variant="secondary" disabled={busy !== null} onClick={look}>重新看</Button>
-        : <Button size="lg" disabled={busy !== null || plan.problems.length > 0} onClick={() => void write()}><FilePen data-icon="inline-start" />{busy === 'write' ? '正在写' : '写进文件'}</Button>)}>{count} 条要写</Title>
+        : <Button size="lg" disabled={busy !== null || plan.problems.length > 0 || plan.files.length === 0} onClick={() => void write()}><FilePen data-icon="inline-start" />{busy === 'write' ? '正在写' : '写进文件'}</Button>)}>{count} 条要写</Title>
       {refused && <Failed>{refused.message}</Failed>}
       {refused && plan === null && <Button variant="outline" size="sm" className="mt-4" onClick={look}>重试</Button>}
       {plan === null ? refused === null && <Pending className="mt-7 h-80" /> : (
         <div className={busy === 'plan' ? 'opacity-40' : ''}>
           {plan.problems.length > 0 && <Failed>{plan.problems.join('\n')}</Failed>}
+          {changes.length > 0 && (
+            <Part title={`改了 ${changes.length} 条定义`}>
+              <ul className="mt-2 flex flex-col">
+                {changes.map((c) => (
+                  <li key={c.target} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-sm">
+                    <a href={editAt(c.target, c.name)} className={`rounded-full font-medium underline decoration-border underline-offset-4 hover:decoration-current ${FOCUS}`}>{c.title}</a>
+                    <span className={`text-xs ${c.stale ? 'text-destructive' : 'text-muted-foreground'}`}>{c.stale ? '文件里的原文又变了，这次不写，要重新改' : `${c.by} ${timeOf(c.at)}`}</span>
+                    <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" disabled={busy !== null} onClick={() => withdraw(c)}><Undo2 data-icon="inline-start" />撤回</Button>
+                  </li>
+                ))}
+              </ul>
+            </Part>
+          )}
+          {plan.affected.length > 0 && <Part title={`${plan.affected.length} 个活动的查询会变`}><p className="mt-2.5 flex flex-wrap gap-1.5">{plan.affected.map((label) => <Badge key={label} variant="outline" className="h-6 px-2.5">{label}</Badge>)}</p></Part>}
           <Part title={`改 ${plan.files.length} 个文件`}><div className="mt-3"><Hunks files={plan.files} /></div></Part>
           {plan.after.length > 0 && <Part title="写完还要做"><Points>{plan.after.map((text) => <Point key={text} text={text} />)}</Points></Part>}
         </div>

@@ -5,7 +5,7 @@ import { compose, flawOfName, flawsOfFunction, functionOf, obstacle, type Choice
 import type { CandidateRecord, DocumentRecord } from '../../src/extract/candidate.ts';
 import { readMaps } from '../../src/extract/ontology-text.ts';
 import { extractRules } from '../../src/extract/rules.ts';
-import { hunksOf } from '../../src/extract/write.ts';
+import { hunksOf } from '../../src/extract/hunks.ts';
 import { lostQuotes } from '../../src/quality/quotes.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';

@@ -1,6 +1,6 @@
 // 本体页、函数和动作页共用的几块：一节的标题，出处，用在哪里，定义的原文，向服务取内容，等着、取不到、没有这一样时看见什么。
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, FileText, Hand, Megaphone, Minus, ShieldCheck, Sigma, Table2, Users, Workflow } from 'lucide-react';
+import { ChevronDown, FileText, Hand, Megaphone, Minus, Pencil, ShieldCheck, Sigma, Table2, Users, Workflow } from 'lucide-react';
 import type { Definition, Ontology, Usage } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
@@ -11,6 +11,8 @@ import { fetching } from '../http.ts';
 import { itemAt, labelIn, NAME, termAt } from './places.ts';
 
 export const count = (n: number): string => n.toLocaleString('en-US');
+
+export const timeOf = (at: string): string => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** 能点的都一样：键盘走到时有一圈。 */
 export const FOCUS = 'outline-none focus-visible:ring-3 focus-visible:ring-ring/40';
@@ -69,6 +71,9 @@ export function Origin({ source, definition }: { source: string; definition: Def
     </Collapsible>
   );
 }
+
+/** 去改这一条。 */
+export const Edit = ({ href, label = '修改' }: { href: string; label?: string }) => <Button variant="secondary" nativeButton={false} render={<a href={href} />}><Pencil data-icon="inline-start" />{label}</Button>;
 
 const KINDS = [
   ['functions', '个函数', Sigma], ['segments', '个客群', Users], ['policies', '条策略', ShieldCheck], ['campaigns', '个活动', Megaphone], ['actions', '个动作', Hand],

@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS app.candidate (
   CHECK (written_at IS NULL OR disposal IS NOT NULL)
 );
 
+-- 在页面上改的定义，一条一行，一条定义同时只有一份待写的。撤回就删掉，写进文件的留着。
+CREATE TABLE IF NOT EXISTS app.change (
+  change_id  INTEGER     PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+  target     TEXT        NOT NULL,                     -- 英文名，或者函数、客群的文件
+  pieces     JSONB       NOT NULL,                     -- 改哪几处，原文和新的，见 src/extract/edit-text.ts
+  changed_by TEXT        NOT NULL REFERENCES app.operator,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  written_at TIMESTAMPTZ                               -- 写进文件的时间，没有写的是空的
+);
+CREATE UNIQUE INDEX IF NOT EXISTS change_waiting ON app.change (target) WHERE written_at IS NULL;
+
 -- 复核，一处改动一行，改了主意就换掉。全部通过时才填 app.rule_release.reviewed_by，能不能启用只看那一列。
 CREATE TABLE IF NOT EXISTS app.release_review (
   release_id  INTEGER     NOT NULL REFERENCES app.rule_release,

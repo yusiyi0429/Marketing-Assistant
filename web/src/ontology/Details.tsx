@@ -1,11 +1,11 @@
 // 右边的详情：打开的是一个类、属性、关系、策略还是活动，各看各的。都有定义、出处、用在哪里。
 import type { ReactNode } from 'react';
-import { ArrowRight, ChevronRight } from 'lucide-react';
+import { ArrowRight, ChevronRight, Pencil } from 'lucide-react';
 import type { Ontology, OntologyCampaign, OntologyClass, OntologyPolicy, OntologyProperty, OntologyRelation } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { count, FOCUS, Origin, Part, Point, Points, Tag, Uses } from './parts.tsx';
-import { itemAt, labelIn, termAt, type Group } from './places.ts';
+import { editAt, itemAt, labelIn, termAt, type Group } from './places.ts';
 
 export type Term =
   | { kind: 'class'; term: OntologyClass } | { kind: 'property'; term: OntologyProperty } | { kind: 'relation'; term: OntologyRelation }
@@ -32,6 +32,11 @@ export function Details({ ontology, open }: { ontology: Ontology; open: Term }) 
 /** 上面几级，从最上面的到直接的上级。 */
 const above = (ontology: Ontology, name: string | null): string[] => (name === null ? [] : [...above(ontology, ontology.classes.find((c) => c.name === name)?.parent ?? null), name]);
 
+const Pen = ({ name, label }: { name: string; label: string }) => (
+  <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={`改${label}`} title="修改" nativeButton={false} render={<a href={editAt(name)} />}><Pencil /></Button>
+);
+
+/** 策略和活动在页面上改不了，它们没有同义词。 */
 function Heading({ ontology, trail, term, side }: { ontology: Ontology; trail: string[]; term: { name: string; label: string; comment: string | null; synonyms?: string[] }; side: ReactNode }) {
   return (
     <>
@@ -40,7 +45,7 @@ function Heading({ ontology, trail, term, side }: { ontology: Ontology; trail: s
           {trail.map((name) => <span key={name} className="flex items-center gap-1"><a href={termAt(name)} className={`rounded-full hover:text-foreground ${FOCUS}`}>{labelIn(ontology, name)}</a><ChevronRight className="size-3" /></span>)}
         </p>
       )}
-      <h1 className="font-heading text-3xl leading-tight font-semibold text-balance">{term.label}</h1>
+      <div className="flex items-start justify-between gap-2"><h1 className="font-heading text-3xl leading-tight font-semibold text-balance">{term.label}</h1>{term.synonyms && <Pen name={term.name} label={term.label} />}</div>
       <p className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-4 text-sm text-muted-foreground"><span className="wrap-anywhere">{term.name}</span><span>{side}</span></p>
       {term.comment && <p className="mt-3 text-sm leading-relaxed">{term.comment}</p>}
       {(term.synonyms ?? []).length > 0 && <p className="mt-2 text-sm text-muted-foreground">也叫 {term.synonyms!.join('、')}</p>}
@@ -98,7 +103,7 @@ function PropertyDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
       {values.length > 0 && (
         <Part title="取值">
           <ul className="mt-2 flex flex-col gap-2.5 text-sm">
-            {values.map(({ code, label, comment }) => <li key={code} className="flex items-baseline gap-4"><span className="min-w-0">{label}{comment && <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{comment}</span>}</span><span className="ml-auto text-xs text-muted-foreground">{code}</span></li>)}
+            {values.map(({ name, code, label, comment }) => <li key={code} className="flex items-baseline gap-4"><span className="min-w-0">{label}{comment && <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{comment}</span>}</span><span className="ml-auto text-xs text-muted-foreground">{code}</span><span className="-my-2 -ml-2 self-center"><Pen name={name} label={label} /></span></li>)}
           </ul>
         </Part>
       )}

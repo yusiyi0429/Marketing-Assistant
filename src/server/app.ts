@@ -13,6 +13,7 @@ import { Rejected } from '../rejected.ts';
 import { findSession, openSession, operators, type Session } from '../session.ts';
 import type { Toolbox } from '../tools/tools.ts';
 import { read } from './body.ts';
+import { changeRoutes } from './changes.ts';
 import { extractionRoutes } from './extraction.ts';
 import { releaseRoutes } from './releases.ts';
 
@@ -101,6 +102,7 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
     })
 
     // 抽取页和发布页，要签入
+    .route('/api/changes', changeRoutes(pool, stack))
     .route('/api/extraction', extractionRoutes(pool, stack))
     .route('/api/releases', releaseRoutes(pool, stack));
 }
