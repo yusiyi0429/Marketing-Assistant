@@ -57,7 +57,7 @@ export type ManifestCampaign = {
 };
 export type Generated = {
   campaigns: ManifestCampaign[];
-  /** 文件名到内容：rules.toml、<活动>.suitable.rq、<活动>.match.rq、<活动>.evidence.rq，写了排法的还有 <活动>.order.rq。 */
+  /** 文件名到内容：rules.toml、<活动>.suitable.rq、<活动>.match.rq、<活动>.evidence.rq、<活动>.list.rq，写了排法的还有 <活动>.order.rq。 */
   files: Record<string, string>;
 };
 
@@ -96,6 +96,7 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
     // 两份独立查询各自把条件写全，不引用规则，才能拿来核对规则
     files[`${campaign.name}.suitable.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(suitable.map(inline), say, asOf)}\n`;
     files[`${campaign.name}.match.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(nodes.map(inline), say, asOf)}\n`;
+    files[`${campaign.name}.list.rq`] = `${PREFIXES}SELECT DISTINCT ?c ${where(nodes.map(inline), say, asOf, OWN, IS_OWN)}\n`; // 名单用的，只算一位客户经理名下的
     const { query, judgements } = evidence(nodes.map(inline), asOf);
     files[`${campaign.name}.evidence.rq`] = query;
     if (c.order) files[`${campaign.name}.order.rq`] = orderQuery(c.order.tally, asOf);
@@ -115,9 +116,13 @@ export function generate(compiled: Compiled, codes: EnumTerm[], asOf: string): G
 
 export const topLevel = (node: Node): Node[] => (node.kind === 'all' ? node.items : [node]);
 
-/** among 是从哪些客户里挑，默认是全部。 */
-function where(nodes: Node[], say: (node: Node) => string, asOf: string, among = 'a :Customer'): string {
-  const { clause } = renderer(asOf);
+/** 一位客户经理名下的客户。 */
+const OWN = `:managedBy ${MANAGER_IRI}`;
+const IS_OWN = `?c ${OWN} . `;
+
+/** among 是从哪些客户里挑，默认是全部。inside 要写进每个子查询，见 renderer。 */
+function where(nodes: Node[], say: (node: Node) => string, asOf: string, among = 'a :Customer', inside = ''): string {
+  const { clause } = renderer(asOf, inside);
   return `WHERE {\n  ?c ${among} .\n${nodes.map((n) => `  ${comment(say(n))}\n  ${clause(n, '?c')}\n`).join('')}}`;
 }
 
@@ -138,7 +143,7 @@ function conditionsOf({ rule, eligibility, policies }: CompiledCampaign) {
 
 /** 一位客户经理名下的客户，各算一个排先后用的数。一条记录都没有的客户不在里面。 */
 function orderQuery(tally: Tallied, asOf: string): string {
-  const { select, result } = renderer(asOf).tally(tally, '?c', `?c :managedBy ${MANAGER_IRI} . `);
+  const { select, result } = renderer(asOf, IS_OWN).tally(tally, '?c');
   return `${PREFIXES}SELECT ?c (${result} AS ?value) WHERE { { ${select} } }\n`;
 }
 

@@ -133,6 +133,17 @@ describe('主动联系用的几样', () => {
     `);
     expect([find('AffluentWealthInvite').order, find('PensionWeek').order]).toEqual([{ label: '近 3 个整月平均资产', unit: '元' }, null]);
   });
+  test('名单的查询：工号写进每个子查询，不只在最外面', () => {
+    const lists = Object.entries(files).filter(([name]) => name.endsWith('.list.rq'));
+    expect(lists).toHaveLength(20);
+    expect(files['PlatinumUpgrade.list.rq']!.match(/SELECT/g)!.length).toBeGreaterThan(2);
+    for (const [name, query] of lists) {
+      const [selects, scoped] = [/SELECT (?:DISTINCT )?\?c /g, /\?c :managedBy <[^>]*manager\/\{manager_id\}> \./g].map((pattern) => query.match(pattern)!.length);
+      expect(scoped, name).toBe(selects);
+      // 去掉工号，就是能联系的独立查询
+      expect(query.replace(/\?c :managedBy <[^>]*> \.\n/, '?c a :Customer .\n').replace(/\?c :managedBy <[^>]*> \. /g, '')).toBe(files[name.replace('.list.', '.match.')]);
+    }
+  });
   test('清单里有名额、不能同一通讲的活动，两边都写上', () => {
     expect(campaigns.filter((c) => c.quota !== null).map((c) => [c.campaign, c.quota])).toEqual([['AffluentWealthInvite', 600], ['LargeCertificate', 1_200], ['PlatinumUpgrade', 300]]);
     expect(find('SeniorDepositCare').apartFrom).toEqual(['AffluentWealthInvite', 'FundAutoInvest', 'FundTopUp', 'IdleCashToWealth', 'PensionAccountGift', 'PensionWeek', 'WealthCheckup', 'WealthMaturityRenewal']);
