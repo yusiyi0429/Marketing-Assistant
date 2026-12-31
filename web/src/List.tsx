@@ -182,7 +182,7 @@ function Detail({ ask, customer, place, refused, connecting, onContact }: {
           <span className="text-sm text-muted-foreground">{place ?? '已经不在名单里'}</span>
           <Button variant="ghost" size="icon" className="ml-auto self-center md:hidden" aria-expanded={open} aria-label="为什么是这一位" onClick={() => setOpen(!open)}><ChevronUp className={`transition-transform duration-300 ease-spring ${open ? 'rotate-180' : ''}`} /></Button>
         </div>
-        {place !== null && <p className={`mt-2 min-h-10 text-sm ${open ? '' : 'max-md:hidden'}`}>{found ? found.place?.reason : trouble === null && <Skeleton className="h-5 w-4/5 rounded-full" />}</p>}
+        {place !== null && <div className={`mt-2 min-h-10 text-sm ${open ? '' : 'max-md:hidden'}`}>{found ? found.place?.reason : trouble === null && <Skeleton className="h-5 w-4/5 rounded-full" />}</div>}
         {/* 离开名单的联系不了。按钮留着，焦点不会丢，上下键接着用 */}
         <Button variant={place === null ? 'secondary' : 'brand'} size="xl" className="mt-3 w-full aria-disabled:cursor-default" aria-disabled={connecting || place === null} onClick={() => { if (place !== null) onContact(); }}><Phone className={connecting ? 'animate-ring' : ''} />联系这位客户</Button>
         {refused !== null && <p role="alert" className="mt-3 animate-in text-sm text-destructive duration-300 fade-in">{refused}</p>}
