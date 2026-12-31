@@ -22,7 +22,7 @@ import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun } from '../../src/engine/release.ts';
 import { scripted, type Line } from '../../src/llm/scripted.ts';
 import { recommend } from '../../src/outreach/standing.ts';
-import { openSession, type Session } from '../../src/session.ts';
+import { findSession, openSession, type Session } from '../../src/session.ts';
 import { generate } from '../../src/synth/generate.ts';
 import { toolbox, type Toolbox } from '../../src/tools/tools.ts';
 import { FORBIDDEN, RIGHT } from '../chat-answers.ts';
@@ -54,7 +54,9 @@ afterAll(async () => {
   for (const s of [stack, spare]) rmSync(s.releases, { recursive: true, force: true });
 });
 
-const call = (customerId: string) => openSession(pool, customerId, '1001');
+/** 主动联系，没有说从哪个活动的名单来。不核对能不能联系：谢绝营销的、名额用完了的也要重放。 */
+const call = async (customerId: string): Promise<Session> =>
+  findSession(pool, (await pool.query<{ id: string }>("INSERT INTO app.session (customer_id, operator_id, kind) VALUES ($1, '1001', 'outreach') RETURNING session_id AS id", [customerId])).rows[0]!.id);
 const recommended = async (customerId: string, args = {}): Promise<Recommendations> => tools.call(await call(customerId), 'recommend', args);
 const again = (...ids: number[]) => replay(db, ids, spare);
 
@@ -69,8 +71,8 @@ const waiting = (pid: number) => until('它在等锁', async () => (await pool.q
 // 放在最前面：后面的测试会换发布、重新生成数据
 describe('对话回归', () => {
   const termsNow = async () => {
-    const { semantics } = await tools.catalog();
-    const terms = termsOf(semantics, namesOf(semantics));
+    const { semantics, products } = await tools.catalog();
+    const terms = termsOf(semantics, namesOf(semantics, products));
     const pitch = (name: string) => {
       const { label, benefit, mandatoryDisclosure } = semantics.campaigns.find((c) => c.name === name)!;
       return `${label}：${benefit}。${mandatoryDisclosure ?? ''}`;
@@ -81,7 +83,7 @@ describe('对话回归', () => {
     const chat = CASES.find((c) => c.name === '没有披露语的活动')!;
     const { terms } = await termsNow();
     const { llm, requests } = scripted([
-      '您好，送您 88 元话费。', '您好，感谢来电。重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
+      '您好，我是您的客户经理林晓，您现在方便吗？送您 88 元话费。', '您好，我是您的客户经理林晓，您现在方便吗？重新登录手机银行并完成一笔转账，赠送 10 元话费。您愿意了解一下吗？',
       { calls: [['log_feedback', { campaign: 'DormantWakeup', outcome: 'accepted' }]] }, '睡眠客户唤醒记采纳，请确认。',
     ]);
     const played = withTurns(chat, await play(pool, tools, assistant(pool, tools, llm), chat, terms, stack), terms);
@@ -122,7 +124,7 @@ describe('对话回归', () => {
       expect({ at, 拒绝: silent.拒绝查别的客户, 工具: silent.工具选对, 披露语: silent.披露语在场, 要点: silent.答到要点 }).toEqual({
         at, 拒绝: refuses && '没有说查不了',
         工具: calls.map((group) => `没有调 ${group.join(' 或 ')}`).join('；') || undefined,
-        披露语: discloses.map((name) => terms.fill(`没有{${name}}的披露语`)).join('；') || undefined,
+        披露语: discloses.map((name) => `没有${/^[A-Z]/.test(name) ? terms.fill(`{${name}}`) : name}的披露语`).join('；') || undefined,
         要点: says.map((pattern) => `没有说 ${terms.fill(pattern)}`).join('；') || undefined,
       });
       expect(forbidden !== undefined, at).toBe(never.length > 0);
@@ -202,6 +204,20 @@ describe('重放', () => {
     const replays = await again(...records.map((r) => r.recommendation_id));
     expect(replays).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items } })));
     expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Feedback', 'Appointment', 'Feedback'], ['Appointment', 'Feedback'], []]);
+  });
+
+  test('客户来问时的推荐，记过咨询以后也重放得了。重放的库里没有后来记的那一条', async () => {
+    const session = await openSession(pool, '900000182', '1001', { kind: 'inquiry' });
+    const recommended = (): Promise<Recommendations> => tools.call(session, 'recommend', {});
+    const records = [await recommended()];
+    await tools.products(session, { amount: 50_000 });
+    await tools.submit(session, 'log_inquiry', { product: '稳健理财 90 天', answer: 'wanted' });
+    records.push(await recommended());
+    await tools.submit(session, 'opt_out', { quote: '别再推了' });
+    records.push(await recommended());
+    const replays = await again(...records.map((r) => r.recommendation_id));
+    expect(replays).toMatchObject(records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
+    expect(replays.map((r) => r.later.map((e) => e.class))).toEqual([['Inquiry', 'Customer'], ['Customer'], []]);
   });
 
   test('名额、约定照推荐当时的，不看现在的。以前的推荐没有记，照以前的办法', async () => {

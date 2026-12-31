@@ -75,10 +75,10 @@ export function Dial({ desk: { connecting, start } }: { desk: Desk }) {
   );
 }
 
-/** 唯一能结束的地方。答复都记了，结束就亮起来。 */
+/** 唯一能结束的地方。主动联系的答复都记了，结束就亮起来；客户来问没有问完的时候，不亮。 */
 export function Island({ call, desk }: { call: Call; desk: Desk }) {
-  const { customerId, since, until, cards, answers } = call;
-  const done = cards.items.length > 0 && cards.items.every(({ campaign }) => answers[campaign] !== undefined);
+  const { customerId, since, until, cards, answers, search } = call;
+  const done = search === null && cards.items.length > 0 && cards.items.every(({ campaign }) => answers[campaign] !== undefined);
   const box = useMorph();
   return (
     <div ref={box} className="flex h-12 items-center gap-3 rounded-full bg-island pr-1.5 pl-5 text-island-foreground shadow-xl shadow-shade/15 *:animate-in *:duration-500 *:fade-in">

@@ -61,3 +61,11 @@
     sh:property [ sh:path :appointmentReason ; sh:minCount 1 ] ;
     sh:property [ sh:path :appointmentKind ;   sh:minCount 1 ; sh:in ( "outreach" "inquiry" ) ] ;
     sh:property [ sh:path :bookedIn ;          sh:minCount 1 ] .
+
+:InquiryShape a sh:NodeShape ; sh:targetClass :Inquiry ;
+    sh:property [ sh:path :inquiryAmount ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path :neededInDays ;  sh:minInclusive 1 ] ;
+    sh:property [ sh:path :fluctuation ;   sh:in ( "none" "small" "large" ) ] ;
+    sh:property [ sh:path :inquiryAbout ] ;
+    sh:property [ sh:path :inquiryAnswer ; sh:minCount 1 ; sh:in ( "wanted" "thinking" "callback" ) ] ;
+    sh:property [ sh:path :inquiredIn ;    sh:minCount 1 ] .

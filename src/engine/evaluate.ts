@@ -9,7 +9,7 @@ import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { select, shorten } from '../sparql.ts';
 import { judge, show, type Status } from './evidence.ts';
 import { devStack, type Stack } from './processes.ts';
-import { rank, type RankContext, type Suppressed } from './rank.ts';
+import { isInquiry, rank, type RankContext, type Suppressed } from './rank.ts';
 import { activeRun, type ActiveRun } from './release.ts';
 
 export type CheckedCondition = Omit<ManifestCondition, 'judgement' | 'quote'> & {
@@ -73,11 +73,11 @@ export async function evidence(run: ActiveRun, customerId: string, campaign: str
 }
 
 /** 只谈约好的活动时，它的电话次数满了也放过。 */
-export const isWaived = (context: RankContext | null, campaign: string): boolean => context !== null && context.appointment_only && context.campaign === campaign;
+export const isWaived = (context: RankContext | null, campaign: string): boolean => context !== null && !isInquiry(context) && context.appointment_only && context.campaign === campaign;
 
-/** 规则判定能联系的，加上放过的，排序后取前 N 个，其余的说明为什么不推。 */
+/** 规则判定能联系的，加上放过的，排序后取前 N 个，其余的说明为什么不推。客户来问的看适合的，不看能不能联系。 */
 export async function ranking(run: ActiveRun, customerId: string, topN: number, context: RankContext | null) {
-  const names = await campaignsFor(run, customerId, 'contactableFor');
+  const names = await campaignsFor(run, customerId, isInquiry(context) ? 'suitableFor' : 'contactableFor');
   return rank(run.campaigns.filter((c) => names.includes(c.campaign) || isWaived(context, c.campaign)), topN, context);
 }
 
@@ -85,8 +85,8 @@ export async function ranking(run: ActiveRun, customerId: string, topN: number, 
 export async function recommendation(run: ActiveRun, customerId: string, topN: number, context: RankContext | null): Promise<Recommendation> {
   const { chosen, suppressed } = await ranking(run, customerId, topN, context);
   const items = await Promise.all(chosen.map((c) => evidence(run, customerId, c.campaign, isWaived(context, c.campaign))));
-  const contradicted = items.find((i) => !i.contactable);
-  if (contradicted) throw new Error(`规则判定能为 ${contradicted.campaign} 联系客户 ${customerId}，证据却不满足`);
+  const contradicted = items.find((i) => !(isInquiry(context) ? i.suitable : i.contactable));
+  if (contradicted) throw new Error(`规则判定 ${contradicted.campaign} 能推荐给客户 ${customerId}，证据却不满足`);
   return { asOf: run.asOf, release: run.releaseId, items: items.map((item, i) => ({ rank: i + 1, ...item })), suppressed };
 }
 

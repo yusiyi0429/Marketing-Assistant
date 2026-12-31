@@ -1,4 +1,4 @@
-// 动作定义的检查：现有的四个全部通过；改错一处，报错说得出文件、行、位置和原因。
+// 动作定义的检查：现有的五个全部通过；改错一处，报错说得出文件、行、位置和原因。
 import { describe, expect, test } from 'vitest';
 import { compileActions, type Action } from '../../src/actions/compile.ts';
 import { RuleProblems } from '../../src/rules/load.ts';
@@ -6,7 +6,7 @@ import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const files = readTree('actions');
-const [OPT_OUT, CONTACT, FEEDBACK, SCHEDULE] = ['actions/opt_out.yaml', 'actions/log_contact.yaml', 'actions/log_feedback.yaml', 'actions/schedule_contact.yaml'];
+const [OPT_OUT, CONTACT, FEEDBACK, SCHEDULE, INQUIRY] = ['actions/opt_out.yaml', 'actions/log_contact.yaml', 'actions/log_feedback.yaml', 'actions/schedule_contact.yaml', 'actions/log_inquiry.yaml'];
 
 function problemsOf(changed: Record<string, string>): string[] {
   try {
@@ -18,7 +18,7 @@ function problemsOf(changed: Record<string, string>): string[] {
   }
 }
 
-describe('现有的四个动作', () => {
+describe('现有的五个动作', () => {
   const actions = new Map(compileActions(files, semantics).map((a) => [a.action, a]));
 
   test('登记谢绝营销：改客户自己的一列，已经是的不能再登记', () => {
@@ -75,6 +75,23 @@ describe('现有的四个动作', () => {
     expect(effects[1]!.set.find((s) => s.column === 'outcome')!.value).toEqual({ literal: 'callback' });
   });
 
+  test('记咨询：只在客户来问时用。产品填名字，三样需要从会话里取；记想买的要核对能不能卖，约时间只有页面能填', () => {
+    expect(actions.get('log_inquiry')).toMatchObject({
+      label: '记咨询', kind: 'inquiry', assistant: true,
+      params: [
+        { name: 'product', type: 'product', label: '产品', optional: true },
+        { name: 'answer', type: 'choice', label: '咨询的答复', optional: false, pageOnly: ['callback'] },
+      ],
+      requires: [{ canBuy: 'product', when: { answer: 'wanted' }, message: '这款产品不能卖给这位客户' }],
+    } satisfies Partial<Record<keyof Action, unknown>>);
+    const { params, effects } = actions.get('log_inquiry')!;
+    expect(params.flatMap((p) => (p.type === 'choice' ? [Object.fromEntries(p.choices.map((c) => [c.code, c.label]))] : []))).toEqual([{ wanted: '想买', thinking: '再想想', callback: '约时间' }]);
+    expect(effects.map((e) => [e.kind, e.table, Object.fromEntries(e.set.map((s) => [s.column, s.value]))])).toEqual([['create', 'inquiry', {
+      customer_id: { from: 'customer' }, session_id: { from: 'call' }, amount: { from: 'needs.amount' }, needed_in: { from: 'needs.needed_in' }, fluctuation: { from: 'needs.fluctuation' },
+      product_id: { param: 'product', part: 'id' }, answer: { param: 'answer' },
+    }]]);
+  });
+
   test('以前的写法照认：经办写坐席，接通写死', () => {
     const older = files[CONTACT!]!.replace('by: 客户经理', 'by: 坐席').replace(/^kind: .*\n/m, '').replace(/^params:\n.*\n/m, '').replace('$connected', 'true');
     const [action] = compileActions({ [CONTACT!]: older }, semantics);
@@ -107,18 +124,30 @@ describe('写错一处', () => {
     ['没有写是哪位客户的', CONTACT, 'contactOf: $customer, ', '', '14  effects[0].set  缺 contactOf（触达对象），它是必填的'],
     ['指向别的对象的写死了', CONTACT, 'contactOf: $customer', 'contactOf: 42', '14  effects[0].set.contactOf  contactOf（触达对象）指向客户，不能写死，要写 $ 开头的引用'],
     ['引用不认识', CONTACT, '$today', '$tomorrow',
-      '14  effects[0].set.contactDate  不认识 $tomorrow。可以写 $customer、$call、$today、$kind、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version'],
+      '14  effects[0].set.contactDate  不认识 $tomorrow。可以写 $customer、$call、$today、$kind、$needs.amount、$needs.needed_in、$needs.fluctuation、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version'],
     ['引用的类型不对', CONTACT, '$today', '$call', '14  effects[0].set.contactDate  $call 和 contactDate（触达日期）不是同一种值'],
     ['把别的文字填进枚举', FEEDBACK, 'outcome: $outcome', 'outcome: $note',
       '17  effects[0].set.outcome  $note 和 outcome（客户的答复）不是同一种值', '17  effects[0].set.outcome  outcome（客户的答复）是必填的，参数 $note 却可以不填'],
     ['必填的属性用了可以不填的参数', FEEDBACK, 'outcome: {type: outcome, except: [callback]}', 'outcome: {type: outcome, optional: true}',
       '17  effects[0].set.outcome  outcome（客户的答复）是必填的，参数 $outcome 却可以不填'],
     ['参数的类型不认识', FEEDBACK, '{type: note, optional: true}', '{type: age}',
-      '11  params.note.type  不认识 age。可以写 string、date、time、boolean、Campaign，或者取值是文字、日期、时间、是否的属性名',
-      '19  effects[0].set.note  不认识 $note。可以写 $customer、$call、$today、$kind、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version'],
+      '11  params.note.type  不认识 age。可以写 string、date、time、boolean、Campaign、Product，或者取值是文字、日期、时间、是否的属性名',
+      '19  effects[0].set.note  不认识 $note。可以写 $customer、$call、$today、$kind、$needs.amount、$needs.needed_in、$needs.fluctuation、$<参数名>，活动参数还可以写 $<参数名>.rule 和 $<参数名>.version'],
     ['文字参数没有写名字', OPT_OUT, 'quote: {type: string, label: 客户原话}', 'quote: {type: string}', '8  params.quote  文字参数在本体里没有名字，要写 label'],
     ['参数用了保留的名字', OPT_OUT, 'quote: {type: string', 'call: {type: string', '8  params.call  call 是保留的名字，换一个'],
     ['谈话的种类也是保留的名字', OPT_OUT, 'quote: {type: string', 'kind: {type: string', '8  params.kind  kind 是保留的名字，换一个'],
+    ['三样需要也是保留的名字', OPT_OUT, 'quote: {type: string', 'needs: {type: string', '8  params.needs  needs 是保留的名字，换一个'],
+    ['哪一种谈话写了别的', CONTACT, 'kind: outreach', 'kind: visit', '6  kind  无效选项：期望以下之一 "outreach"|"inquiry"'],
+    ['需要填错了列', INQUIRY, '$needs.amount', '$needs.needed_in', '18  effects[0].set.inquiryAmount  $needs.needed_in 和 inquiryAmount（咨询的金额）不是同一种值'],
+    ['波动填进了答复', INQUIRY, 'inquiryAnswer: $answer', 'inquiryAnswer: $needs.fluctuation',
+      '22  effects[0].set.inquiryAnswer  $needs.fluctuation 和 inquiryAnswer（咨询的答复）不是同一种值', '22  effects[0].set.inquiryAnswer  inquiryAnswer（咨询的答复）是必填的，参数 $needs.fluctuation 却可以不填'],
+    ['产品填进了客户', INQUIRY, 'inquiryAbout: $product', 'inquiryAbout: $customer', '21  effects[0].set.inquiryAbout  $customer 和 inquiryAbout（看中的产品）不是同一种值'],
+    ['只有页面能填的取值枚举里没有', INQUIRY, 'page_only: [callback]', 'page_only: [recall]', '11  params.answer.page_only[0]  没有 recall 这个取值，可以写 callback、thinking、wanted'],
+    ['助手一个都不能填', INQUIRY, 'page_only: [callback]', 'page_only: [callback, thinking, wanted]', '11  params.answer.page_only  助手没有可以填的了'],
+    ['不是选项的不能只给页面', INQUIRY, '{type: Product, label: 产品, optional: true}', '{type: Product, label: 产品, optional: true, page_only: [a]}', '10  params.product.page_only  只有取值固定的参数能去掉几个取值'],
+    ['核对能不能卖的不是产品', INQUIRY, 'can_buy: $product', 'can_buy: $answer', '13  requires[0].can_buy  $answer 不是产品参数'],
+    ['什么时候核对，参数没有', INQUIRY, 'when: {answer: wanted}', 'when: {outcome: wanted}', '13  requires[0].when.outcome  没有取值固定的参数 outcome'],
+    ['什么时候核对，取值没有', INQUIRY, 'when: {answer: wanted}', 'when: {answer: bought}', '13  requires[0].when.answer  没有 bought 这个取值，可以写 callback、thinking、wanted'],
     ['经办写了别的', OPT_OUT, 'by: 客户经理', 'by: 柜员', '4  by  无效选项：期望以下之一 "客户经理"|"坐席"'],
     ['日期参数没有写名字', OPT_OUT, '{type: string, label: 客户原话}', '{type: date}', '8  params.quote  日期参数在本体里没有名字，要写 label'],
     ['去掉的取值枚举里没有', FEEDBACK, 'except: [callback]', 'except: [recall]', '9  params.outcome.except[0]  没有 recall 这个取值，可以写 accepted、callback、declined、not_mentioned'],

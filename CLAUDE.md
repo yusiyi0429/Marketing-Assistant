@@ -18,14 +18,14 @@
 | `docker compose --env-file .env.local up --build --wait` | 打镜像，起四个容器（应用、Fuseki、Ontop、数据库），页面在 http://127.0.0.1:8787 。先在 .env.local 里写 DEEPSEEK_API_KEY 和 DB_PASSWORD。停：`docker compose --env-file .env.local down`，数据还在；后面加 `--volumes` 会连数据一起删。和 `pnpm dev` 用同一个端口，不能同时起 |
 | `docker compose --env-file .env.local exec app node scripts/release.ts list` | 在容器里执行脚本，别的脚本同理 |
 | `pnpm build:web` | 打包页面到 build/web/，有它时 8787 端口也提供页面。容器用，开发不用 |
-| `pnpm chat <客户号> [工号]` | 在命令行里模拟一通来电：推荐、开场话术、追问，也可以从管道进问题。助手提议了动作的，输入 `确认` 才写。真的调用模型，一问 1 到 4 次 |
+| `pnpm chat <客户号> [工号]` | 在命令行里模拟一次客户来问：先列能卖的产品和适合的活动，再追问，也可以从管道进问题。助手提议了动作的，输入 `确认` 才写。真的调用模型，一问 1 到 4 次 |
 | `pnpm recommendation:replay <推荐编号>` | 编号在 `pnpm chat` 的输出里。把客户的数据倒回当时，用那条推荐自己的发布号和基准日重算，逐条件和记录比；会临时起一个 Ontop，一次只能跑一个。加 `--all` 重放全部。有不一致时退出码为 1，造数之前的报“重放不了” |
 | `pnpm action:log [--last 50]` | 最近提交的动作：谁、哪位客户、填了什么、把什么从什么改成什么。默认 20 条 |
-| `pnpm feedback:adoption` | 坐席反馈按活动和规则汇总成采纳率 |
+| `pnpm feedback:adoption` | 客户经理记的反馈按活动和规则汇总成采纳率 |
 | `pnpm online:measure` | 量在线评估和证据查询的耗时 |
 | `pnpm eval:rules` | 规则回归：核对规则的测试单独跑一遍，写成报告。不调用模型，约 40 秒 |
 | `pnpm eval:draft [--model deepseek-v4-pro]` | 起草回归：26 份文档起草 42 遍，和参考答案比。真的调用模型，42 到 126 次，跑之前先跟用户说次数和费用 |
-| `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：28 通写好的电话，各三遍。真的调用模型，约 370 次，最多 1,032 次，跑之前先跟用户说次数和费用 |
+| `pnpm eval:chat [--model deepseek-v4-pro]` | 对话回归：37 次写好的谈话，27 次主动联系、10 次客户来问，各三遍。真的调用模型，约 440 次，最多 1,344 次，跑之前先跟用户说次数和费用 |
 | `pnpm eval:regrade` | 改了判分标准或参考答案，拿存着的模型输出重新判。不调用模型 |
 | `pnpm eval:compare draft` | 最近两次起草回归放在一起，看哪里变差；`rules`、`chat` 同理，也可以写明两次的目录名。不调用模型 |
 | `pnpm llm:usage` | 模型调用的次数、token 数、费用、耗时 |
@@ -41,16 +41,17 @@
 
 ## 结构
 
-- 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务（src/server/）、坐席页面（web/）
+- 五个进程，都只监听 127.0.0.1：PostgreSQL（实例层）、Fuseki（语义层）、Ontop（推理引擎）、Node 服务（src/server/）、客户经理的页面（web/）
 - 容器有四个：应用、Fuseki、Ontop 出自 Dockerfile，数据库用官方的 postgres:18，见 compose.yaml 和实施计划第 3.5 节。两个引擎容器里各有一个看护（src/engine/keeper.ts），应用把发布的文件发给它，由它起停引擎。DB_HOST、DB_PORT、DB_PASSWORD、FUSEKI_HOST、ONTOP_HOST、LISTEN_HOST 六个环境变量不写，就是本机开发的样子
 - 口径写在 rules/ 的 YAML 里。src/rules/ 把它编译成 Ontop 的规则和查询，src/engine/ 管发布、切换、批量、在线评估和草稿的影响预览。build/ 下都是生成物，不手改
 - 口径里的汇总（笔数、合计、平均）是有名字的函数，定义在 functions/，一个函数一个文件，写法见实施计划第 7.4 节。读文件时就展开（src/rules/functions.ts），后面的检查和生成不知道有函数
 - 起草流水线在 src/agents/，提示词在 prompts/draft/，模型调用只经过 src/llm/。单元测试用 src/llm/scripted.ts，不联网
 - 三套回归在 evals/，结果写到 build/evals/，每次一个目录。重放和采纳率在 src/audit/
-- 坐席助手的对话循环、出口检查、固定话术也在 src/agents/，四个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
+- 助手的对话循环、出口检查、固定话术也在 src/agents/，助手替客户填的需要由 needs-check.ts 核对，六个查询工具在 src/tools/，提示词和禁语表在 prompts/assistant/。服务和页面共用的类型在 src/api.ts
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
 - 主动联系的首页和名单在 src/outreach/：lists.ts 排名单，standing.ts 管规则管不到的约定、当天没接通几次和名额。推荐的先后在 src/engine/rank.ts
-- 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
+- 客户来问在 src/inquiry/：fit.ts 判断一款产品能不能卖、合不合需要，products.ts 从库里取，shelf.ts 挂上正在做的活动。三样需要存在 app.session.needs，页面和助手填的是同一份
+- 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。客户来问的中间那一栏是 Inquiry.tsx、Needs.tsx、Products.tsx。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - 本体平台现在有两页，本体、函数和动作，只看不改。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
 - test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
@@ -59,13 +60,13 @@
 
 - 代码只用 TypeScript。不引入 Pellet、Openllet、SWRL、Dify
 - 模型不写查询；客户号和工号只由会话注入
-- 业务数据只能经动作改。助手只能提议，坐席确认了才写
+- 业务数据只能经动作改。助手只能提议，客户经理确认了才写
 - 只用合成数据。DEEPSEEK_API_KEY 只从 .env.local 读，不打印、不提交
 - docs/spike/ 是实验证据，不改
 - 草稿只写到 build/，放进 rules/ 和 ontology/ 由人来做
 - 改了 prompts/draft/，先用 `pnpm eval:draft` 重跑一遍再说好坏，数字记进实施计划第 20 节
-- 给坐席看的文字都要先过出口检查（src/agents/exit-check.ts）。改了检查规则，拿 app.message.drafts 里存着的稿子重放一遍，看有没有多拦或漏拦
-- 坐席页面的设计要求，用户定的：先看成熟产品怎么做再动手；组件优先用 shadcn/ui 现成的；用户的设计系统 Yoshi 只定基调，在它上面可以放开设计，要优美典雅；不用绿色；按钮圆润灵动，不要四四方方；不放引导性的说明文字；流程一条线，一个功能只放一处
+- 给客户经理看的文字都要先过出口检查（src/agents/exit-check.ts）。改了检查规则，拿 app.message.drafts 里存着的稿子重放一遍，看有没有多拦或漏拦
+- 客户经理的页面的设计要求，用户定的：先看成熟产品怎么做再动手；组件优先用 shadcn/ui 现成的；用户的设计系统 Yoshi 只定基调，在它上面可以放开设计，要优美典雅；不用绿色；按钮圆润灵动，不要四四方方；不放引导性的说明文字；流程一条线，一个功能只放一处
 - 口径里的汇总一律引用函数，直接写着的存不了发布。没有现成的，先在 functions/ 里加一个
 - 新加一种条件写法或者一个函数，先加对账用例。对账的 SQL 手写，不从绑定生成
 - 活动的权益、披露语、起止日期、卖哪几款产品、名额、同一通不讲哪类活动在 ontology/campaigns.ttl 和 campaign_docs/ 里各有一份，要逐字一致，有测试管着

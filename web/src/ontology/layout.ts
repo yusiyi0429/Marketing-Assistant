@@ -123,10 +123,10 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     return spot(c, { x: x - rx * Math.sqrt(1 - drop ** 2), y: middle + ry * drop });
   }));
 
-  // ---------- 客户和树之间：一条关系一道，照树的先后从上往下。直接连到树的在前 ----------
+  // ---------- 客户和树之间：一条关系一道，照树的先后从上往下。直接连到树的在前。几枚记录里名字短的在前，占的地方窄，不挡住客群的虚线 ----------
   const lanes = trees.flatMap((t) => [
     ...drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => rootOf(end) === t.name)).map((r) => ({ tree: t, record: null, relation: r.name })),
-    ...beside.filter((c) => treeOf(c.name) === t.name).map((c) => ({ tree: t, record: c, relation: null })),
+    ...beside.filter((c) => treeOf(c.name) === t.name).toSorted((a, b) => a.label.length - b.label.length).map((c) => ({ tree: t, record: c, relation: null })),
   ]).map((lane, i, all) => ({ ...lane, y: all.length === 1 ? middle : middle - 80 + ((height - (across > 5 ? 80 : 154) - (middle - 80)) * i) / (all.length - 1) }));
   for (const { record, y: at } of lanes) if (record) records.push(spot(record, { x: x + RADIUS + (treeX - x - RADIUS) * 0.46, y: at })); // 到树那一头的说法更长，多留一点
 
@@ -159,7 +159,7 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     && trees.every((t) => t.x > p.x + half + 2 || p.y < t.y - 10 || p.y > t.y + t.height + 10);
   const write = (label: string, on: (t: number) => Point, others: Point[]): Point => {
     const half = textWidth(label, 12) / 2;
-    const clear = [0, 0.3, -0.3, 0.6, -0.6].flatMap((aside) => ALONG.map(on).map((p) => ({ x: p.x + aside * half, y: p.y }))).filter((p) => isClear(p, half));
+    const clear = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].flatMap((aside) => ALONG.map(on).map((p) => ({ x: p.x + aside * half, y: p.y }))).filter((p) => isClear(p, half));
     const at = clear.find((p) => others.every((o) => Math.abs(o.x - p.x) > half + 1 || Math.abs(o.y - p.y) > 9)) ?? clear[0] ?? on(0.5);
     written.push({ ...at, half });
     return at;

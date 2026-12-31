@@ -137,7 +137,7 @@ describe('升级旧库', () => {
     DROP TABLE manager;
     ALTER TABLE feedback DROP COLUMN decline_reason;
     ALTER TABLE contact DROP COLUMN connected;
-    ALTER TABLE app.session DROP COLUMN kind, DROP COLUMN campaign, ADD FOREIGN KEY (operator_id) REFERENCES app.operator`);
+    ALTER TABLE app.session DROP COLUMN kind, DROP COLUMN campaign, DROP COLUMN needs, ADD FOREIGN KEY (operator_id) REFERENCES app.operator`);
   /** 更早的业务表：没有 feedback，触达没有自动编号。 */
   const withoutActions = async () => {
     await withoutManagers();
@@ -190,6 +190,18 @@ describe('升级旧库', () => {
     expect((await db.query('SELECT * FROM manager ORDER BY 1')).rows).toEqual([['1001', '林晓'], ['1002', '周宁'], ['1003', '陈默']].map(([id, name]) => ({ manager_id: id, manager_name: name })));
     expect((await db.query('SELECT count(*)::int AS n FROM contact WHERE NOT connected')).rows).toEqual([{ n: 0 }]);
     await generate(db, { customers: 10, seed: 1, asOf: '2026-12-28' }); // 接着重新造数也行
+  });
+
+  test('M8 第 3 步的库：会话补上客户的需要，跑两遍，记过的会话原样还在', async () => {
+    const fresh = await shape();
+    await db.query('ALTER TABLE app.session DROP COLUMN needs');
+    await db.query("INSERT INTO app.session (customer_id, operator_id, kind, campaign) VALUES (1, '1001', 'outreach', 'PensionWeek'), (2, '1001', NULL, NULL)");
+    const sessions = async () => (await db.query('SELECT * FROM app.session ORDER BY session_id')).rows;
+    const before = await sessions();
+    await createAppTables(db);
+    await createAppTables(db);
+    expect(await shape()).toEqual(fresh);
+    expect(await sessions()).toEqual(before.map((s) => ({ ...s, needs: null })));
   });
 
   test('列已经有了的，不用等正在用这几张表的事务', async () => {

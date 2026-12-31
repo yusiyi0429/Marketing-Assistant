@@ -1,10 +1,10 @@
-// 动作：四个定义各自改了什么、推荐跟着怎么变；不该提交的一行都不写；助手只提议，坐席确认后才写。用自己的一套进程和临时库。
+// 动作：五个定义各自改了什么、推荐跟着怎么变；不该提交的一行都不写；助手只提议，坐席确认后才写。用自己的一套进程和临时库。
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { compileActions } from '../../src/actions/compile.ts';
-import { rehearse } from '../../src/actions/submit.ts';
+import { described, rehearse } from '../../src/actions/submit.ts';
 import { assistant } from '../../src/agents/assistant.ts';
 import { BUILD_DIR, DATA_NS, NS } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
@@ -44,14 +44,14 @@ afterAll(async () => {
   rmSync(stack.releases, { recursive: true, force: true });
 });
 
-const call = (customerId: string) => openSession(pool, customerId, '1001');
+const call = (customerId: string) => openSession(pool, customerId, '1001', { kind: 'inquiry' });
 /** 从活动的名单打过去的。登记联系只在这里用。 */
 const outreach = (customerId: string, campaign: string) => openSession(pool, customerId, '1001', { kind: 'outreach', campaign }, stack);
 const recommended = async (customerId: string) => (await recommend(db, customerId, 3, stack)).items.map((i) => i.campaign);
 const logged = async (session: Session) => (await db.query(
   `SELECT operator_id, l.action, params, edits, release_id, as_of, reply_seq FROM app.action_log l JOIN app.session USING (session_id) WHERE session_id = $1 ORDER BY action_id`, [session.id])).rows;
 /** 业务数据和动作记录一共有几行，谢绝营销的有几位。被拒绝的提交前后应当一样。 */
-const footprint = async () => (await db.query(`SELECT (SELECT count(*) FROM contact) AS contacts, (SELECT count(*) FROM feedback) AS feedbacks,
+const footprint = async () => (await db.query(`SELECT (SELECT count(*) FROM contact) AS contacts, (SELECT count(*) FROM feedback) AS feedbacks, (SELECT count(*) FROM inquiry) AS inquiries,
   (SELECT count(*) FROM app.action_log) AS logged, (SELECT count(*) FROM customer WHERE marketing_opt_out) AS opted_out`)).rows[0];
 
 describe('提交', () => {
@@ -146,6 +146,55 @@ describe('提交', () => {
     ]);
   });
 
+  test('记咨询：三样需要从会话里取，多久要用换成天数；产品填名字，存的是编号。改了主意再记一条，推理引擎都查得到', async () => {
+    const [customer, session] = ['900000181', await call('900000181')];
+    const written = async () => (await db.query(`SELECT customer_id, amount, needed_in, fluctuation, product_name, answer FROM inquiry LEFT JOIN product USING (product_id) WHERE session_id = $1 ORDER BY inquiry_id`, [session.id])).rows;
+    await tools.submit(session, 'log_inquiry', { answer: 'thinking' });
+    await tools.products(session, { amount: 130_000, available_in: '26d', needed_in: '6m', fluctuation: 'small' });
+    await tools.submit(session, 'log_inquiry', { product: '稳健理财 90 天', answer: 'wanted' });
+    await tools.submit(session, 'log_inquiry', { product: '稳健理财 90 天', answer: 'callback' });
+    const needs = { customer_id: customer, amount: '130000.00', needed_in: 182, fluctuation: 'small', product_name: '稳健理财 90 天' }; // 2026-12-28 往后整六个月
+    expect(await written()).toEqual([
+      { customer_id: customer, amount: null, needed_in: null, fluctuation: null, product_name: null, answer: 'thinking' }, { ...needs, answer: 'wanted' }, { ...needs, answer: 'callback' },
+    ]);
+
+    const entries = await logged(session);
+    const { rows: [product] } = await db.query<{ id: number }>("SELECT product_id AS id FROM product WHERE product_name = '稳健理财 90 天'");
+    expect(entries[1]).toMatchObject({
+      action: 'log_inquiry', params: { product: '稳健理财 90 天', answer: 'wanted' },
+      edits: [{ class: 'Inquiry', table: 'inquiry', created: true, set: {
+        inquiryOf: { column: 'customer_id', to: customer }, inquiryAmount: { column: 'amount', to: 130_000 }, neededInDays: { column: 'needed_in', to: 182 }, fluctuation: { column: 'fluctuation', to: 'small' },
+        inquiryAbout: { column: 'product_id', to: product!.id }, inquiryAnswer: { column: 'answer', to: 'wanted' }, inquiredIn: { column: 'session_id', to: session.id },
+      } }],
+    });
+    // pnpm action:log 照这样写
+    expect(described(entries[1], await activeRun(db, stack))).toEqual({ label: '记咨询', fields: [{ label: '产品', value: '稳健理财 90 天' }, { label: '咨询的答复', value: '想买' }] });
+
+    const seen = await select(stack.ontop.endpoint, `SELECT ?answer ?name WHERE { ?i a :Inquiry ; :inquiryOf <${DATA_NS}customer/${customer}> ; :inquiryAnswer ?answer ; :inquiryAbout ?p ; :inquiredIn "${session.id}" ; :neededInDays 182 .
+      ?p a :WealthProduct ; :productName ?name } ORDER BY ?answer`);
+    expect(seen).toEqual(['callback', 'wanted'].map((answer) => ({ answer, name: '稳健理财 90 天' })));
+  });
+
+  test('记想买的，产品要能卖给这位客户，不能的写明原因。再想想的不核对，没有说哪一款的也不核对', async () => {
+    const [customer, session] = ['900000182', await call('900000182')]; // 50 周岁，3 级，10 天前测评的
+    const refusal = (product: string, answer = 'wanted') => tools.submit(session, 'log_inquiry', { product, answer }).then(() => null, (e: Rejected) => [e.status, e.message]);
+    expect(await refusal('股票基金丁')).toEqual([409, '这款产品不能卖给这位客户：4 级，超过客户的 3 级']);
+    expect(await refusal('零存整取五年')).toEqual([409, '这款产品不能卖给这位客户：已经停售']);
+    expect(await refusal('稳健基金')).toEqual([400, expect.stringContaining('养老目标基金己')]); // 没有这一款，说得出有哪几款
+    expect(await refusal('信用卡金卡')).toEqual([400, expect.not.stringContaining('信用卡')]);
+    // 只是不合这次的需要，还是能买
+    await tools.products(session, { amount: 5_000, needed_in: '1m' });
+    expect(await refusal('固收增强一年')).toBeNull();
+    await db.query("UPDATE customer SET assessment_date = '2025-12-28' WHERE customer_id = $1", [customer]);
+    expect(await refusal('稳健理财 30 天')).toEqual([409, '这款产品不能卖给这位客户：客户的风险测评满 12 个月了，要重做']);
+    expect([await refusal('整存整取一年'), await refusal('稳健理财 30 天', 'thinking')]).toEqual([null, null]);
+    await tools.submit(session, 'log_inquiry', { answer: 'wanted' });
+    expect((await logged(session)).map((l) => l.params)).toEqual([
+      { product: '固收增强一年', answer: 'wanted' }, { product: '整存整取一年', answer: 'wanted' }, { product: '稳健理财 30 天', answer: 'thinking' }, { answer: 'wanted' },
+    ]);
+    await db.query("UPDATE customer SET assessment_date = '2026-12-18' WHERE customer_id = $1", [customer]);
+  });
+
   test('批量圈客照改过的数据算，和上次不同时说得出中间提交过几个动作', async () => {
     const customer = '900000131';
     const matched = async () => (await db.query('SELECT FROM app.match WHERE customer_id = $1', [customer])).rowCount;
@@ -172,6 +221,7 @@ describe('存发布之前，每个动作照着写一遍再撤销', () => {
     ['记录没有自动编号', 'log_contact', 'create: Contact\n    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: $connected}',
       'create: Transaction\n    set: {transactionOf: $customer, txnAmount: 1, txnDate: $today, kind: transfer}', /txn_id/],
     ['会话号填了口径编号', 'log_feedback', 'inCall: $call', 'inCall: $campaign.rule', /uuid/],
+    ['咨询也写了一遍', 'log_inquiry', 'inquiredIn: $call', 'inquiredIn: 这次谈话', /uuid/],
     ['只有填了活动才写的那一条', 'schedule_contact', 'inCall: $call', 'inCall: $campaign.rule', /uuid/],
     ['数字那一列放不下', 'log_feedback', 'ruleVersion: $campaign.version', 'ruleVersion: 99999999999', /integer/],
   ])('%s', async (_what, action, from, to, message) => {
@@ -194,7 +244,7 @@ describe('存发布之前，每个动作照着写一遍再撤销', () => {
 
 describe('不该提交的，一行都不写', () => {
   test.each([
-    ['没有这个动作', 'delete_customer', {}, 404, /可以用 log_contact、log_feedback、opt_out/],
+    ['没有这个动作', 'delete_customer', {}, 404, /可以用 log_contact、log_feedback、log_inquiry、opt_out/],
     ['少填了', 'opt_out', {}, 400, /quote/],
     ['必填的是空白', 'opt_out', { quote: '  ' }, 400, /要写客户原话/],
     ['多填了，想换一位客户', 'opt_out', { quote: '别打了', customer_id: '900000131' }, 400, /customer_id/],
@@ -210,6 +260,13 @@ describe('不该提交的，一行都不写', () => {
     const session = await call('900000002'); // 谢绝营销
     const before = await footprint();
     await expect(tools.submit(session, name, params)).rejects.toMatchObject({ name: 'Rejected', status, message: expect.stringMatching(message) });
+    expect(await footprint()).toEqual(before);
+  });
+
+  test('主动联系时不记咨询，记反馈', async () => {
+    const session = await outreach('900000141', 'WealthMaturityRenewal');
+    const before = await footprint();
+    await expect(tools.submit(session, 'log_inquiry', { answer: 'thinking' })).rejects.toEqual(new Rejected(409, '“记咨询”只在客户来问时用'));
     expect(await footprint()).toEqual(before);
   });
 
@@ -288,6 +345,22 @@ describe('助手提议，坐席确认', () => {
     expect(requests[1]!.messages.at(-1)).toMatchObject({ role: 'tool', content: '{"error":"这位客户已经登记过谢绝营销"}' });
   });
 
+  test('记咨询助手也能提议。约时间是页面结束时记的，助手填不了；不能卖的，提议也不行', async () => {
+    const session = await call('900000181');
+    const before = await footprint();
+    const { llm, requests } = scripted([
+      { calls: [['log_inquiry', { product: '稳健理财 90 天', answer: 'wanted' }], ['log_inquiry', { answer: 'callback' }], ['log_inquiry', { product: '股票基金丁', answer: 'wanted' }]] }, '请确认记咨询。',
+    ]);
+    const { seq, proposals } = await assistant(pool, tools, llm).ask(session, '他想买稳健理财 90 天');
+    expect(proposals).toEqual([{
+      action: 'log_inquiry', label: '记咨询', params: { product: '稳健理财 90 天', answer: 'wanted' }, fields: [{ label: '产品', value: '稳健理财 90 天' }, { label: '咨询的答复', value: '想买' }],
+    }]);
+    expect(requests[1]!.messages.slice(-2).map((m) => m.content)).toEqual([expect.stringContaining('wanted'), '{"error":"这款产品不能卖给这位客户：4 级，超过客户的 3 级"}']);
+    expect(await footprint()).toEqual(before);
+    await tools.submit(session, 'log_inquiry', proposals[0]!.params, seq);
+    expect(await logged(session)).toMatchObject([{ action: 'log_inquiry', reply_seq: seq }]);
+  });
+
   test('登记联系不给助手用', async () => {
     const session = await call('900000191');
     const { llm, requests } = scripted([{ calls: [['log_contact', {}]] }, '没有查到。']);
@@ -306,6 +379,6 @@ test('没有动作的旧发布照样能推荐，只是什么都提交不了，�
   await activate(db, rows[0]!.release_id, AS_OF, stack);
   const session = await call('900000191');
   expect((await tools.call(session, 'recommend', {})).items.map((i) => i.campaign)).toEqual(['TimeDepositRenewal']);
-  expect((await tools.catalog()).definitions.map((d) => d.function.name)).toEqual(['recommend', 'explain', 'why_not', 'campaign_detail']);
+  expect((await tools.catalog()).definitions.map((d) => d.function.name)).toEqual(['find_products', 'compare_products', 'recommend', 'explain', 'why_not', 'campaign_detail']);
   await expect(tools.submit(session, 'log_contact', { connected: true })).rejects.toEqual(new Rejected(404, '正在运行的发布里没有动作，先存一个新的发布'));
 });

@@ -1,0 +1,23 @@
+# 三样需要由程序从这次谈话里取，助手和页面都不用再填一遍
+action: log_inquiry
+label: 记咨询
+description: 客户来问产品，记下这次的答复。只在客户经理明确说了客户想买，或者说要再想想时用；看中了哪一款的，填上产品。改了主意就再记一次，以最后一次为准。客户说好哪天再谈的不用这个，约下次联系
+by: 客户经理
+assistant: true
+kind: inquiry
+on: Customer
+params:
+  product: {type: Product, label: 产品, optional: true}
+  answer: {type: inquiryAnswer, page_only: [callback]}   # 约了时间的，页面在结束时记
+requires:
+  - {can_buy: $product, when: {answer: wanted}, message: 这款产品不能卖给这位客户}
+effects:
+  - create: Inquiry
+    set:
+      inquiryOf: $customer
+      inquiryAmount: $needs.amount
+      neededInDays: $needs.needed_in
+      fluctuation: $needs.fluctuation
+      inquiryAbout: $product
+      inquiryAnswer: $answer
+      inquiredIn: $call

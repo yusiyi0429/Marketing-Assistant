@@ -2,6 +2,7 @@
 import type { Pool } from 'pg';
 import type { Customer } from './api.ts';
 import { daysBetween, yearsBetween } from './dates.ts';
+import { isExpired } from './inquiry/fit.ts';
 import { appointments } from './outreach/standing.ts';
 import type { Session } from './session.ts';
 
@@ -10,6 +11,7 @@ type Row = Pick<Customer, 'risk_level' | 'opted_out' | 'assets'> & {
   as_of: string;
   birth_date: string;
   open_date: string;
+  assessment_date: string | null;
   holdings: { name: string; amount: number | null; matures: string | null }[];
   contacts: (Omit<Customer['contacts'][number], 'days_ago'> & { on: string })[];
 };
@@ -17,7 +19,7 @@ type Row = Pick<Customer, 'risk_level' | 'opted_out' | 'assets'> & {
 /** 一条查询取齐，几块资料出自同一个时刻、同一个基准日。约定另外查，办完没有只有一处说了算；这次谈话自己约的不算。 */
 export async function customerOf(pool: Pool, { id, customerId }: Session): Promise<Customer> {
   const { rows } = await pool.query<Row>(
-    `SELECT r.as_of, c.birth_date, c.open_date, c.risk_level, c.marketing_opt_out AS opted_out,
+    `SELECT r.as_of, c.birth_date, c.open_date, c.assessment_date, c.risk_level, c.marketing_opt_out AS opted_out,
        (SELECT coalesce(json_agg(h), '[]') FROM (
           SELECT p.product_name AS name, CASE WHEN p.product_class <> 'CreditCard' THEN amount END AS amount, maturity_date AS matures
           FROM holding JOIN product p USING (product_id) WHERE customer_id = c.customer_id
@@ -33,9 +35,10 @@ export async function customerOf(pool: Pool, { id, customerId }: Session): Promi
      FROM customer c CROSS JOIN app.active_run r WHERE c.customer_id = $1`, [customerId],
   );
   const [appointment] = await appointments(pool, { customer: customerId }, id);
-  const { as_of: asOf, birth_date: born, open_date: opened, holdings, contacts, ...rest } = rows[0]!;
+  const { as_of: asOf, birth_date: born, open_date: opened, assessment_date: assessed, holdings, contacts, ...rest } = rows[0]!;
   return {
     ...rest,
+    assessed_days_ago: assessed === null ? null : daysBetween(assessed, asOf), assessment_expired: assessed !== null && isExpired(assessed, asOf),
     age: yearsBetween(born, asOf), open_years: yearsBetween(opened, asOf), open_days: daysBetween(opened, asOf),
     holdings: holdings.map(({ matures, ...h }) => ({ ...h, due_in: matures === null ? null : daysBetween(asOf, matures) })),
     contacts: contacts.map(({ on, ...t }) => ({ ...t, days_ago: daysBetween(on, asOf) })),

@@ -3,13 +3,21 @@
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { DATA_NS, ONTOP_SPARQL } from '../../src/config.ts';
-import { addDays, firstOfMonth } from '../../src/dates.ts';
-import { connect } from '../../src/db/client.ts';
+import { addDays, addYears, firstOfMonth } from '../../src/dates.ts';
+import type { Needs } from '../../src/api.ts';
+import { connect, openPool } from '../../src/db/client.ts';
+import { onRelease } from '../../src/engine/evaluate.ts';
+import { devStack } from '../../src/engine/processes.ts';
+import { find, type Product } from '../../src/inquiry/fit.ts';
+import { buyerOf, NOTHING } from '../../src/inquiry/products.ts';
+import { shelf } from '../../src/inquiry/shelf.ts';
+import { contextOf } from '../../src/outreach/standing.ts';
 import { loadBindings } from '../../src/semantic/bindings.ts';
 import { loadVocabulary } from '../../src/semantic/vocabulary.ts';
 import { select } from '../../src/sparql.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
-import { expectSameCustomers } from './helpers.ts';
+import { judgeProducts, offeredWith, type Asked } from '../oracle.ts';
+import { expectSameCustomers, inParallel } from './helpers.ts';
 
 let db: Client;
 let asOf: string;
@@ -50,6 +58,7 @@ const CLASSES: Record<string, string> = {
   Feedback: 'SELECT count(*) FROM feedback',
   Answer: 'SELECT count(*) FROM last_answer',
   Appointment: 'SELECT count(*) FROM appointment',
+  Inquiry: 'SELECT count(*) FROM inquiry',
   ...Object.fromEntries(Object.entries(PRODUCT_CLASSES).map(([c, where]) => [c, `SELECT count(*) FROM product WHERE ${where}`])),
 };
 
@@ -87,6 +96,11 @@ const DATA_PROPERTIES: Record<string, string> = {
   appointmentReason: 'SELECT count(reason), min(reason), max(reason) FROM appointment',
   appointmentKind: 'SELECT count(kind), min(kind), max(kind) FROM appointment',
   bookedIn: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM appointment',
+  inquiryAmount: 'SELECT count(amount), min(amount), max(amount) FROM inquiry',
+  neededInDays: 'SELECT count(needed_in), min(needed_in), max(needed_in) FROM inquiry',
+  fluctuation: 'SELECT count(fluctuation), min(fluctuation), max(fluctuation) FROM inquiry',
+  inquiryAnswer: 'SELECT count(answer), min(answer), max(answer) FROM inquiry',
+  inquiredIn: 'SELECT count(session_id), min(session_id::text), max(session_id::text) FROM inquiry',
 };
 const BOOLEAN_PROPERTIES: Record<string, string> = {
   marketingOptOut: 'SELECT count(*) FILTER (WHERE marketing_opt_out), count(*) FILTER (WHERE NOT marketing_opt_out) FROM customer',
@@ -107,6 +121,8 @@ const OBJECT_PROPERTIES: Record<string, string> = {
   answerAbout: 'SELECT count(*), count(DISTINCT campaign) FROM last_answer',
   appointmentOf: 'SELECT count(*), count(DISTINCT customer_id) FROM appointment',
   appointmentAbout: 'SELECT count(campaign), count(DISTINCT campaign) FROM appointment',
+  inquiryOf: 'SELECT count(*), count(DISTINCT customer_id) FROM inquiry',
+  inquiryAbout: 'SELECT count(product_id), count(DISTINCT product_id) FROM inquiry',
 };
 
 describe('有绑定的类和属性', () => {
@@ -264,5 +280,71 @@ describe('时间窗和聚合圈出的客户相同', () => {
     const expected = (await db.query<{ customer_id: string }>(sql())).rows.map((r) => r.customer_id);
     expect(expected.length).toBeGreaterThan(0);
     expectSameCustomers(actual, expected);
+  });
+});
+
+// 能买哪几款，没过的是哪几条。只读，两边都现查
+describe('客户来问', () => {
+  /** 黄金客户，和随机抽的 600 位。2 月 29 日出生的另外抽 20 位：没有这一天的年份，生日算哪天最容易错。 */
+  const customers = async () => (await db.query<{ id: string }>(
+    `SELECT customer_id AS id FROM customer WHERE customer_id >= 900000001
+     UNION (SELECT customer_id FROM customer ORDER BY hashint8extended(customer_id, 4) LIMIT 600)
+     UNION (SELECT customer_id FROM customer WHERE to_char(birth_date, 'MM-DD') = '02-29' ORDER BY customer_id LIMIT 20) ORDER BY 1`)).rows.map((r) => r.id);
+  /** 几组不同的需要：都不填，常见的几种，和正好碰在边上的。 */
+  const NEEDS: Partial<Needs>[] = [
+    {},
+    { amount: 130_000, available_in: '26d', needed_in: '6m', fluctuation: 'small' },
+    { amount: 200_000, needed_in: '365d', fluctuation: 'none' }, // 起购正好 20 万，期限正好 365 天
+    { amount: 9_999.99, needed_in: '1y', fluctuation: 'large' },
+    { amount: 999.99, available_in: '2m', needed_in: '2m' },
+    { available_in: '1y', needed_in: '5y', fluctuation: 'large' },
+  ];
+  const line = (n: number, product: string, bars: string[], endsOn: string | null) => `${n} ${product} ${bars.join(',')} ${endsOn}`;
+  /** 程序算的，写成和手写 SQL 一样的行。能卖的才给到期日。 */
+  async function judged(asked: Asked[], shelves: Map<string, Product[]>) {
+    const ids = [...new Set(asked.map((a) => a.customer_id))];
+    const buyers = new Map((await inParallel(ids, async (id) => [id, await buyerOf(db, id)] as const, 1)));
+    return asked.flatMap(({ customer_id: id, as_of, ...needs }, n) => {
+      const { products, unfit } = find(shelves.get(id)!, buyers.get(id)!, needs, as_of);
+      return [...products.map((p) => line(n, p.name, [], p.ends_on)), ...unfit.map((p) => line(n, p.name, p.reasons.map((r) => r.bar), null))];
+    }).sort();
+  }
+  const expected = async (asked: Asked[]) => (await judgeProducts(db, asked)).map((r) => line(r.n, r.product, r.bars, r.bars.length === 0 ? r.ends_on : null)).sort();
+  const differs = (a: string[], b: string[]) => { const known = new Set(b); return a.filter((x) => !known.has(x)).slice(0, 5); };
+
+  test('每位客户、每组需要、每款产品：能不能买，没过的是哪几条，哪天到期，挂着哪几个活动，都和手写 SQL 相同', async ({ task }) => {
+    const pool = openPool();
+    try {
+      const within = onRelease(pool, devStack);
+      const ids = await customers();
+      expect(ids.length).toBeGreaterThan(600);
+      const shelves = new Map(await inParallel(ids, (id) => within(async (context) =>
+        [id, await shelf(context, id, await contextOf(context, { id: '', customerId: id, operatorId: null, kind: 'inquiry', campaign: null }))] as const), 4));
+      const asked = ids.flatMap((id) => NEEDS.map((needs): Asked => ({ ...NOTHING, ...needs, customer_id: id, as_of: asOf })));
+      const [actual, wanted] = [await judged(asked, shelves), await expected(asked)];
+      expect(wanted).toHaveLength(asked.length * 26);
+      expect([differs(actual, wanted), differs(wanted, actual), actual.length]).toEqual([[], [], wanted.length]);
+
+      const hung = [...shelves].flatMap(([id, products]) => products.flatMap((p) => p.campaigns.map((c) => `${id} ${p.name} ${c.campaign}`))).sort();
+      const offered = await offeredWith(db, asOf, ids);
+      expect(offered.length).toBeGreaterThan(100);
+      expect([differs(hung, offered), differs(offered, hung), hung.length]).toEqual([[], [], offered.length]);
+      task.meta.customers = ids.length;
+    } finally {
+      await pool.end();
+    }
+  });
+
+  test('满 18、满 65 周岁和测评满一年，差一天、正好、多一天，都和手写 SQL 相同', async () => {
+    const ids = await customers();
+    const { rows } = await db.query<{ id: string; born: string; assessed: string | null }>('SELECT customer_id AS id, birth_date AS born, assessment_date AS assessed FROM customer WHERE customer_id = ANY ($1)', [ids]);
+    const around = (date: string) => [-1, 0, 1].map((days) => addDays(date, days));
+    const asked = rows.flatMap(({ id, born, assessed }) => [...around(addYears(born, 18)), ...around(addYears(born, 65)), ...(assessed === null ? [] : around(addYears(assessed, 1)))]
+      .map((date): Asked => ({ ...NOTHING, customer_id: id, as_of: date })));
+    const products = (await db.query<Product>(
+      `SELECT product_id AS id, product_name AS name, risk_level, term_days, min_amount::float8 AS min_amount, on_sale, product_class IN ('WealthProduct', 'Fund') AS invests FROM product WHERE product_class <> 'CreditCard'`))
+      .rows.map((p) => ({ ...p, disclosure: 'invests' in p && p.invests ? '有风险' : null, class: '', campaigns: [], not_alongside: null }));
+    const [actual, wanted] = [await judged(asked, new Map(ids.map((id) => [id, products]))), await expected(asked)];
+    expect([differs(actual, wanted), differs(wanted, actual), actual.length]).toEqual([[], [], wanted.length]);
   });
 });

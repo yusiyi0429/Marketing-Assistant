@@ -9,6 +9,7 @@ import { Desk } from './Desk.tsx';
 import { Header } from './Header.tsx';
 import { Home } from './Home.tsx';
 import { get, health } from './http.ts';
+import { Inquiry } from './Inquiry.tsx';
 import { List } from './List.tsx';
 import { Dial, Island, Unregistered } from './Phone.tsx';
 import { campaignAt } from './places.ts';
@@ -78,7 +79,7 @@ function Station({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
           : <Button variant="ghost" className="gap-2 pl-1.5" aria-label={`${operator.name}，签出`} title="签出" onClick={onSignOut}>{who}<LogOut data-icon="inline-end" /></Button>}
       </Header>
       {call && !live && <Unregistered call={call} onRetry={(key) => void desk.retry(key)} />}
-      {call ? <Desk key={call.no} call={call} desk={desk} />
+      {call ? call.search ? <Inquiry key={call.no} call={call} search={call.search} desk={desk} /> : <Desk key={call.no} call={call} desk={desk} />
         : campaign ? <List key={campaign} operator={operator} campaign={campaign} queues={queues} desk={desk} />
           : <Home operator={operator} state={state} desk={desk} />}
     </div>
