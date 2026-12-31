@@ -1,4 +1,4 @@
-// 从文档抽的候选，和手写的本体比。几份文档抽到同一条的先并成一条。
+// 从文档抽的候选，和手写的本体比。几遍都抽到的先并成一条。
 // 只认字面：名字是本体里的标签、同义词，或者 extract-aliases.ts 里写着的说法才算对上。对不上的不等于错，要人看。
 import type { ActivityDoc } from '../src/agents/draft-check.ts';
 import type { Judged, TableCandidate } from '../src/extract/candidate.ts';
@@ -11,10 +11,13 @@ export type Kind = DocumentCandidate['kind'];
 export type Merged = {
   kind: Kind;
   label: string;
-  /** 类的上级，属性和同义词挂在什么上。几份文档写得不一样的，多的在前。 */
+  /** 类的上级，属性和同义词挂在什么上。几遍写得不一样的，多的在前。 */
   of: string[];
   definition: string | null;
-  places: { doc: string; quote: string }[];
+  /** 每份文档留一句。doc 是第几份，从 1 数起。 */
+  places: { doc: number; quote: string }[];
+  /** 几遍抽到。 */
+  times: number;
 };
 export type Match = {
   name: string; label: string;
@@ -32,12 +35,13 @@ export type Expected = {
   /** 文档里有没有同样的字。没有的要概括才说得出来。 */
   literal: boolean;
   found: Match['by'] | null;
+  times: number;
 };
 
 const most = (values: string[]) => [...Map.groupBy(values, (v) => v)].sort(([, a], [, b]) => b.length - a.length).map(([v]) => v);
 
 export function merge(runs: DocumentRun[]): Merged[] {
-  const all = runs.flatMap((r) => (r.candidates ?? []).map((c) => ({ c, doc: r.doc })));
+  const all = runs.flatMap((r, run) => (r.candidates ?? []).map((c) => ({ c, run })));
   // 同一个叫法说的是不同的东西，算两条
   const keyOf = (c: DocumentCandidate) => (c.kind === 'synonym' ? `${c.kind}:${c.phrase}:${c.of}` : `${c.kind}:${c.label}`);
   return [...Map.groupBy(all, ({ c }) => keyOf(c)).values()].map((group): Merged => {
@@ -45,7 +49,8 @@ export function merge(runs: DocumentRun[]): Merged[] {
     return {
       kind: c.kind, label: c.kind === 'synonym' ? c.phrase : c.label, definition: c.kind === 'synonym' ? null : c.definition,
       of: most(group.flatMap(({ c: k }) => (k.kind === 'class' ? k.parent ?? [] : k.of))),
-      places: [...new Map(group.map(({ c: k, doc }) => [doc, { doc, quote: k.quote }])).values()],
+      places: [...Map.groupBy(group.flatMap(({ c: k }) => k.quotes), (q) => q.doc).values()].map((same) => same[0]!),
+      times: new Set(group.map((g) => g.run)).size,
     };
   });
 }
@@ -95,22 +100,24 @@ export function scoreDocuments(runs: DocumentRun[], docs: ActivityDoc[], tables:
     if (matches.length === 0) return { ...c, status: 'extra', matches, differences: [] };
     const status = matches.some((m) => isExpected(terms.find((t) => t.name === m.name)!)) ? 'expected' : 'known';
     return { ...c, status, matches, differences: matches.flatMap((m) => differencesOf(c, m.name)) };
-  }).sort((a, b) => b.places.length - a.places.length);
+  }).sort((a, b) => b.times - a.times || b.places.length - a.places.length);
 
   const everything = docs.map((d) => d.text).join('\n').replace(/\s+/g, '');
   const appears = (phrase: string) => everything.includes(phrase.replace(/\s+/g, ''));
   const rank = { word: 0, before: 1, after: 2 };
-  const foundBy = (kinds: Kind[], name: string): Match['by'] | null =>
-    judged.filter((c) => kinds.includes(c.kind)).flatMap((c) => c.matches).filter((m) => m.name === name).map((m) => m.by).sort((a, b) => rank[a] - rank[b])[0] ?? null;
+  const foundBy = (kinds: Kind[], name: string, label?: string): Pick<Expected, 'found' | 'times'> => {
+    const hits = judged.filter((c) => kinds.includes(c.kind) && (label === undefined || c.label === label) && c.matches.some((m) => m.name === name));
+    const found = hits.flatMap((c) => c.matches).filter((m) => m.name === name).map((m) => m.by).sort((a, b) => rank[a] - rank[b])[0] ?? null;
+    return { found, times: runs.filter((r) => (r.candidates ?? []).some((c) => hits.some((h) => h.kind === c.kind && h.label === (c.kind === 'synonym' ? c.phrase : c.label)))).length };
+  };
   const expected: Expected[] = [
     ...terms.filter((t) => isExpected(t) && !enumValues.some((e) => e.name === t.name)).map((t): Expected => {
       const kind = classes.has(t.name) ? 'class' : 'property';
-      return { kind, name: t.name, label: t.label, literal: [t.label, ...t.synonyms].some(appears), found: foundBy(['class', 'property'], t.name) };
+      return { kind, name: t.name, label: t.label, literal: [t.label, ...t.synonyms].some(appears), ...foundBy(['class', 'property'], t.name) };
     }),
     // 同义词只算文档里出现过的，没出现过的抽不到
     ...[...classes.values(), ...properties.values()].flatMap((t) => t.synonyms.filter(appears).map((phrase): Expected => ({
-      kind: 'synonym', name: t.name, label: phrase, literal: true,
-      found: judged.some((c) => c.label === phrase && c.matches.some((m) => m.name === t.name)) ? 'word' : null,
+      kind: 'synonym', name: t.name, label: phrase, literal: true, ...foundBy(['class', 'property', 'synonym'], t.name, phrase),
     }))),
   ];
   return { judged, expected };

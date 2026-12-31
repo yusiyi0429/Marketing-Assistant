@@ -3,14 +3,16 @@ import { describe, expect, test } from 'vitest';
 import { reportOf } from '../../evals/extract-report.ts';
 import { merge, scoreDocuments, scoreNames } from '../../evals/extract-score.ts';
 import type { Judged, TableCandidate } from '../../src/extract/candidate.ts';
-import { describeTables, extractDocument, proposeNames, readNames, type DocumentRun } from '../../src/extract/documents.ts';
+import { describeTables, extractDocuments, proposeNames, readDocuments, readNames, type DocumentRun } from '../../src/extract/documents.ts';
 import type { Llm } from '../../src/llm/client.ts';
 import { limited } from '../../src/llm/limit.ts';
 import { scripted } from '../../src/llm/scripted.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
-const doc = { path: 'campaign_docs/x.md', text: '# 金卡节活动方案\n\n本活动属于信用卡类活动。\n\n整存整取、零存整取都算定期存款。持有白金卡\n的客户不参加。登记过免打扰的不联系。\n' };
+const doc = { path: 'campaign_docs/x.md', text: '# 金卡节活动方案\n\n本活动属于信用卡类活动。名额 100 个。\n\n整存整取、零存整取都算定期存款。持有白金卡\n的客户不参加。登记过免打扰的不联系。\n' };
+const other = { path: 'campaign_docs/y.md', text: '# 存钱月活动方案\n\n名额 50 个。营销免打扰，财富客户，渠道。每档返现 5 元。\n' };
+const docs = [doc, other];
 
 const at = (table: string, column: string | null, more: object, ontology: string | null) => ({
   id: `${table}.${column}`, name: 'x', source: 'tables', table, ...(column && { column }), data: { count: 7654321, unit: '行' },
@@ -24,19 +26,23 @@ const tables = [
   at('contact', 'customer_id', { kind: 'relation' }, 'contactOf'), at('product', 'product_name', { kind: 'property', type: 'xsd:string', values: null }, null),
 ];
 
-const cls = (label: string, parent: string | null, quote: string) => ({ kind: 'class' as const, label, name: 'X', parent, definition: '说明', quote });
-const property = (label: string, of: string, quote: string) => ({ kind: 'property' as const, label, name: 'x', of, type: 'text' as const, definition: '说明', quote });
-const synonym = (phrase: string, of: string, quote: string) => ({ kind: 'synonym' as const, phrase, of, quote });
+/** 原句：不写是第几份的，就是第 1 份。 */
+type Quotes = (string | [number, string])[];
+const quoted = (quotes: Quotes) => quotes.map((q) => (typeof q === 'string' ? { doc: 1, quote: q } : { doc: q[0], quote: q[1] }));
+const cls = (label: string, parent: string | null, ...quotes: Quotes) => ({ kind: 'class' as const, label, name: 'X', parent, definition: '说明', quotes: quoted(quotes) });
+const property = (label: string, of: string, ...quotes: Quotes) => ({ kind: 'property' as const, label, name: 'x', of, type: 'text' as const, definition: '说明', quotes: quoted(quotes) });
+const synonym = (phrase: string, of: string, ...quotes: Quotes) => ({ kind: 'synonym' as const, phrase, of, quotes: quoted(quotes) });
 const say = (...candidates: object[]) => JSON.stringify({ candidates });
 const card = cls('信用卡类活动', null, '本活动属于信用卡类活动');
 
 describe('问模型', () => {
   test('提示词里只有表名、列名、类型，没有手写本体的说法，也没有数据里的取值', async () => {
     const { llm, requests } = scripted([say(card), '{"tables":{},"columns":{}}']);
-    await extractDocument(llm, 'm', doc, tables);
+    await extractDocuments(llm, 'm', docs, tables);
     await proposeNames(llm, 'm', tables);
     const [system, user] = requests[0]!.messages.map((m) => m.content as string);
-    expect(user).toBe(doc.text);
+    // 全部文档一次给，只写第几份：文件名是英文的，会把答案带出来
+    expect(user).toBe(`===== 第 1 份 =====\n${doc.text}\n===== 第 2 份 =====\n${other.text}`);
     expect(system).toContain('- `contact`：`contact.channel` string，`contact.customer_id` 外键');
     const asked = `${system}\n${JSON.stringify(requests[1]!.messages)}`;
     for (const secret of ['secret_code', 'CreditCard', '7654321', '{{']) expect(asked.includes(secret), secret).toBe(false);
@@ -50,12 +56,12 @@ describe('问模型', () => {
 
   test('结构不对的带着问题重来，三次还不对就算没有跑完；原句不对的不重来', async () => {
     const wrong = scripted(['不是 json', say({ ...card, kind: 'enum' }), say(card)]);
-    const run = await extractDocument(wrong.llm, 'm', doc, tables);
+    const run = await extractDocuments(wrong.llm, 'm', docs, tables);
     expect([run.attempts.length, run.candidates]).toEqual([3, [card]]);
     expect(wrong.requests[1]!.messages.at(-1)!.content).toContain('不是合法的 json');
     expect(wrong.requests[2]!.messages.at(-1)!.content).toContain('candidates[0].kind');
 
-    const never = await extractDocument(scripted(['', '{}', '[]', say(card)]).llm, 'm', doc, tables);
+    const never = await extractDocuments(scripted(['', '{}', '[]', say(card)]).llm, 'm', docs, tables);
     expect([never.attempts.length, never.candidates, never.problems.length > 0]).toEqual([3, null, true]);
   });
 
@@ -64,10 +70,37 @@ describe('问模型', () => {
     const { llm, requests } = scripted([say(
       ...kept, cls('黑金卡', '信用卡', '持有黑金卡的客户不参加'), synonym('勿扰', 'customer.marketing_opt_out', '登记过免打扰的不联系'), synonym('白金卡', '白金卡', '持有白金卡'),
     )]);
-    const run = await extractDocument(llm, 'm', doc, tables);
+    const run = await extractDocuments(llm, 'm', docs, tables);
     expect(requests).toHaveLength(1);
     expect(run.candidates).toEqual(kept);
     expect(run.dropped.map((d) => d.reason)).toEqual(['文档里找不到这句原文', '原句里没有这个叫法', '和它说的概念是同一个词']);
+  });
+
+  test('原句要在写明的那一份里；对不上的那句去掉，剩下的还够就留着', async () => {
+    const run = await extractDocuments(scripted([say(
+      cls('财富客户', null, [2, '财富客户'], [1, '财富客户']), cls('渠道', null, [1, '渠道']), cls('渠道类', null, [3, '渠道']),
+    )]).llm, 'm', docs, tables);
+    expect(run.candidates).toEqual([cls('财富客户', null, [2, '财富客户'])]);
+    expect(run.dropped.map((d) => [d.candidate.kind === 'class' && d.candidate.label, d.reason])).toEqual([['渠道', '文档里找不到这句原文'], ['渠道类', '文档里找不到这句原文']]);
+  });
+
+  test('提示词里的示例，自己就能通过核对', () => {
+    const prompt = readTree('prompts/extract')['prompts/extract/document.md']!;
+    const [, shown] = /## 示例\n\n([\s\S]*?)\n\n数据库里有/.exec(prompt)!;
+    const samples = shown!.replace(/^> ?/gm, '').split(/===== 第 \d 份 =====\n/).slice(1).map((text, i) => ({ path: `${i}.md`, text }));
+    const answer = [...prompt.matchAll(/```json\n([\s\S]*?)```/g)][1]![1]!;
+    const run = readDocuments(samples, [{ content: answer, complete: true, ms: 0, usage: {} as never }]);
+    expect([samples.length, run.problems, run.dropped, run.candidates!.length]).toEqual([2, [], [], 11]);
+  });
+
+  test('只有一份文档写的一项，不是一类东西都有的属性；文档讲的那个活动，不是一类', async () => {
+    const quota = property('名额', '活动', [1, '名额 100 个'], [2, '名额 50 个']);
+    const run = await extractDocuments(scripted([say(
+      quota, property('每档返现', '活动', [2, '每档返现 5 元']), property('上限', '活动', [1, '名额 100 个'], [1, '名额 100 个']), property('下限', '活动', [1, '名额 100 个'], [2, '名额 99 个']),
+      cls('金卡节活动', '活动', '金卡节活动'), cls('存钱月', '活动', [2, '存钱月']), card,
+    )]).llm, 'm', docs, tables);
+    expect(run.candidates).toEqual([quota, card]);
+    expect(run.dropped.map((d) => d.reason)).toEqual([...Array(3).fill('只有一份文档写了'), ...Array(2).fill('是一份文档讲的那个活动，不是一类')]);
   });
 });
 
@@ -105,18 +138,18 @@ describe('上限', () => {
 });
 
 describe('和手写的本体比', () => {
-  const runOf = (name: string, ...candidates: NonNullable<DocumentRun['candidates']>): DocumentRun => ({ doc: `campaign_docs/${name}.md`, attempts: [], candidates, dropped: [], problems: [] });
+  const runOf = (...candidates: NonNullable<DocumentRun['candidates']>): DocumentRun => ({ attempts: [], candidates, dropped: [], problems: [] });
   const runs = [
-    runOf('a', card, cls('白金卡', '信用卡', '持有白金卡'), cls('整存整取', 'product', '整存整取'), property('披露语', '信用卡类活动', 'q'), property('活动时间', '营销活动', 'q')),
-    runOf('b', card, cls('零存整取', '定期存款', '零存整取'), synonym('免打扰', 'customer.marketing_opt_out', 'q'), synonym('营销免打扰', 'customer.marketing_opt_out', 'q'), synonym('渠道', 'customer', 'q'), cls('客户', null, 'q')),
+    runOf(card, cls('白金卡', '信用卡', '持有白金卡'), cls('整存整取', 'product', '整存整取'), property('披露语', '信用卡类活动', 'q'), property('活动时间', '营销活动', 'q')),
+    runOf(cls('信用卡类活动', null, [2, '另一句']), cls('零存整取', '定期存款', '零存整取'), synonym('免打扰', 'customer.marketing_opt_out', 'q'), synonym('营销免打扰', 'customer.marketing_opt_out', 'q'), synonym('渠道', 'customer', 'q'), cls('客户', null, 'q')),
   ];
-  const docs = [doc, { path: 'campaign_docs/y.md', text: '营销免打扰，财富客户，渠道' }];
   const { judged, expected } = scoreDocuments(runs, docs, tables, semantics);
   const of = (label: string) => judged.find((c) => c.label === label)!;
   const foundOf = (name: string, kind = 'class') => expected.find((e) => e.name === name && e.kind === kind);
 
-  test('几份文档抽到同一条的并成一条，留着每份的原句', () => {
-    expect(merge(runs).filter((c) => c.label === '信用卡类活动')).toEqual([expect.objectContaining({ places: [{ doc: 'campaign_docs/a.md', quote: card.quote }, { doc: 'campaign_docs/b.md', quote: card.quote }] })]);
+  test('几遍抽到同一条的并成一条，留着每份的原句，数得出几遍抽到', () => {
+    expect(merge(runs).filter((c) => c.label === '信用卡类活动')).toEqual([expect.objectContaining({ times: 2, places: [{ doc: 1, quote: '本活动属于信用卡类活动' }, { doc: 2, quote: '另一句' }] })]);
+    expect([of('白金卡').times, foundOf('CardCampaign')!.times, foundOf('LumpSumDeposit')!.times, foundOf('AffluentCustomer')!.times]).toEqual([1, 2, 1, 0]);
   });
 
   test('对上的、表结构已经有的、多抽的分得开，定义不同的说得出来', () => {
@@ -151,8 +184,8 @@ describe('和手写的本体比', () => {
 
   test('报告里漏的、多的、扔掉的都在', () => {
     const dropped = [{ candidate: cls('黑金卡', null, '甲|乙'), reason: '文档里找不到这句原文' }];
-    const report = reportOf({ model: 'm', runs: [{ ...runs[0]!, dropped }, runs[1]!], failures: ['c：断了'], judged, expected, names: [], costs: [0.001, 0.002] });
-    for (const line of ['调用 2 次，0.0030 美元', '- c：断了', '| 属性 | 优先级 `priority` | 没有这个词，要概括 |', '| 白金卡 | 信用卡 | 说明 | 1 份：a | 持有白金卡 |', '| 黑金卡 | a | 文档里找不到这句原文 | 甲\\|乙 |']) expect(report).toContain(line);
+    const report = reportOf({ model: 'm', docs, runs: [{ ...runs[0]!, dropped }, runs[1]!], each: runs.map((run) => scoreDocuments([run], docs, tables, semantics)), failures: ['c：断了'], judged, expected, names: [], costs: [0.001, 0.002] });
+    for (const line of ['调用 2 次，0.0030 美元', '- c：断了', '| 属性 | 优先级 `priority` | 没有这个词，要概括 |', '| 白金卡 | 信用卡 | 说明 | 1/2 | 1 份：x | 持有白金卡 |', '| 黑金卡 | 1 | 文档里找不到这句原文 | 甲\\|乙 |']) expect(report).toContain(line);
   });
 
   test('事先写好的说法指得到本体里的词，文档都在', async () => {
