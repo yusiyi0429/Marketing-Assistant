@@ -15,7 +15,7 @@ export const Speech = ({ text, disclosures, read }: Props & { read: boolean }) =
     ))}
   </div>
 );
-/** 答坐席的话：正文大小，不分行。日期不从中间断开。 */
+/** 答客户经理的话：正文大小，不分行。日期不从中间断开。 */
 export const Prose = ({ text, disclosures }: Props) => (
   <p className="whitespace-pre-line">
     {runsOf(text, disclosures).map((run, i) => (run.must

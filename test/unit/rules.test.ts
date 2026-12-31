@@ -13,8 +13,12 @@ const INSTALLMENT = 'rules/campaigns/card_installment.yaml';
 const IDLE_CASH = 'rules/campaigns/idle_cash_to_wealth.yaml';
 const SENIOR = 'rules/campaigns/senior_deposit_care.yaml';
 const PAYROLL = 'rules/segments/payroll.yaml';
-const WEALTH_POLICY = 'rules/policies/wealth_campaign.yaml';
+const WEALTH_POLICY = 'rules/policies/wealth_suitability.yaml';
 const DEPOSIT_POLICY = 'rules/policies/deposit_campaign.yaml';
+const CAMPAIGN_POLICY = 'rules/policies/campaign.yaml';
+const INVITE = 'rules/campaigns/affluent_wealth_invite.yaml';
+const LARGE = 'rules/campaigns/large_certificate.yaml';
+const CARD_POLICY = 'rules/policies/card_suitability.yaml';
 
 /** 有问题时返回“行 位置 原因”，没有问题时是空的。只列第一个出问题的文件以外的文件名。 */
 function problemsOf(files: Record<string, string>, file: string): string[] {
@@ -27,9 +31,9 @@ function problemsOf(files: Record<string, string>, file: string): string[] {
   }
 }
 
-test('现有的 20 个活动、3 个客群、4 条策略全部通过', () => {
+test('现有的 20 个活动、3 个客群、6 条策略全部通过', () => {
   const compiled = compileRules(parseRules(rules), semantics, docs);
-  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 4]);
+  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 6]);
 });
 
 type Case = [what: string, file: string, from: string, to: string, ...problems: string[]];
@@ -83,11 +87,43 @@ describe('名字、类型和本体对不上', () => {
 describe('value_from', () => {
   test.each<Case>([
     ['活动口径里不能用', PENSION, 'value: 55', 'value_from: campaign.minRiskLevel', '8 when.all[0].value_from value_from 只能用在策略里'],
-    ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '7 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
+    ['活动没有这个属性', WEALTH_POLICY, 'campaign.minRiskLevel', 'campaign.minAge', '8 unless.any[0].value_from 本体里活动没有 minAge 这个属性'],
     ['有的活动没有写这个值', DEPOSIT_POLICY, '    - {function:', '    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}\n    - {function:',
       ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
-        .map((c) => `7 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
+        .map((c) => `8 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
+    ['campaign 前后多了字', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaigns}', '13 unless.any[1].exists.where.all[0].value_from 要写成 campaign 或者 campaign.<属性>'],
+    ['和活动比，不能取反', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: "!=", value_from: campaign}', '13 unless.any[1].exists.where.all[0].op 和正在判断的活动比，只能用 ='],
+    ['指向活动的属性写了常量', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: PensionWeek}',
+      '13 unless.any[1].exists.where.all[0].value answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+    ['指向活动的属性和活动的事实比', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaign.quota}',
+      '13 unless.any[1].exists.where.all[0].value_from answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+    ['不指向活动的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{path: age, op: "=", value_from: campaign}',
+      '16 unless.any[2].value_from campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>'],
+    ['指向产品的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{exists: {link: holds, where: {all: [{path: ofProduct, op: "=", value_from: campaign}]}}}',
+      '16 unless.any[2].exists.where.all[0].value_from campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>'],
+    ['活动口径里不能和活动比', INSTALLMENT, '    - {function: card_spend_total', '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value_from: campaign}]}}, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}\n    - {function: card_spend_total',
+      '14 when.all[1].exists.where.all[0].value_from value_from 只能用在策略里'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+describe('名单的排法、约好了可以放过的策略', () => {
+  test.each<Case>([
+    ['排法引用的函数没有', LARGE, 'order: {function: demand_deposit_total}', 'order: {function: demand_deposits}',
+      '9 order.function functions/ 里没有 demand_deposits，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts'],
+    ['排法少写了参数', INVITE, 'with: {months: 3}}', 'with: {}}', '9 order.with 缺参数 months（月数）'],
+    ['排法的参数名字不对', INVITE, 'with: {months: 3}}', 'with: {days: 3}}', '9 order.with.days average_assets 没有参数 days', '9 order.with 缺参数 months（月数）'],
+    ['排法的参数超出范围', INVITE, 'with: {months: 3}}', 'with: {months: 300}}', '9 order.with.months 300 超出了范围，最小是 1，最大是 6'],
+    ['排法里写了门槛', LARGE, 'order: {function: demand_deposit_total}', 'order: {function: demand_deposit_total, op: ">", value: 1}', '9 order 出现未知的键(key): "op", "value"'],
+    ['适合那一层的策略不能放过', CARD_POLICY, 'layer: suitability', 'layer: suitability\nwaived_by: appointment',
+      '4 waived_by 只有能联系那一层（layer: contact）的策略可以放过，适合不适合不能因为约了时间就不看'],
+    ['放过的情况只有一种', DEPOSIT_POLICY, 'waived_by: appointment', 'waived_by: manager', '9 waived_by 无效输入：期望 "appointment"'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+
+  test('排法引用的函数算出来的是日期', () => {
+    const last = rules['functions/card_spend_total.yaml']!.replace('card_spend_total', 'last_spend').replace('sum:', 'max:').replace('txnAmount', 'txnDate');
+    const files = { ...rules, 'functions/last_spend.yaml': last, [LARGE]: rules[LARGE]!.replace('order: {function: demand_deposit_total}', 'order: {function: last_spend, with: {days: 30}}') };
+    expect(problemsOf(files, LARGE)).toEqual(['9 order last_spend 算出来的不是数，不能用来排先后']);
+  });
 });
 
 describe('和本体、活动文档互相对照', () => {
@@ -111,7 +147,7 @@ describe('和本体、活动文档互相对照', () => {
     expect(() => compileRules(parseRules(rules), semantics, files)).not.toThrow();
   });
 
-  test.each([['客群', PAYROLL, 'PayrollCustomer'], ['活动', PENSION, 'PensionWeek'], ['策略', WEALTH_POLICY, 'WealthContactPolicy']])('缺%s文件', (kind, file, name) => {
+  test.each([['客群', PAYROLL, 'PayrollCustomer'], ['活动', PENSION, 'PensionWeek'], ['策略', WEALTH_POLICY, 'WealthSuitabilityPolicy']])('缺%s文件', (kind, file, name) => {
     const { [file]: _, ...rest } = rules;
     expect(problemsOf(rest, file)).toEqual([`缺${kind} ${name} 的口径，本体里它的 definedIn 指向这里`]);
   });

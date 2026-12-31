@@ -56,7 +56,8 @@ describe('按中文说法找词汇', () => {
   });
 
   test('同一个说法不会对到两个词汇', () => {
-    const terms = [...vocabulary.classes.values(), ...vocabulary.properties.values(), ...vocabulary.enumValues];
+    // 两个属性共用的取值是同一个词汇
+    const terms = [...vocabulary.classes.values(), ...vocabulary.properties.values(), ...new Map(vocabulary.enumValues.map((e) => [e.name, e])).values()];
     const phrases = terms.flatMap((t) => [t.label, ...t.synonyms]);
     expect(phrases.filter((p, i) => phrases.indexOf(p) !== i)).toEqual([]);
   });
@@ -77,12 +78,12 @@ describe('属性', () => {
     const loose = [...vocabulary.properties.values()]
       .filter((p) => boundClasses.has(p.domain ?? '') && !bound.has(p.name))
       .filter((p) => !bound.has(p.inverseOf ?? '') && !bound.has(p.derived?.from ?? ''));
-    expect(loose.map((p) => p.name)).toEqual(['suitableFor']); // 由规则推出
+    expect(loose.map((p) => p.name)).toEqual(['contactableFor', 'suitableFor']); // 由规则推出
   });
 
   test('派生属性和它的基础属性属于同一个类', () => {
     const derived = [...vocabulary.properties.values()].filter((p) => p.derived !== null);
-    expect(derived.map((p) => p.name)).toEqual(['age', 'daysSinceContact', 'daysSinceOpen', 'daysSinceTxn', 'daysToMaturity', 'monthsAgo']);
+    expect(derived.map((p) => p.name)).toEqual(['age', 'daysSinceAnswer', 'daysSinceContact', 'daysSinceOpen', 'daysSinceTxn', 'daysToMaturity', 'monthsAgo', 'yearsSinceAssessment']);
     for (const p of derived) expect(vocabulary.properties.get(p.derived!.from)!.domain, p.name).toBe(p.domain);
   });
 
@@ -108,23 +109,27 @@ describe('活动事实', () => {
       mandatoryDisclosure: '理财非存款，产品有风险，投资须谨慎。',
       priority: 90,
       exclusiveGroup: 'maturing_deposit',
+      sells: ['养老理财二年', '养老理财五年'],
+      quota: null,
+      notAlongside: [],
       validFrom: '2026-12-01',
       validTo: '2027-01-31',
       definedIn: 'rules/campaigns/pension_week.yaml',
       policies: [
-        { name: 'MarketingOptOutPolicy', label: '谢绝营销的客户不触达', appliesTo: 'Campaign', definedIn: 'rules/policies/campaign.yaml' },
-        { name: 'WealthContactPolicy', label: '理财类适当性和频控', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_campaign.yaml' },
+        { name: 'CampaignContactPolicy', label: '所有活动的联系限制', appliesTo: 'Campaign', definedIn: 'rules/policies/campaign.yaml' },
+        { name: 'WealthContactPolicy', label: '理财类频控', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_campaign.yaml' },
+        { name: 'WealthSuitabilityPolicy', label: '理财类适当性', appliesTo: 'WealthCampaign', definedIn: 'rules/policies/wealth_suitability.yaml' },
       ],
     });
   });
 
   test.each([
-    ['WealthCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
-    ['PensionCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
-    ['FundCampaign', ['MarketingOptOutPolicy', 'WealthContactPolicy']],
-    ['DepositCampaign', ['DepositContactPolicy', 'MarketingOptOutPolicy']],
-    ['CardCampaign', ['CardContactPolicy', 'MarketingOptOutPolicy']],
-    ['ServiceCampaign', ['MarketingOptOutPolicy']],
+    ['WealthCampaign', ['CampaignContactPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
+    ['PensionCampaign', ['CampaignContactPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
+    ['FundCampaign', ['CampaignContactPolicy', 'WealthContactPolicy', 'WealthSuitabilityPolicy']],
+    ['DepositCampaign', ['CampaignContactPolicy', 'DepositContactPolicy']],
+    ['CardCampaign', ['CampaignContactPolicy', 'CardContactPolicy', 'CardSuitabilityPolicy']],
+    ['ServiceCampaign', ['CampaignContactPolicy']],
   ])('%s 的活动继承到的策略', (cls, policies) => {
     const own = campaigns.filter((c) => c.class === cls);
     expect(own.length).toBeGreaterThan(0);

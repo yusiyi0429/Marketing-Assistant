@@ -12,7 +12,7 @@ export type Recorded = Omit<Result, 'suite' | 'cases' | 'costs'> & {
   failures: string[];
   answers: { chat: string; repeat: number; turns: Answer[] }[];
 };
-/** 一通来电从头问到尾一遍。 */
+/** 一次谈话从头问到尾一遍。 */
 export type ChatRun = { chat: ChatCase; repeat: number; turns: (Played & { grades: Grade[] })[] };
 
 const questionOf = ({ turn, asked }: Played) => (turn.ask === null ? '开场' : asked);
@@ -65,7 +65,7 @@ function chatReport(result: Result, runs: ChatRun[], { failures, costUsd, calls,
   const row = (name: string, { count, median, p95, max }: Spread) => `| ${name} | ${count} | ${median} | ${p95} | ${max} |`;
   const lines = [
     '# 对话回归', '',
-    `${runLine(result)}${new Set(runs.map((r) => r.chat.name)).size} 通来电，${cases.length} 问，各问 ${repeats} 遍。调用模型 ${calls} 次，${showCost(costUsd)}，用了 ${seconds.toFixed(0)} 秒。`, '',
+    `${runLine(result)}${new Set(runs.map((r) => r.chat.name)).size} 次谈话，${cases.length} 问，各问 ${repeats} 遍。调用模型 ${calls} 次，${showCost(costUsd)}，用了 ${seconds.toFixed(0)} 秒。`, '',
     `**${turns.length} 条回复，${turns.length - wrong.length} 条全部检查都通过。**`, '',
     ...(failures.length === 0 ? [] : ['没有跑完的：', '', ...failures.map((f) => `- ${f}`), '']),
     '## 各项检查', '', '| 检查 | 通过 | 比例 | 怎样算通过 |', '|---|---:|---:|---|',

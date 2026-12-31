@@ -1,7 +1,8 @@
-// 在命令行里模拟一通来电：先列推荐，再出开场话术，然后一行一个问题。助手提议了动作的，打“确认”就提交。会话、消息、动作照样存进库。
+// 在命令行里模拟一次客户来问：先列能卖的产品和适合的活动，然后一行一个问题。助手提议了动作的，打“确认”就提交。会话、消息、动作照样存进库。
 // 用法：pnpm chat <客户号> [工号，不写是 1001]，也可以从管道进问题：echo '为什么没有推荐财富体检？' | pnpm chat <客户号>
 import { createInterface } from 'node:readline';
 import { assistant } from '../src/agents/assistant.ts';
+import { heldBy } from '../src/agents/fixed-reply.ts';
 import { FIXED_REASONS, type Reply } from '../src/api.ts';
 import { openPool } from '../src/db/client.ts';
 import { recordCall } from '../src/llm/calls.ts';
@@ -22,18 +23,19 @@ const pool = openPool();
 try {
   if (customerId === undefined) throw new Rejected(400, '用法：pnpm chat <客户号> [工号]');
   const tools = toolbox(pool);
-  const { open, ask } = assistant(pool, tools, deepseek(recordCall(pool)));
-  const session = await openSession(pool, customerId, operatorId);
+  const { ask } = assistant(pool, tools, deepseek(recordCall(pool)));
+  const session = await openSession(pool, customerId, operatorId, { kind: 'inquiry' });
   const { recommendation_id: id, items, suppressed, as_of: asOf, release } = await tools.call(session, 'recommend', {});
   console.log(`会话 ${session.id}，推荐 ${id}，发布 ${release}，基准日 ${asOf}`);
+  const { products } = await tools.products(session, null);
+  console.log(`能卖的产品：${products.map((p) => p.name).join('、') || '没有'}`);
   for (const item of items) console.log(`${item.rank}. ${item.label}：${item.conditions.map((c) => c.shown ?? '没有数据').join('，')}`);
-  for (const s of suppressed) console.log(`适合但不推：${s.label}，${s.reason === 'top_n' ? '名额满了' : `和${s.by}一次只推一个`}`);
-  let last = await open(session);
-  print(last);
+  for (const s of suppressed) console.log(`适合但不推：${s.label}，${heldBy(s)}`);
+  let last: Reply | null = null;
 
   /** 提交上一条回复里提议的。 */
   async function confirm(): Promise<void> {
-    if (last.proposals.length === 0) console.log('上一条回复里没有要确认的');
+    if (last === null || last.proposals.length === 0) return console.log('上一条回复里没有要确认的');
     for (const { action, label, params } of last.proposals.splice(0)) {
       const done = await tools.submit(session, action, params, last.seq).then((id) => `已提交，记录 ${id}`, (e: unknown) => {
         if (e instanceof Rejected) return `没有提交：${e.message}`;
@@ -44,7 +46,7 @@ try {
   }
 
   const typed = Boolean(process.stdin.isTTY); // 从管道进来时是 undefined
-  const lines = createInterface({ input: process.stdin, output: process.stdout, prompt: '坐席> ', terminal: typed });
+  const lines = createInterface({ input: process.stdin, output: process.stdout, prompt: '客户经理> ', terminal: typed });
   let closed = false;
   lines.once('close', () => { closed = true; });
   lines.once('SIGINT', () => process.exit(130)); // 按 Ctrl+C 马上退出，不等正在答的
@@ -52,7 +54,7 @@ try {
   next();
   for await (const line of lines) {
     if (line.trim() !== '') {
-      if (!typed) console.log(`坐席> ${line}`);
+      if (!typed) console.log(`客户经理> ${line}`);
       if (line.trim() === '确认') await confirm();
       else print(last = await ask(session, line.trim()));
     }

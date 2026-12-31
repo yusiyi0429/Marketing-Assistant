@@ -1,22 +1,38 @@
-// 签入：选是哪一位。只认人，没有口令。
+// 签入：输入工号或姓名，选是哪一位。只认人，没有口令。
+import { useState } from 'react';
+import { Search } from 'lucide-react';
 import type { Operator } from '../../src/api.ts';
 import { Avatar, AvatarFallback } from '#ui/avatar';
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, useComboboxAnchor } from '#ui/combobox';
+import { InputGroupAddon } from '#ui/input-group';
+import { matching } from './operators.ts';
 
-export const SignIn = ({ operators, trouble, onPick }: { operators: Operator[]; trouble: string | null; onPick: (id: string) => void }) => (
-  <main className="flex flex-1 flex-col items-center gap-14 px-4 pt-[18dvh] pb-12">
-    <h1 className="animate-in font-heading text-4xl font-semibold duration-500 fade-in">签入</h1>
-    <ul className="flex flex-wrap justify-center gap-x-6 gap-y-10 md:gap-x-12">
-      {operators.map(({ id, name }, i) => (
-        <li key={id} className="animate-in duration-500 fill-mode-both fade-in slide-in-from-bottom-4" style={{ animationDelay: `${i * 70}ms` }}>
-          <button type="button" onClick={() => onPick(id)} className="group flex w-32 flex-col items-center gap-4 rounded-4xl py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
-            <Avatar className="size-28 shadow-xl shadow-shade/8 transition-all duration-300 ease-spring group-hover:-translate-y-1 group-hover:shadow-2xl group-active:scale-94">
-              <AvatarFallback className="bg-card font-heading text-4xl text-card-foreground transition-colors duration-300 group-hover:bg-primary group-hover:text-primary-foreground">{name[0]}</AvatarFallback>
-            </Avatar>
-            <span className="text-center"><b className="block text-lg font-medium">{name}</b><small className="text-sm text-muted-foreground">{id}</small></span>
-          </button>
-        </li>
-      ))}
-    </ul>
-    {trouble !== null && <p role="alert" className="text-sm text-destructive">{trouble}</p>}
-  </main>
-);
+export function SignIn({ operators, trouble, onPick }: { operators: Operator[]; trouble: string | null; onPick: (id: string) => void }) {
+  const [query, setQuery] = useState('');
+  const box = useComboboxAnchor();
+  return (
+    <main className="flex flex-1 flex-col items-center gap-10 px-4 pt-[22dvh] pb-12">
+      <h1 className="animate-in font-heading text-4xl font-semibold duration-500 fade-in">签入</h1>
+      <Combobox items={matching(operators, query)} filter={null} autoHighlight value={null} onValueChange={(picked: Operator | null) => { if (picked) onPick(picked.id); }}
+        itemToStringLabel={(o: Operator) => o.name} inputValue={query} onInputValueChange={(text, { reason }) => { if (reason === 'input-change') setQuery(text); }}>
+        <div ref={box} className="w-full max-w-md animate-in duration-500 fade-in slide-in-from-bottom-4">
+          <ComboboxInput autoFocus aria-label="工号或姓名" placeholder="工号或姓名" showTrigger={false} className="h-16 rounded-full bg-card pl-3 text-lg shadow-xl shadow-shade/8 dark:bg-card [&_input]:h-full [&_input]:text-lg">
+            <InputGroupAddon><Search className="size-5" /></InputGroupAddon>
+          </ComboboxInput>
+        </div>
+        <ComboboxContent anchor={box} sideOffset={10} className="rounded-[2rem]">
+          <ComboboxEmpty className="py-5">没有这位客户经理</ComboboxEmpty>
+          <ComboboxList className="max-h-[min(24rem,var(--available-height))] p-2">
+            {(o: Operator) => (
+              <ComboboxItem key={o.id} value={o} className="rounded-full py-1.5 pr-5 pl-1.5 text-base">
+                <Avatar><AvatarFallback className="bg-secondary">{o.name[0]}</AvatarFallback></Avatar>{o.name}
+                <span className="ml-auto text-sm font-normal text-muted-foreground">{o.id}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+      {trouble !== null && <p role="alert" className="text-sm text-destructive">{trouble}</p>}
+    </main>
+  );
+}

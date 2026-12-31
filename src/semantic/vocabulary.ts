@@ -19,6 +19,10 @@ export type ClassTerm = Term & {
   descendants: string[];
   /** 具名客群的口径文件；别的类为空。 */
   definedIn: string | null;
+  /** 产品类的必须披露语，自己没有写的照上级的。存款和信用卡没有，别的类也没有。 */
+  disclosure: string | null;
+  /** 活动类讲哪几类产品。不讲产品的活动类，和别的类，是空的。 */
+  dealsIn: string[];
 };
 
 const DERIVATIONS = ['yearsSince', 'daysUntil', 'daysSince', 'monthsSince'] as const;
@@ -71,13 +75,19 @@ export async function loadVocabulary(endpoint = FUSEKI_SPARQL): Promise<Vocabula
     loadResources(endpoint, '?s :valueOf ?property .'),
   ]);
   const pairs = closure.map(({ sub, sup }) => ({ sub: shorten(sub!), sup: shorten(sup!) }));
+  const disclosures = new Map(classes.map((r) => [r.name, r.optional('productDisclosure')]));
   return {
-    classes: byName(classes.map((r) => ({
-      ...term(r),
-      ancestors: pairs.filter((p) => p.sub === r.name).map((p) => p.sup),
-      descendants: pairs.filter((p) => p.sup === r.name).map((p) => p.sub),
-      definedIn: r.optional('definedIn'),
-    }))),
+    classes: byName(classes.map((r) => {
+      const ancestors = pairs.filter((p) => p.sub === r.name).map((p) => p.sup);
+      return {
+        ...term(r),
+        ancestors,
+        descendants: pairs.filter((p) => p.sup === r.name).map((p) => p.sub),
+        definedIn: r.optional('definedIn'),
+        disclosure: [r.name, ...ancestors].map((name) => disclosures.get(name)).find((d) => typeof d === 'string') ?? null,
+        dealsIn: r.all('dealsIn'),
+      };
+    })),
     properties: byName(properties.map((r) => ({
       ...term(r),
       kind: r.required('rdf:type') === 'owl:ObjectProperty' ? 'object' as const : 'data' as const,
@@ -87,7 +97,8 @@ export async function loadVocabulary(endpoint = FUSEKI_SPARQL): Promise<Vocabula
       derived: derivation(r),
       recordName: r.optional('recordName'),
     }))),
-    enumValues: enumValues.map((r) => ({ ...term(r), property: r.required('valueOf'), code: r.required('code') })),
+    // 几个属性可以共用一种取值，例如反馈结果和最后的答复里都有“采纳”，一个属性算一条
+    enumValues: enumValues.flatMap((r) => r.all('valueOf').map((property) => ({ ...term(r), property, code: r.required('code') }))),
   };
 }
 

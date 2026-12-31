@@ -18,7 +18,7 @@
   --secondary: #ece7de; --secondary-foreground: #14161a;
   --muted: #ece7de; --muted-foreground: #5f6168;
   --accent: #ece7de; --accent-foreground: #14161a;
-  /* 橙色一屏只有一处，指着这一刻最要紧的：接听、必须照念的话、最后的挂断 */
+  /* 橙色一屏只有一处，指着这一刻最要紧的：要联系的下一位、必须照念的话、最后的结束 */
   --brand: #d95d25; --brand-foreground: #14161a; --brand-soft: #fbeadb;
   --destructive: #ae4511;
   --border: #d9d5cc; --input: #d9d5cc; --ring: #14161a;

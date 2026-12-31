@@ -1,11 +1,11 @@
-// 工具和 HTTP 接口的返回值，见实施计划第 10 节。服务和坐席页面都从这里引。
+// 工具和 HTTP 接口的返回值，见实施计划第 10 节。服务和客户经理工作台都从这里引。
 
 /** 一个条件，和这位客户的实际情况。 */
 export type Condition = {
   /** 清单里的条件编号。 */
   id: string;
-  /** 活动自己的资格，还是从活动类继承来的策略。 */
-  layer: 'eligibility' | 'policy';
+  /** 活动自己的资格，还是从活动类继承来的策略。contact 是只在主动联系时才看的策略。 */
+  layer: 'eligibility' | 'policy' | 'contact';
   /** 中文回读。 */
   text: string;
   status: 'met' | 'not_met' | 'no_data';
@@ -13,10 +13,16 @@ export type Condition = {
   shown: string | null;
   /** 出处。 */
   source: string;
+  /** 没有满足，但是客户自己约的，这次放过。 */
+  waived?: true;
 };
 
-/** 适合却没有推的原因：和 by 同一个互斥组，by 排在前面；或者名额满了。 */
-export type Held = { reason: 'exclusive_group' | 'top_n'; by: string | null };
+/**
+ * 能联系却没有推的原因，客户来问时是适合却没有给的原因，那时只有 quota 和 not_alongside 两种：
+ * quota 活动的名额用完了；appointment_only 电话次数满了，只谈约好的 by，约的时候没有选活动的 by 是空的；
+ * exclusive_group 和 by 同一个互斥组，by 排在前面；not_alongside 和 by 不能在同一通里讲，by 是空的是说这次在谈产品，不讲它；top_n 这次推荐的个数满了。
+ */
+export type Held = { reason: 'quota' | 'appointment_only' | 'exclusive_group' | 'not_alongside' | 'top_n'; by: string | null };
 
 export type RecommendedItem = {
   campaign: string;
@@ -24,7 +30,7 @@ export type RecommendedItem = {
   rank: number;
   conditions: Condition[];
   benefit: string;
-  /** 必须披露语，坐席要原文告知。 */
+  /** 必须披露语，客户经理要原文告知。 */
   disclosure: string | null;
 };
 export type Recommendations = {
@@ -35,7 +41,7 @@ export type Recommendations = {
   suppressed: ({ campaign: string; label: string } & Held)[];
 };
 
-/** 来电客户的资料，给坐席看，不发给模型。和证据一样只有折算后的值，不带出生日期、开户日、到期日和持有记录号。 */
+/** 这位客户的资料，给客户经理看，不发给模型。和证据一样只有折算后的值，不带出生日期、开户日、到期日和持有记录号。约定的日子照原样给。 */
 export type Customer = {
   /** 周岁。 */
   age: number;
@@ -43,19 +49,27 @@ export type Customer = {
   open_years: number;
   open_days: number;
   risk_level: number | null;
+  /** 风险测评过了几天，没有测评过的是空的。 */
+  assessed_days_ago: number | null;
+  /** 测评满 12 个月了，要重做。没有测评过的是 false。 */
+  assessment_expired: boolean;
   /** 谢绝营销。 */
   opted_out: boolean;
   /** 快到期的在前，再按金额从大到小。amount 的单位是元，信用卡是空的：数据里分不清是额度还是欠款。due_in 是还有几天到期。 */
   holdings: { name: string; amount: number | null; due_in: number | null }[];
   /** 最近半年各月的月日均资产，旧的在前。month 写成 2026-11。 */
   assets: { month: string; average: number }[];
-  /** 近 90 天的联系，近的在前。 */
-  contacts: { channel: 'phone' | 'sms' | 'app'; days_ago: number }[];
+  /** 近 90 天的联系，近的在前。connected 是接通没有，电话才有没接通的。 */
+  contacts: { channel: 'phone' | 'sms' | 'app'; connected: boolean; days_ago: number }[];
+  /** 还没有办完的约定，日子可能还没到。这次谈话里记了答复、登记了接通，它就算办完，所以不管从哪里开始谈都要看得到。 */
+  appointment: Pick<DueAppointment, 'date' | 'time' | 'reason'> | null;
 };
 
-export type Explained = { campaign: string; label: string; suitable: boolean; conditions: Condition[] };
-/** 适合而且已经推荐了的，failed 和 suppressed 都是空的。 */
-export type WhyNot = { campaign: string; label: string; suitable: boolean; failed: Condition[]; suppressed: Held | null };
+/** suitable 是适合：layer 是 contact 的不看，别的都满足。contactable 是能联系：全部满足。 */
+type Verdict = { campaign: string; label: string; suitable: boolean; contactable: boolean };
+export type Explained = Verdict & { conditions: Condition[] };
+/** 已经推荐了的，failed 和 suppressed 都是空的。客户来问时，failed 里只有适不适合的条件，谢绝营销的除外。 */
+export type WhyNot = Verdict & { failed: Condition[]; suppressed: Held | null };
 export type CampaignDetail = {
   campaign: string;
   label: string;
@@ -70,45 +84,180 @@ export type CampaignDetail = {
 };
 
 /** 客户的答复，和本体里 outcome 的取值相同。 */
-export const OUTCOMES = { accepted: '采纳', declined: '婉拒', callback: '回拨', not_mentioned: '未提及' } as const;
+export const OUTCOMES = { accepted: '采纳', declined: '婉拒', callback: '约时间', not_mentioned: '未提及' } as const;
 export type Outcome = keyof typeof OUTCOMES;
+/** 婉拒的原因，和本体里 declineReason 的取值相同。 */
+export const DECLINE_REASONS = {
+  not_needed: '暂时不需要', low_return: '收益或利率不满意', term_mismatch: '期限不合适', elsewhere: '已经在别的银行办了', risk_worry: '担心风险', other: '其他',
+} as const;
+export type DeclineReason = keyof typeof DECLINE_REASONS;
+
+// ---------- 客户来问：三样需要和合适的产品，见实施计划第 16 节 M8 ----------
+
+/** 能接受的波动，和本体里 fluctuation 的取值相同。 */
+export const FLUCTUATIONS = { none: '不能亏', small: '小幅', large: '较大' } as const;
+export type Fluctuation = keyof typeof FLUCTUATIONS;
+/** 多久，写成 26d、6m、1y。是哪一天由程序从基准日往后数。 */
+export type Span = string;
+/** 客户的需要，没有填的是空的。available_in 是钱几天后才到手，空的是现在就能动用；needed_in 是多久要用。 */
+export type Needs = { amount: number | null; available_in: Span | null; needed_in: Span | null; fluctuation: Fluctuation | null };
+
+/** 产品没有列进来的原因。 */
+export type Bar =
+  | 'off_sale' // 停售
+  | 'no_level' | 'expired' | 'minor' | 'over_level' // 没有风险等级，测评过期，未满 18 周岁，超过客户的等级
+  | 'senior' // 满 65 周岁，产品在 4 级以上，要走专门的流程
+  | 'not_alongside' // 主动联系时，这一通讲的活动写着不讲这类产品
+  | 'fluctuation' | 'minimum' | 'term'; // 超过能接受的波动，不够起购，赶不上用钱。只有这三样能放宽
+
+/** 产品正在做的活动：客户适合，名额还有。 */
+export type ProductCampaign = Pick<RecommendedItem, 'campaign' | 'label' | 'benefit' | 'disclosure'> & { /** 含当天。 */ valid_to: string };
+/** 能卖给这位客户的一款产品。 */
+export type FitProduct = {
+  name: string;
+  /** 产品类的中文名。 */
+  class: string;
+  /** 存款不分级，是空的。 */
+  risk_level: number | null;
+  /** 没有固定期限的是空的。 */
+  term_days: number | null;
+  /** 没有要求的是空的。 */
+  min_amount: number | null;
+  /** 从钱能动用的那天买起，哪天到期。没有固定期限的是空的。 */
+  ends_on: string | null;
+  /** 产品类的必须披露语，存款没有。 */
+  disclosure: string | null;
+  campaigns: ProductCampaign[];
+};
+/** 没有列进来的一款。只写名字和原因，期限和起购金额不给。 */
+export type UnfitProduct = { name: string; class: string; reasons: { bar: Bar; /** 例如“4 级，超过客户的 3 级”。 */ text: string }[] };
+export type FoundProducts = {
+  as_of: string;
+  /** 照哪几样需要找的，日子是算好的。 */
+  needs: Needs & { available_on: string; needed_by: string | null };
+  /** 期限短的在前，没有固定期限的最前。 */
+  products: FitProduct[];
+  unfit: UnfitProduct[];
+  /** 一款都没有时，放宽哪一样会多出哪几款。放宽了也没有的不写。 */
+  relax: { need: 'amount' | 'needed_in' | 'fluctuation'; adds: string[] }[];
+};
+/** 能卖给这位客户，只是不合这次的需要：内容照给，再写上哪样不合。 */
+export type MismatchedProduct = FitProduct & Pick<UnfitProduct, 'reasons'>;
+/** 放在一起比的，照问的先后。不能卖的只有名字和原因。 */
+export type ComparedProducts = { products: (FitProduct | MismatchedProduct | UnfitProduct)[] };
+
+/** 客户问完产品怎么说，和本体里 inquiryAnswer 的取值相同。 */
+export const INQUIRY_ANSWERS = { wanted: '想买', thinking: '再想想', callback: '约时间' } as const;
+export type InquiryAnswer = keyof typeof INQUIRY_ANSWERS;
 
 /** 各查询工具返回什么。 */
 export type Results = {
+  find_products: FoundProducts;
+  compare_products: ComparedProducts;
   recommend: Recommendations;
   explain: Explained;
   why_not: WhyNot;
   campaign_detail: CampaignDetail;
 };
 /** 工具的名字。动作不能和它们重名。 */
-export const QUERY_TOOLS: Record<keyof Results, true> = { recommend: true, explain: true, why_not: true, campaign_detail: true };
+export const QUERY_TOOLS: Record<keyof Results, true> = { recommend: true, explain: true, why_not: true, campaign_detail: true, find_products: true, compare_products: true };
 export type ToolUse = { [N in keyof Results]: { name: N; args: unknown; result: Results[N] } }[keyof Results];
 
-/** 助手提议的动作。坐席确认了，把 action 和 params 原样提交。 */
+/** 助手提议的动作。客户经理确认了，把 action 和 params 原样提交。 */
 export type Proposal = {
   action: string;
   /** 动作的中文名。 */
   label: string;
-  params: Record<string, string>;
-  /** 填了什么，给坐席看。 */
+  params: Record<string, string | boolean>;
+  /** 填了什么，给客户经理看。 */
   fields: { label: string; value: string }[];
 };
 /** 提交了的动作。同一件事提交了几次的，以 action_id 最大的为准。 */
 export type Submission = Proposal & { action_id: number };
 
-/** 坐席，签入时选。 */
+/** 客户经理，签入时选。 */
 export type Operator = { id: string; name: string };
+
+// ---------- 主动联系的首页和名单，见实施计划第 16 节 M8。都只认工号，还没有会话 ----------
+
+/** 约好联系、日子已经到了的一位客户。 */
+export type DueAppointment = {
+  customer_id: string;
+  date: string;
+  /** 过了几天，今天的是 0。 */
+  days_over: number;
+  /** 例如 15:30。没有约几点的是空的。 */
+  time: string | null;
+  reason: string;
+  /** 约好谈哪个活动，没有选的是空的。 */
+  campaign: { name: string; label: string } | null;
+  /** 从哪种情况约的，就进哪个页面：outreach 主动联系，inquiry 客户来问。 */
+  kind: 'outreach' | 'inquiry';
+};
+/** 一个正在做的活动，在一位客户经理手上是什么样。 */
+export type CampaignAtHand = {
+  campaign: string;
+  label: string;
+  /** 截止日，含当天。 */
+  valid_to: string;
+  /** 还有几天截止，今天截止的是 0。 */
+  days_left: number;
+  /** 全行还剩几个名额，不限的是空的。 */
+  quota_left: number | null;
+};
+export type Home = {
+  release: number;
+  as_of: string;
+  /** 过得久的在前，同一天的按时间，没有约几点的在后。 */
+  appointments: DueAppointment[];
+  /** 快截止的在前。名额用完的不在里面。contacted 是记过采纳、婉拒或约时间的客户，contactable 和名单是同一批人。 */
+  campaigns: (CampaignAtHand & { contacted: number; contactable: number })[];
+};
+
+/** 名单里的一位客户。 */
+export type Candidate = {
+  customer_id: string;
+  /** 照活动的排法算出来的数。活动没有写排法的，或者算不出来的，是空的。 */
+  measure: number | null;
+  /** 30 天内到期的存款或理财，最近的那一笔。 */
+  maturing: { name: string; amount: number; due_in: number } | null;
+  /** 近 30 天接通过几次电话。 */
+  connected_calls: number;
+  /** 今天打了几次没有接通。 */
+  missed_today: number;
+  /** 还能为几个别的活动联系，名额用完的不算。 */
+  other_campaigns: number;
+};
+export type CallList = CampaignAtHand & {
+  release: number;
+  as_of: string;
+  /** 名单照哪个数从大到小排，活动没有写的是空的。 */
+  order: { label: string; unit: string | null } | null;
+  /** 排好了的。名额用完的是空的。 */
+  customers: Candidate[];
+};
+/** 一位客户为什么在名单里，为什么排在这里。 */
+export type Candidacy = Verdict & {
+  release: number;
+  as_of: string;
+  customer_id: string;
+  conditions: Condition[];
+  /** 规则管不到、由程序核对的：约好的日子、今天没接通几次、名额。 */
+  checks: Pick<Condition, 'text' | 'status' | 'shown'>[];
+  /** 排在第几位，名单一共几位，因为什么。打开名单以后刚离开名单的是空的。 */
+  place: { rank: number; of: number; reason: string } | null;
+};
 
 /** 用固定话术的原因。 */
 export const FIXED_REASONS = {
-  nothing_suitable: '没有适合的活动，不用模型写',
+  nothing_suitable: '没有能推荐的活动，不用模型写',
   check_failed: '模型写了两稿，都没有通过出口检查',
   model_failed: '模型没有答上来',
   too_many_calls: '模型查了几次，还没有给出回复',
 } as const;
 export type FixedReason = keyof typeof FIXED_REASONS;
 
-/** 给坐席看的一条回复。 */
+/** 给客户经理看的一条回复。 */
 export type Reply = {
   /** 会话里的第几条消息。确认提议时带上它。 */
   seq: number;
@@ -117,7 +266,7 @@ export type Reply = {
   fixed: FixedReason | null;
   /** 这一轮查了什么。 */
   tools: ToolUse[];
-  /** 这一轮提议的动作，坐席确认了才写。 */
+  /** 这一轮提议的动作，客户经理确认了才写。 */
   proposals: Proposal[];
   /** 从收到请求到有了回复。 */
   ms: number;
@@ -177,7 +326,14 @@ export type OntologyFunction = Named & {
   initial: Record<string, number>;
   calls: FunctionCall[];
 };
-export type OntologyPolicy = Named & { appliesTo: string; /** 活动要推得出去，客户都得满足。 */ conditions: string[]; campaigns: string[] };
+export type OntologyPolicy = Named & {
+  appliesTo: string;
+  /** 管哪一种情况：适合，还是能联系。以前的发布没有分，是空的，两种情况都拦。 */
+  layer: 'suitability' | 'contact' | null;
+  /** 活动要推得出去，客户都得满足。 */
+  conditions: string[];
+  campaigns: string[];
+};
 export type OntologyCampaign = Named & {
   class: string;
   rule: string;
@@ -191,7 +347,8 @@ export type OntologyAction = Named & {
   params: { label: string; optional: boolean; choices: string[] }[];
   /** 不满足时怎么说。 */
   requires: string[];
-  writes: { kind: 'update' | 'create'; class: string; set: { property: string; column: string; value: string }[] }[];
+  /** when 是填了哪一项才写，总要写的是空的。 */
+  writes: { kind: 'update' | 'create'; class: string; when: string | null; set: { property: string; column: string; value: string }[] }[];
   /** 写进去的东西谁在读。 */
   readers: Usage;
 };

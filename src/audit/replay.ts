@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Client } from 'pg';
 import { BUILD_DIR } from '../config.ts';
 import { stackOn } from '../engine/processes.ts';
+import type { RankContext } from '../engine/rank.ts';
 import { temporaryRun } from '../engine/release.ts';
 import { inParallel } from '../parallel.ts';
 import { emptyDatabase } from '../synth/temporary.ts';
@@ -18,6 +19,8 @@ type Recorded = Card & Moment & {
   release: number;
   asOf: string;
   at: Date;
+  /** 当时的名额、约定和谈话。M8 第 3 步以前的没有记，是空的，照以前的办法重放。 */
+  context: RankContext | null;
   /** 业务数据是什么时候生成的。 */
   generatedAt: Date;
   /** 推荐在前，数据在后。 */
@@ -32,7 +35,7 @@ export type Replay = Recorded & (
 
 const FIELDS: Record<string, string> = {
   items: '推荐', suppressed: '适合但没有推', rank: '名次', label: '名称', benefit: '权益', disclosure: '必须披露语',
-  layer: '层', text: '条件', source: '出处', status: '判定', shown: '实际值', reason: '原因', by: '挡住它的活动',
+  layer: '层', text: '条件', source: '出处', status: '判定', shown: '实际值', reason: '原因', by: '挡住它的活动', waived: '放过',
 };
 
 /** 活动和条件按名字对，不按位置：少了一个活动，只报这一个。先后由名次比。 */
@@ -57,7 +60,7 @@ const topNOf = ({ items, suppressed }: Card) => (suppressed.some((s) => s.reason
 
 async function load(client: Client, ids: number[] | null): Promise<Recorded[]> {
   const { rows } = await client.query<Recorded>(
-    `SELECT recommendation_id AS id, session_id AS session, customer_id AS customer, release_id AS release, r.as_of AS "asOf", items, suppressed,
+    `SELECT recommendation_id AS id, session_id AS session, customer_id AS customer, release_id AS release, r.as_of AS "asOf", items, suppressed, context,
        created_at AS at, generated_at AS "generatedAt", created_at < generated_at AS outdated,
        coalesce((SELECT jsonb_agg(edit ORDER BY action_id) FROM app.action_log l JOIN app.session s USING (session_id), jsonb_array_elements(edits) edit
                  WHERE s.customer_id = r.customer_id AND l.created_at > r.created_at), '[]') AS later
@@ -74,7 +77,7 @@ async function recompute(client: Client, group: Recorded[], spare: typeof spareS
   const { db, drop } = await emptyDatabase(`${client.database}_replay`);
   try {
     return await temporaryRun(client, release, asOf, spare,
-      (run, semantics) => inParallel(group, (r) => cardOf({ run, semantics }, String(r.id), topNOf(r))),
+      (run, semantics) => inParallel(group, (r) => cardOf({ run, semantics }, String(r.id), topNOf(r), r.context)),
       async (semantics) => {
         await copyPast(client, db, group, semantics);
         return db.database;

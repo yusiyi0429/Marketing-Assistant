@@ -12,7 +12,7 @@ export type Op = (typeof OPS)[number];
 export const AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'] as const;
 export type Aggregate = (typeof AGGREGATES)[number];
 
-/** value 和 value_from 写一个，也只能写一个。 */
+/** value 和 value_from 写一个，也只能写一个。value_from 写 campaign 是正在判断的那个活动，写 campaign.<属性> 是它的一项事实。 */
 export type Comparison = { op: Op; value?: Scalar | Scalar[]; value_from?: string };
 export type Linked = { link: string; where: Group };
 type Measured = Linked & Comparison & { path: string };
@@ -42,7 +42,7 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 const comparison = {
   op: z.enum(OPS),
   value: z.union([scalar, z.array(scalar)]).optional(),
-  value_from: z.string().regex(/^campaign\.[A-Za-z]\w*$/, '要写成 campaign.<属性>').optional(),
+  value_from: z.string().regex(/^campaign(\.[A-Za-z]\w*)?$/, '要写成 campaign 或者 campaign.<属性>').optional(),
 };
 const hasOneValue = (c: Comparison) => (c.value === undefined) !== (c.value_from === undefined);
 const ONE_VALUE = 'value 和 value_from 要写一个，也只能写一个';
@@ -69,7 +69,12 @@ export const condition: z.ZodType<Condition> = z.union([
 
 const version = z.int().positive();
 const subject = z.literal('Customer');
+const functionName = z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头');
+/** 引用一个函数，不和什么比。 */
+const reference = z.strictObject({ function: functionName, with: z.record(z.string(), scalar).optional() });
+export type Reference = z.infer<typeof reference>;
 
+/** order 是名单照哪个函数从大到小排，不影响圈到谁。可以不写。 */
 export const campaignRule = z.strictObject({
   rule: z.string().regex(/^R-\d+$/, '要写成 R-<数字>'),
   campaign: name,
@@ -77,12 +82,18 @@ export const campaignRule = z.strictObject({
   effective: z.strictObject({ from: z.iso.date(), to: z.iso.date() }),
   subject,
   when: group,
+  order: reference.optional(),
   source: z.strictObject({ doc: z.string().min(1), section: z.string().min(1) }),
 });
 export const segmentRule = z.strictObject({ segment: name, version, subject, when: group });
-export const policyRule = z.strictObject({ policy: name, applies_to: name, version, subject, unless: group });
+/**
+ * layer 是策略管哪一种情况：适合，客户来问和主动联系都看；能联系，主动联系时才看。以前的发布没有写，两种情况都拦。
+ * waived_by 是什么情况下可以放过它。只有一种：客户自己约了时间，日子到了。
+ */
+export const policyRule = z.strictObject({
+  policy: name, applies_to: name, layer: z.enum(['suitability', 'contact']).optional(), waived_by: z.literal('appointment').optional(), version, subject, unless: group,
+});
 
-const functionName = z.string().regex(/^[a-z][a-z0-9_]*$/, '用小写字母、数字和下划线，字母开头');
 export const call: z.ZodType<Call> = z.strictObject({ function: functionName, with: z.record(z.string(), scalar).optional(), ...comparison, quote })
   .refine(hasOneValue, ONE_VALUE);
 

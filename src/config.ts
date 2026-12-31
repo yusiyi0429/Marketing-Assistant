@@ -47,7 +47,7 @@ export const KEEPERS = { fuseki: keeperAt(process.env.FUSEKI_HOST), ontop: keepe
 
 /** 自己起的服务听哪个地址。都没有登录，默认只听本机；容器里要听全部地址，谁能连由映射端口那一头管。 */
 export const LISTEN_HOST = process.env.LISTEN_HOST ?? '127.0.0.1';
-/** 坐席用的 HTTP 服务和页面。 */
+/** 客户经理用的 HTTP 服务和页面。 */
 export const API_PORT = 8787;
 export const WEB_PORT = 5173;
 export const fusekiSparql = (port: number) => `http://${FUSEKI_HOST}:${port}/ont/sparql`;
@@ -55,7 +55,7 @@ export const ontopSparql = (port: number) => `http://${ONTOP_HOST}:${port}/sparq
 export const FUSEKI_SPARQL = fusekiSparql(FUSEKI_PORT);
 export const ONTOP_SPARQL = ontopSparql(ONTOP_PORT);
 
-/** 大模型的地址，起草和坐席助手默认用的模型。行内落地换成私有化部署时只改这里。密钥读环境变量 DEEPSEEK_API_KEY。 */
+/** 大模型的地址，起草和客户经理助手默认用的模型。行内落地换成私有化部署时只改这里。密钥读环境变量 DEEPSEEK_API_KEY。 */
 export const LLM_BASE_URL = 'https://api.deepseek.com';
 export const DRAFT_MODEL = 'deepseek-flash';
 export const ASSISTANT_MODEL = 'deepseek-flash';

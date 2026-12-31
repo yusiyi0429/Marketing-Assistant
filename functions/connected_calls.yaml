@@ -1,0 +1,14 @@
+function: connected_calls
+label: 近 {days} 天接通的电话
+description: 只数打通了的电话，没有打通的不算
+on: Customer
+params:
+  days: {type: integer, label: 天数, min: 1, max: 365}
+compute:
+  count:
+    link: hasContact
+    where:
+      all:
+        - {path: channel, op: "=", value: phone}
+        - {path: connected, op: "=", value: true}
+        - {path: daysSinceContact, op: "<", value: $days}

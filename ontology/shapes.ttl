@@ -8,7 +8,19 @@
     sh:property [ sh:path :birthDate ;       sh:minCount 1 ] ;
     sh:property [ sh:path :openDate ;        sh:minCount 1 ] ;
     sh:property [ sh:path :riskLevel ;       sh:minInclusive 1 ; sh:maxInclusive 5 ] ;
-    sh:property [ sh:path :marketingOptOut ; sh:minCount 1 ] .
+    sh:property [ sh:path :marketingOptOut ; sh:minCount 1 ] ;
+    sh:property [ sh:path :assessmentDate ] .
+
+:ManagerShape a sh:NodeShape ; sh:targetClass :Manager ;
+    sh:property [ sh:path :managerName ; sh:minCount 1 ] .
+
+# 起购金额和期限没有就是空的，写了就要大于 0
+:ProductShape a sh:NodeShape ; sh:targetClass :Product ;
+    sh:property [ sh:path :productName ;      sh:minCount 1 ] ;
+    sh:property [ sh:path :productRiskLevel ; sh:minInclusive 1 ; sh:maxInclusive 5 ] ;
+    sh:property [ sh:path :termDays ;         sh:minInclusive 1 ] ;
+    sh:property [ sh:path :minAmount ;        sh:minInclusive 1 ] ;
+    sh:property [ sh:path :onSale ;           sh:minCount 1 ] .
 
 :HoldingShape a sh:NodeShape ; sh:targetClass :Holding ;
     sh:property [ sh:path :amount ;       sh:minCount 1 ; sh:minInclusive 0 ] ;
@@ -16,7 +28,8 @@
 
 :ContactShape a sh:NodeShape ; sh:targetClass :Contact ;
     sh:property [ sh:path :channel ;     sh:minCount 1 ; sh:in ( "phone" "sms" "app" ) ] ;
-    sh:property [ sh:path :contactDate ; sh:minCount 1 ] .
+    sh:property [ sh:path :contactDate ; sh:minCount 1 ] ;
+    sh:property [ sh:path :connected ;   sh:minCount 1 ] .
 
 :TransactionShape a sh:NodeShape ; sh:targetClass :Transaction ;
     sh:property [ sh:path :txnDate ;   sh:minCount 1 ] ;
@@ -33,4 +46,26 @@
     sh:property [ sh:path :inCall ;       sh:minCount 1 ] ;
     sh:property [ sh:path :ruleId ;       sh:minCount 1 ] ;
     sh:property [ sh:path :ruleVersion ;  sh:minCount 1 ] ;
+    sh:property [ sh:path :declineReason ; sh:in ( "not_needed" "low_return" "term_mismatch" "elsewhere" "risk_worry" "other" ) ] ;
     sh:property [ sh:path :feedbackDate ] .
+
+:AnswerShape a sh:NodeShape ; sh:targetClass :Answer ;
+    sh:property [ sh:path :answer ;     sh:minCount 1 ; sh:in ( "accepted" "declined" "callback" ) ] ;
+    sh:property [ sh:path :answerDate ] .
+
+# 指向别的对象的属性，不写在这里就是必填。约好谈哪个活动可以不填，所以写上
+:AppointmentShape a sh:NodeShape ; sh:targetClass :Appointment ;
+    sh:property [ sh:path :appointmentDate ;   sh:minCount 1 ] ;
+    sh:property [ sh:path :appointmentTime ] ;
+    sh:property [ sh:path :appointmentAbout ] ;
+    sh:property [ sh:path :appointmentReason ; sh:minCount 1 ] ;
+    sh:property [ sh:path :appointmentKind ;   sh:minCount 1 ; sh:in ( "outreach" "inquiry" ) ] ;
+    sh:property [ sh:path :bookedIn ;          sh:minCount 1 ] .
+
+:InquiryShape a sh:NodeShape ; sh:targetClass :Inquiry ;
+    sh:property [ sh:path :inquiryAmount ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path :neededInDays ;  sh:minInclusive 1 ] ;
+    sh:property [ sh:path :fluctuation ;   sh:in ( "none" "small" "large" ) ] ;
+    sh:property [ sh:path :inquiryAbout ] ;
+    sh:property [ sh:path :inquiryAnswer ; sh:minCount 1 ; sh:in ( "wanted" "thinking" "callback" ) ] ;
+    sh:property [ sh:path :inquiredIn ;    sh:minCount 1 ] .

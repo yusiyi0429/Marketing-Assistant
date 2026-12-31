@@ -13,14 +13,15 @@ import { readSemantics, readTree } from '../fixtures.ts';
 const semantics = readSemantics();
 const files = readTree('ontology', 'rules', 'functions', 'actions');
 const { enumValues } = semantics.vocabulary;
-const { view, sites } = definitionsOf(files, semantics, generate(compileRules(parseRules(files), semantics), enumValues, '2026-12-28').campaigns);
+const defined = (written: typeof files) => definitionsOf(written, semantics, generate(compileRules(parseRules(written), semantics), enumValues, '2026-12-28').campaigns);
+const { view, sites } = defined(files);
 const named = <K extends 'classes' | 'properties' | 'relations' | 'functions' | 'policies' | 'campaigns' | 'actions'>(kind: K, name: string) =>
   (view[kind] as { name: string }[]).find((t) => t.name === name) as Ontology[K][number];
 
 describe('定义', () => {
   test('一样不少，都找得到写在哪个文件的哪一行', () => {
     expect([view.classes.length, view.properties.length + view.relations.length]).toEqual([semantics.vocabulary.classes.size, semantics.vocabulary.properties.size]);
-    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([5, 4, 20, 3]);
+    expect([view.functions.length, view.policies.length, view.campaigns.length, view.actions.length]).toEqual([6, 6, 20, 5]);
     for (const { name, definition } of [...view.classes, ...view.properties, ...view.relations, ...view.functions, ...view.policies, ...view.campaigns, ...view.actions]) {
       expect(definition, name).not.toBeNull();
       const { file, line, text } = definition!;
@@ -42,7 +43,7 @@ describe('定义', () => {
     const sourceOf = (kind: 'classes' | 'properties' | 'relations', ...names: string[]) => names.map((n) => named(kind, n).source);
     expect(sourceOf('classes', 'Holding', 'TimeDeposit', 'PayrollCustomer', 'CardCampaign', 'Policy')).toEqual(['表 holding', 'product.product_class', '由规则推出', 'ontology/campaigns.ttl', 'ontology/campaigns.ttl']);
     expect(sourceOf('properties', 'amount', 'daysToMaturity', 'benefit')).toEqual(['holding.amount', '由到期日换算', 'ontology/campaigns.ttl']);
-    expect(sourceOf('relations', 'heldBy', 'holds', 'suitableFor')).toEqual(['holding.customer_id', 'holding.customer_id', '由规则推出']);
+    expect(sourceOf('relations', 'heldBy', 'holds', 'suitableFor', 'contactableFor')).toEqual(['holding.customer_id', 'holding.customer_id', '由规则推出', '由规则推出']);
   });
 
   test('上下级、单位、约束、取值', () => {
@@ -54,17 +55,39 @@ describe('定义', () => {
   });
 
   test('策略写成放行的条件。门槛取自活动的，说是哪个活动事实', () => {
-    expect(named('policies', 'WealthContactPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级', '近 30 天内电话触达少于 2 次']);
-    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁', '近 30 天内电话触达少于 2 次']);
+    expect(named('policies', 'WealthSuitabilityPolicy').conditions).toEqual(['风险等级不低于活动的最低风险等级', '距测评年数低于 1 年', '年龄不低于 18 周岁']);
+    expect(named('policies', 'CampaignContactPolicy').conditions).toEqual(['未谢绝营销', '近 90 天内没有对这个活动的采纳或婉拒', '年龄不低于 18 周岁']);
+    expect(named('policies', 'CardSuitabilityPolicy').conditions).toEqual(['年龄不低于 18 周岁', '年龄不高于 60 周岁']);
+    expect(named('policies', 'CardContactPolicy').conditions).toEqual(['近 30 天内接通的电话触达少于 2 次']);
+  });
+
+  test('每条策略属于哪一层。以前的发布没有写，两种情况都拦', () => {
+    expect(Object.fromEntries(view.policies.map((p) => [p.name, p.layer]))).toEqual({
+      WealthSuitabilityPolicy: 'suitability', CardSuitabilityPolicy: 'suitability',
+      CampaignContactPolicy: 'contact', WealthContactPolicy: 'contact', DepositContactPolicy: 'contact', CardContactPolicy: 'contact',
+    });
+    const before = defined(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, file.startsWith('rules/policies/') ? text.replace(/^(layer|waived_by): .*\n/gm, '') : text])));
+    expect(before.view.policies.map((p) => p.layer)).toEqual(Array(6).fill(null));
   });
 
   test('动作要填什么、写哪几列、写进去的谁在读', () => {
     const optOut = named('actions', 'opt_out');
     expect([optOut.assistant, optOut.params, optOut.requires]).toEqual([true, [{ label: '客户原话', optional: false, choices: [] }], ['这位客户已经登记过谢绝营销']]);
-    expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
-    expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['MarketingOptOutPolicy'], campaigns: [], actions: [] });
+    expect(optOut.writes).toEqual([{ kind: 'update', class: 'Customer', when: null, set: [{ property: 'marketingOptOut', column: 'customer.marketing_opt_out', value: '是' }] }]);
+    expect(optOut.readers).toEqual({ functions: [], segments: [], policies: ['CampaignContactPolicy'], campaigns: [], actions: [] });
     expect(named('actions', 'log_contact').readers).toEqual({
-      functions: ['phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
+      functions: ['connected_calls', 'phone_contacts'], segments: [], policies: ['WealthContactPolicy', 'DepositContactPolicy', 'CardContactPolicy'], campaigns: ['WealthCheckup'], actions: [],
+    });
+    expect(named('actions', 'log_contact').requires).toEqual(['不是主动联系', '这次谈话已经登记过联系']);
+    // 选了活动才写的那一条，说得出是哪一项
+    expect(named('actions', 'schedule_contact').writes.map((w) => [w.class, w.when])).toEqual([['Appointment', null], ['Feedback', '活动']]);
+    expect(named('actions', 'schedule_contact').writes[0]!.set.find((s) => s.property === 'appointmentKind')!.value).toBe('这次谈话是哪一种');
+    // 只在客户来问时用的，三样需要写明从谈话里取，产品写的是编号那一列
+    const inquiry = named('actions', 'log_inquiry');
+    expect(inquiry.requires).toEqual(['不是客户来问', '这款产品不能卖给这位客户']);
+    expect(inquiry.params).toEqual([{ label: '产品', optional: true, choices: [] }, { label: '咨询的答复', optional: false, choices: ['约时间', '再想想', '想买'] }]);
+    expect(Object.fromEntries(inquiry.writes[0]!.set.map((s) => [s.column, s.value]))).toMatchObject({
+      'inquiry.amount': '这次谈话里填的多少钱', 'inquiry.needed_in': '这次谈话里填的多久要用', 'inquiry.fluctuation': '这次谈话里填的能接受的波动', 'inquiry.product_id': '产品', 'inquiry.answer': '咨询的答复',
     });
     // 反馈现在没有规则读
     expect(Object.values(named('actions', 'log_feedback').readers).flat()).toEqual([]);
@@ -77,7 +100,7 @@ describe('用在哪里', () => {
     Object.entries(files).filter(([file, text]) => file.startsWith(directory) && words.some((word) => new RegExp(`\\b${word}\\b`).test(text)));
   test.each<[string, string[], string[]]>([
     ['Holding', ['holds', 'demand_deposit_total'], ['NearMaturityTimeDepositCustomer']],
-    ['Contact', ['hasContact', 'phone_contacts'], []],
+    ['Contact', ['hasContact', 'phone_contacts', 'connected_calls'], []],
     ['Transaction', ['hasTransaction', 'card_spend_count', 'card_spend_total'], ['PayrollCustomer']],
     ['MonthlyAsset', ['hasMonthlyAsset', 'average_assets'], ['AffluentCustomer']],
     ['CreditCard', ['CreditCard'], []],
@@ -90,19 +113,20 @@ describe('用在哪里', () => {
     expect(usage.policies.toSorted()).toEqual(written('rules/policies/', [...words, ...segments]).map(nameIn).sort());
   });
 
-  test('口径里每一处引用函数的都在，回读和那一条条件一样', () => {
-    const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/\{function: (\w+)/g)].map((m) => m[1]!));
+  test('口径的条件里每一处引用函数的都在，回读和那一条条件一样。名单的排法不是条件，不算', () => {
+    const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/^(?!order:).*\{function: (\w+)/gm)].map((m) => m[1]!));
     expect(sites.map((s) => s.function).sort()).toEqual(inFiles.sort());
     expect(sites.length).toBe(10);
     const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
     for (const { kind, name, text } of sites) expect(conditions[kind](name), name).toContain(text);
-    expect(named('functions', 'phone_contacts')).toMatchObject({
+    expect(named('functions', 'connected_calls')).toMatchObject({
       initial: { days: 30 }, // 用得最多的
       calls: [
-        { name: 'WealthContactPolicy', params: { days: 30 }, text: '近 30 天内电话触达少于 2 次' }, { name: 'DepositContactPolicy', text: '近 30 天内电话触达少于 3 次' },
-        { name: 'CardContactPolicy' }, { kind: 'campaign', name: 'WealthCheckup', params: { days: 90 } },
+        { name: 'WealthContactPolicy', params: { days: 30 }, text: '近 30 天内接通的电话触达少于 2 次' }, { name: 'DepositContactPolicy', text: '近 30 天内接通的电话触达少于 3 次' },
+        { name: 'CardContactPolicy' },
       ],
     });
+    expect(named('functions', 'phone_contacts').calls).toMatchObject([{ kind: 'campaign', name: 'WealthCheckup', params: { days: 90 } }]);
   });
 
   test('正反两个方向的关系，用在同样的地方；换算之前的属性，也算用到了', () => {
@@ -163,7 +187,7 @@ describe('分布怎么分组', () => {
 });
 
 test('以前的发布没有函数和动作，汇总直接写在口径里，也看得了', () => {
-  const { campaigns, segments, policies } = parseRules(files);
+  const { campaigns, segments, policies } = parseRules(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, text.replace(/^order: .*\n/m, '')]))); // 也没有名单的排法
   const older = {
     ...Object.fromEntries(Object.entries(files).filter(([file]) => file.startsWith('ontology/'))),
     ...Object.fromEntries([...campaigns, ...segments, ...policies].map((f) => [f.file, stringify(f.rule)])),

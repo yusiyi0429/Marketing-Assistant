@@ -1,19 +1,24 @@
 # 活动知识：20 个活动的事实，挂在活动类上的策略。概念的声明在 bank.ttl。
 # 内容都是合成的。权益和必须披露语与 campaign_docs/ 里的文档逐字一致。
 # definedIn 指向的口径文件在 M1 写。文件名去掉目录和扩展名，就是活动文档的文件名。
+# :sells 写产品名称，几款之间按编码排，从语义层读回来就是这个先后。名额、卖哪几款、同一通不讲哪类，文档里也要写。
 @prefix :     <https://example.org/bank-marketing#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 
-# ---------- 策略 ----------
+# ---------- 策略：属于适合还是能联系，写在口径文件的 layer 里 ----------
 
-:MarketingOptOutPolicy a :Policy ; rdfs:label "谢绝营销的客户不触达"@zh ;
+:CampaignContactPolicy   a :Policy ; rdfs:label "所有活动的联系限制"@zh ;
     :appliesTo :Campaign ;        :definedIn "rules/policies/campaign.yaml" .
-:WealthContactPolicy   a :Policy ; rdfs:label "理财类适当性和频控"@zh ;
+:WealthSuitabilityPolicy a :Policy ; rdfs:label "理财类适当性"@zh ;
+    :appliesTo :WealthCampaign ;  :definedIn "rules/policies/wealth_suitability.yaml" .
+:WealthContactPolicy     a :Policy ; rdfs:label "理财类频控"@zh ;
     :appliesTo :WealthCampaign ;  :definedIn "rules/policies/wealth_campaign.yaml" .
-:DepositContactPolicy  a :Policy ; rdfs:label "存款类频控"@zh ;
+:DepositContactPolicy    a :Policy ; rdfs:label "存款类频控"@zh ;
     :appliesTo :DepositCampaign ; :definedIn "rules/policies/deposit_campaign.yaml" .
-:CardContactPolicy     a :Policy ; rdfs:label "信用卡类年龄限制和频控"@zh ;
+:CardSuitabilityPolicy   a :Policy ; rdfs:label "信用卡类年龄限制"@zh ;
+    :appliesTo :CardCampaign ;    :definedIn "rules/policies/card_suitability.yaml" .
+:CardContactPolicy       a :Policy ; rdfs:label "信用卡类频控"@zh ;
     :appliesTo :CardCampaign ;    :definedIn "rules/policies/card_campaign.yaml" .
 
 # ---------- 理财类（WealthCampaign，含养老、基金） ----------
@@ -23,6 +28,7 @@
     :benefit "认购指定养老理财产品免收认购费，并赠送一次一对一养老规划咨询"@zh ;
     :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
     :priority 90 ; :exclusiveGroup "maturing_deposit" ;
+    :sells "养老理财二年"@zh , "养老理财五年"@zh ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-01-31"^^xsd:date ;
     :definedIn "rules/campaigns/pension_week.yaml" .
 
@@ -39,6 +45,7 @@
     :benefit "首次购买指定现金管理类理财产品满 1 万元，赠送 30 元立减金"@zh ;
     :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
     :priority 70 ; :exclusiveGroup "idle_cash" ;
+    :sells "稳健理财 30 天"@zh ;
     :validFrom "2026-12-15"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
     :definedIn "rules/campaigns/idle_cash_to_wealth.yaml" .
 
@@ -47,6 +54,7 @@
     :benefit "到期后 7 天内续购指定理财产品，认购费五折"@zh ;
     :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
     :priority 85 ;
+    :sells "稳健理财 180 天"@zh , "稳健理财 30 天"@zh , "稳健理财 90 天"@zh ;
     :validFrom "2026-10-01"^^xsd:date ; :validTo "2027-03-31"^^xsd:date ;
     :definedIn "rules/campaigns/wealth_maturity_renewal.yaml" .
 
@@ -55,6 +63,8 @@
     :benefit "开放财富客户专属理财产品的认购额度，并配备专属客户经理"@zh ;
     :mandatoryDisclosure "理财非存款，产品有风险，投资须谨慎。"@zh ;
     :priority 88 ;
+    :sells "固收增强一年"@zh ;
+    :quota 600 ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
     :definedIn "rules/campaigns/affluent_wealth_invite.yaml" .
 
@@ -63,6 +73,7 @@
     :benefit "新开基金定投计划，前 3 期申购费一折"@zh ;
     :mandatoryDisclosure "基金有风险，投资须谨慎；定投不能规避基金投资固有的风险，也不保证获得收益。"@zh ;
     :priority 50 ;
+    :sells "债券基金乙"@zh , "养老目标基金己"@zh , "混合基金丙"@zh , "货币基金甲"@zh ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-06-30"^^xsd:date ;
     :definedIn "rules/campaigns/fund_auto_invest.yaml" .
 
@@ -71,6 +82,7 @@
     :benefit "再次申购指定基金，申购费一折"@zh ;
     :mandatoryDisclosure "基金有风险，投资须谨慎；基金过往业绩不预示未来表现。"@zh ;
     :priority 55 ;
+    :sells "债券基金乙"@zh , "养老目标基金己"@zh , "混合基金丙"@zh , "货币基金甲"@zh ;
     :validFrom "2026-12-20"^^xsd:date ; :validTo "2027-03-20"^^xsd:date ;
     :definedIn "rules/campaigns/fund_top_up.yaml" .
 
@@ -80,6 +92,8 @@
     :benefit "优先预约本期大额存单额度，20 万元起购"@zh ;
     :mandatoryDisclosure "大额存单额度有限，利率以购买当日公示为准。"@zh ;
     :priority 78 ; :exclusiveGroup "idle_cash" ;
+    :sells "大额存单一年"@zh , "大额存单三年"@zh ;
+    :quota 1200 ;
     :validFrom "2026-12-10"^^xsd:date ; :validTo "2027-01-20"^^xsd:date ;
     :definedIn "rules/campaigns/large_certificate.yaml" .
 
@@ -87,6 +101,7 @@
     :benefit "到期后续存一年及以上定期存款，每满 1 万元赠送 500 积分"@zh ;
     :mandatoryDisclosure "定期存款提前支取的部分，按支取日活期存款利率计息。"@zh ;
     :priority 80 ; :exclusiveGroup "maturing_deposit" ;
+    :sells "整存整取一年"@zh , "整存整取三年"@zh , "整存整取二年"@zh , "整存整取五年"@zh ;
     :validFrom "2026-10-01"^^xsd:date ; :validTo "2027-09-30"^^xsd:date ;
     :definedIn "rules/campaigns/time_deposit_renewal.yaml" .
 
@@ -94,18 +109,21 @@
     :benefit "新存一年期定期存款，利率在挂牌利率基础上加 0.10 个百分点"@zh ;
     :mandatoryDisclosure "定期存款提前支取的部分，按支取日活期存款利率计息。"@zh ;
     :priority 65 ; :exclusiveGroup "first_time_deposit" ;
+    :sells "整存整取一年"@zh ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-03-31"^^xsd:date ;
     :definedIn "rules/campaigns/payroll_time_deposit.yaml" .
 
 :NewCustomerDeposit a :DepositCampaign ; rdfs:label "新客存款礼"@zh ;
     :benefit "首次存入定期存款满 5 万元，赠送 100 元立减金"@zh ;
     :priority 60 ; :exclusiveGroup "first_time_deposit" ;
+    :sells "整存整取一年"@zh , "整存整取三个月"@zh , "整存整取三年"@zh , "整存整取二年"@zh , "整存整取五年"@zh , "整存整取六个月"@zh ;
     :validFrom "2026-07-01"^^xsd:date ; :validTo "2027-06-30"^^xsd:date ;
     :definedIn "rules/campaigns/new_customer_deposit.yaml" .
 
 :SeniorDepositCare a :DepositCampaign ; rdfs:label "长辈存款关怀"@zh ;
     :benefit "到网点办理存取款优先叫号，并赠送一次防诈骗知识讲座名额"@zh ;
     :priority 58 ;
+    :notAlongside :WealthCampaign ;
     :validFrom "2026-10-15"^^xsd:date ; :validTo "2027-01-31"^^xsd:date ;
     :definedIn "rules/campaigns/senior_deposit_care.yaml" .
 
@@ -115,6 +133,7 @@
     :benefit "首次申办信用卡，核卡后 30 天内消费一笔，赠送 100 元刷卡金"@zh ;
     :mandatoryDisclosure "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。"@zh ;
     :priority 62 ;
+    :sells "信用卡普卡"@zh , "信用卡联名卡"@zh , "信用卡金卡"@zh ;
     :validFrom "2026-09-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
     :definedIn "rules/campaigns/first_card_offer.yaml" .
 
@@ -136,6 +155,8 @@
     :benefit "免费升级白金信用卡，首年免年费，并享 6 次机场贵宾厅"@zh ;
     :mandatoryDisclosure "信用卡审批结果以我行最终审核为准，请理性消费、按时还款。"@zh ;
     :priority 68 ;
+    :sells "信用卡白金卡"@zh ;
+    :quota 300 ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-05-31"^^xsd:date ;
     :definedIn "rules/campaigns/platinum_upgrade.yaml" .
 
@@ -157,6 +178,7 @@
 :WealthCheckup a :ServiceCampaign ; rdfs:label "财富体检"@zh ;
     :benefit "由理财经理提供一次免费的资产配置分析"@zh ;
     :priority 52 ;
+    :notAlongside :CardCampaign , :DepositCampaign , :WealthCampaign ;
     :validFrom "2026-12-01"^^xsd:date ; :validTo "2027-02-28"^^xsd:date ;
     :definedIn "rules/campaigns/wealth_checkup.yaml" .
 

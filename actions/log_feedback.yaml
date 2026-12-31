@@ -1,12 +1,13 @@
 action: log_feedback
 label: 记反馈
-description: 记下这位客户对某个活动的答复。只在坐席明确说了结果时用。改了主意就再记一次，以最后一次为准
-by: 坐席
+description: 记下这位客户对某个活动的答复。只在客户经理明确说了结果时用。改了主意就再记一次，以最后一次为准。客户说好以后再联系的不用这个，约下次联系
+by: 客户经理
 assistant: true
 on: Customer
 params:
   campaign: {type: Campaign, label: 活动}
-  outcome: {type: outcome}
+  outcome: {type: outcome, except: [callback]}   # 约时间从 schedule_contact 记
+  decline_reason: {type: declineReason, optional: true}
   note: {type: note, optional: true}
 effects:
   - create: Feedback
@@ -14,6 +15,7 @@ effects:
       feedbackOf: $customer
       aboutCampaign: $campaign
       outcome: $outcome
+      declineReason: $decline_reason
       note: $note
       feedbackDate: $today
       inCall: $call

@@ -1,9 +1,9 @@
 policy: CardContactPolicy
 applies_to: CardCampaign
-version: 1
+layer: contact
+version: 4
 subject: Customer
 unless:
   any:
-    - {path: age, op: "<", value: 18}                                    # 年龄限制
-    - {path: age, op: ">", value: 60}
-    - {function: phone_contacts, with: {days: 30}, op: ">=", value: 2}   # 频控
+    - {function: connected_calls, with: {days: 30}, op: ">=", value: 2}   # 频控
+waived_by: appointment   # 客户自己约的，日子到了照样联系，只谈约好的活动

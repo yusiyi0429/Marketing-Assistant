@@ -26,6 +26,9 @@ const TOP = 60;
 /** 药丸和客户之间、药丸和树之间，至少留一个说法的宽。 */
 const GAP = 78;
 
+/** 说法在线上的哪里：先试正中，再往两头找。 */
+const ALONG = Array.from({ length: 11 }, (_, i) => 0.5 + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.07);
+
 const count = new Intl.NumberFormat('en-US');
 /** 汉字一个字宽，数字和字母约半个。画的时候照算出来的宽度给，差一两个像素看不出来。 */
 export const textWidth = (text: string, size: number) => [...text].reduce((sum, c) => sum + (c.charCodeAt(0) < 128 ? 0.58 : 1) * size, 0);
@@ -83,7 +86,9 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     y += (b.under.length > 0 ? 40 + PILL : 0) + 24;
     return tree;
   });
-  const height = Math.max(y - 24, 620, Math.min(viewHeight, 860));
+  // 客户和树之间一条关系一道，多于五道的要高一些、往下多占一些，不然说法没有地方写
+  const across = drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => end !== SUBJECT && isTree(rootOf(end)))).length + beside.length;
+  const height = Math.max(y - 24, 620 + Math.max(0, across - 5) * 56, Math.min(viewHeight, 860));
 
   // ---------- 中间：左右都要放得下一枚记录 ----------
   const widest = (list: typeof classes) => Math.max(0, ...list.map(pillWidth));
@@ -118,11 +123,11 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     return spot(c, { x: x - rx * Math.sqrt(1 - drop ** 2), y: middle + ry * drop });
   }));
 
-  // ---------- 客户和树之间：一条关系一道，照树的先后从上往下。直接连到树的在前 ----------
+  // ---------- 客户和树之间：一条关系一道，照树的先后从上往下。直接连到树的在前。几枚记录里名字短的在前，占的地方窄，不挡住客群的虚线 ----------
   const lanes = trees.flatMap((t) => [
-    ...drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => rootOf(end) === t.name)).map(() => ({ tree: t, record: null })),
-    ...beside.filter((c) => treeOf(c.name) === t.name).map((c) => ({ tree: t, record: c })),
-  ]).map((lane, i, all) => ({ ...lane, y: all.length === 1 ? middle : middle - 80 + ((height - 154 - (middle - 80)) * i) / (all.length - 1) }));
+    ...drawn.filter((r) => [r.of, r.to].includes(SUBJECT) && [r.of, r.to].some((end) => rootOf(end) === t.name)).map((r) => ({ tree: t, record: null, relation: r.name })),
+    ...beside.filter((c) => treeOf(c.name) === t.name).toSorted((a, b) => a.label.length - b.label.length).map((c) => ({ tree: t, record: c, relation: null })),
+  ]).map((lane, i, all) => ({ ...lane, y: all.length === 1 ? middle : middle - 80 + ((height - (across > 5 ? 80 : 154) - (middle - 80)) * i) / (all.length - 1) }));
   for (const { record, y: at } of lanes) if (record) records.push(spot(record, { x: x + RADIUS + (treeX - x - RADIUS) * 0.46, y: at })); // 到树那一头的说法更长，多留一点
 
   // ---------- 连线 ----------
@@ -147,14 +152,19 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     at: { x, y: middle - RADIUS - 44 },
   };
   const written = [{ ...members.at, half: textWidth('客群', 12) / 2 }];
-  /** 说法写在线的正中，碰着别的说法就顺着线挪一点。 */
-  const write = (label: string, on: (t: number) => Point): Point => {
+  /** 说法写在线的正中，碰着别的说法、压着别的线、压着哪枚记录或者哪张卡，就顺着线挪一点。几条线挨得太近躲不开的，压着线也写。 */
+  const isClear = (p: Point, half: number) =>
+    written.every((other) => Math.abs(other.x - p.x) > other.half + half + 4 || Math.abs(other.y - p.y) > 18)
+    && records.every((other) => Math.abs(other.x - p.x) > other.width / 2 + half + 2 || Math.abs(other.y - p.y) > PILL / 2 + 10)
+    && trees.every((t) => t.x > p.x + half + 2 || p.y < t.y - 10 || p.y > t.y + t.height + 10);
+  const write = (label: string, on: (t: number) => Point, others: Point[]): Point => {
     const half = textWidth(label, 12) / 2;
-    const at = [0.5, 0.42, 0.58, 0.34, 0.66].map(on).find((p) => written.every((other) => Math.abs(other.x - p.x) > other.half + half + 4 || Math.abs(other.y - p.y) > 18)) ?? on(0.5);
+    const clear = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].flatMap((aside) => ALONG.map(on).map((p) => ({ x: p.x + aside * half, y: p.y }))).filter((p) => isClear(p, half));
+    const at = clear.find((p) => others.every((o) => Math.abs(o.x - p.x) > half + 1 || Math.abs(o.y - p.y) > 9)) ?? clear[0] ?? on(0.5);
     written.push({ ...at, half });
     return at;
   };
-  const lines = drawn.map((r): Line => {
+  const curves = drawn.map((r): Line & { on?: (t: number) => Point } => {
     const treeEnd = [r.of, r.to].find((end) => trees.some((t) => t.name === rootOf(end)));
     const tree = trees.find((t) => t.name === rootOf(treeEnd ?? ''));
     const near = [r.of, r.to].find((end) => end !== treeEnd)!;
@@ -165,7 +175,7 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     }
     let drawnCurve: ReturnType<typeof curve>;
     if (tree && near === SUBJECT) {
-      const end = atTree(tree, treeEnd!, lanes.find((l) => l.tree === tree && l.record === null)!.y);
+      const end = atTree(tree, treeEnd!, lanes.find((l) => l.relation === r.name)!.y);
       drawnCurve = curve(atSubject(end), end);
     } else if (tree) {
       const p = pillOf(near);
@@ -181,7 +191,9 @@ export function layoutOf({ classes, relations }: Pick<Ontology, 'classes' | 'rel
     // 又平又短、写不下说法的，写在线的上面
     const [first, last] = [drawnCurve.path.slice(1), drawnCurve.path].map((p, i) => (i === 0 ? p.split(' C ')[0] : p.split(', ').at(-1))!.split(' ').map(Number) as [number, number]);
     const isShort = Math.abs(first![1] - last![1]) < 8 && Math.abs(first![0] - last![0]) < textWidth(r.label, 12) + 40;
-    return { ...line, path: drawnCurve.path, at: write(r.label, (t) => { const p = drawnCurve.on(t); return { x: p.x, y: p.y - (isShort ? 15 : 0) }; }) };
+    return { ...line, path: drawnCurve.path, at: subject, on: (t) => { const p = drawnCurve.on(t); return { x: p.x, y: p.y - (isShort ? 15 : 0) }; } };
   });
+  const passed = curves.map(({ on }) => (on ? Array.from({ length: 101 }, (_, i) => on(i / 100)) : []));
+  const lines = curves.map(({ on, ...line }, i): Line => (on ? { ...line, at: write(line.label, on, passed.flatMap((points, k) => (k === i ? [] : points))) } : line));
   return { height, rowHeight, subject, segments: placedSegments, records, trees, lines, members };
 }

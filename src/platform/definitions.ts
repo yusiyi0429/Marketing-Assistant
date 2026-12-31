@@ -1,11 +1,11 @@
 // 正在运行的发布里定义了什么：类、属性、关系、函数、策略、活动、动作，各自写在哪里、用在哪里。
 // 只看发布里的文件和语义层，不查业务数据。约定见实施计划第 12.5 节。
 import { parse } from 'yaml';
-import { compileActions, type Action, type Value } from '../actions/compile.ts';
+import { compileActions, KINDS, type Action, type Value } from '../actions/compile.ts';
 import type { Definition, FunctionCall, Ontology, OntologyClass, Usage } from '../api.ts';
 import { compileRules, type Compiled } from '../rules/compile.ts';
 import { callsIn } from '../rules/functions.ts';
-import { topLevel, type ManifestCampaign } from '../rules/generate.ts';
+import { INFERRED, topLevel, type ManifestCampaign } from '../rules/generate.ts';
 import { parseRules } from '../rules/load.ts';
 import { labelOf, readback } from '../rules/readback.ts';
 import type { Comparison, Condition, Group } from '../rules/schema.ts';
@@ -26,7 +26,7 @@ export type Definitions = {
   view: Omit<Ontology, 'release' | 'as_of' | 'classes'> & { classes: Omit<OntologyClass, 'count'>[] };
 };
 
-const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
+const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
 
 /** 一条条件用到的类、属性、关系。客群连同它的定义一起算。 */
 export function* termsIn(node: Node): Generator<string> {
@@ -40,6 +40,7 @@ export function* termsIn(node: Node): Generator<string> {
     case 'any': for (const item of node.items) yield* termsIn(item); break;
     case 'compare': yield* ofProperty(node.property); break;
     case 'class': yield* [node.property.name, node.property.range!, ...node.class.descendants]; break; // 说到定期存款，整存整取也算
+    case 'about': yield* [node.property.name, node.property.range!]; break;
     case 'member': yield node.segment.name; yield* termsIn(node.definition); break;
     case 'exists': yield* ofRecords(node); break;
     case 'aggregate': yield* ofRecords(node); if (node.property) yield* ofProperty(node.property);
@@ -99,7 +100,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
   }
   for (const { segment, definition } of compiled.segments) note(['Customer', ...termsIn(definition)], 'segments', segment.name);
   for (const { campaign, eligibility } of compiled.campaigns) {
-    note(['Customer', ...termsIn(eligibility), 'suitableFor', ...classes.get(campaign.class)!.ancestors], 'campaigns', campaign.name);
+    note(['Customer', ...termsIn(eligibility), ...INFERRED, ...classes.get(campaign.class)!.ancestors], 'campaigns', campaign.name);
   }
   for (const { rule } of rules.policies) {
     const facts = [...JSON.stringify(rule.unless).matchAll(/"value_from":"campaign\.(\w+)"/g)].map((m) => m[1]!);
@@ -146,7 +147,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       const column = columnOf(b, inverseOf ?? name);
       if (column !== null) return `${b.table}.${column}`;
     }
-    if (name === 'suitableFor') return '由规则推出';
+    if (INFERRED.some((relation) => relation === name)) return '由规则推出';
     return ['Campaign', 'Policy'].includes(domain!) ? 'ontology/campaigns.ttl' : '没有数据';
   }
   function limitsOf(p: PropertyTerm): string[] {
@@ -171,9 +172,14 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
   /** 一项要写的值，说成中文。 */
   function saidValue(value: Value, property: PropertyTerm, action: Action): string {
     if ('literal' in value) return typeof value.literal === 'boolean' ? (value.literal ? '是' : '否') : labelOf(property, value.literal, enumValues);
-    if ('from' in value) return { customer: '这位客户', call: '这通来电', today: '基准日' }[value.from];
+    if ('from' in value) {
+      return {
+        customer: '这位客户', call: '这次谈话', today: '基准日', kind: '这次谈话是哪一种',
+        'needs.amount': '这次谈话里填的多少钱', 'needs.needed_in': '这次谈话里填的多久要用', 'needs.fluctuation': '这次谈话里填的能接受的波动',
+      }[value.from];
+    }
     const { label } = action.params.find((p) => p.name === value.param)!;
-    return value.part === undefined ? label : `${label}的口径${value.part === 'rule' ? '编号' : '版本'}`;
+    return value.part === undefined || value.part === 'id' ? label : `${label}的口径${value.part === 'rule' ? '编号' : '版本'}`;
   }
 
   return {
@@ -193,7 +199,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         values: inOrder(enumValues.filter((e) => e.property === p.name)).map(({ code, label, comment }) => ({ code, label, comment })),
         derivedFrom: p.derived?.from ?? null,
       }))),
-      // 只有 appliesTo 没有写指向哪个类：它指向活动类本身，不是某个活动
+      // appliesTo 和 notAlongside 没有写指向哪个类：它们指向活动类本身，不是某个活动
       relations: inOrder(own.filter((p) => p.kind === 'object').map((p) => {
         const inverse = p.inverseOf ?? own.find((other) => other.inverseOf === p.name)?.name ?? null;
         // 正反两个方向是同一列，用到一个就是用到另一个
@@ -212,7 +218,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         const { label } = semantics.policies.find((p) => p.name === rule.policy)!;
         const admission = admissions.get(rule.policy);
         return {
-          name: rule.policy, label, comment: null, appliesTo: rule.applies_to, definition: whole(files, file),
+          name: rule.policy, label, comment: null, appliesTo: rule.applies_to, layer: rule.layer ?? null, definition: whole(files, file),
           conditions: admission ? topLevel(unfilled(admission, rule.unless, (name) => properties.get(name)!.label)).map(say) : [],
           campaigns: usageOf(rule.applies_to).campaigns,
         };
@@ -227,9 +233,9 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       actions: actions.map((a) => ({
         name: a.action, label: a.label, comment: a.description, assistant: a.assistant, definition: whole(files, `actions/${a.action}.yaml`),
         params: a.params.map((p) => ({ label: p.label, optional: p.optional, choices: p.type === 'choice' ? p.choices.map((c) => c.label) : [] })),
-        requires: a.requires.map((r) => r.message),
+        requires: [...(a.kind ? [`不是${KINDS[a.kind]}`] : []), ...a.requires.map((r) => r.message)],
         writes: a.effects.map((e) => ({
-          kind: e.kind, class: e.class,
+          kind: e.kind, class: e.class, when: a.params.find((p) => p.name === e.when)?.label ?? null,
           set: e.set.map(({ property, column, value }) => ({ property, column: `${e.table}.${column}`, value: saidValue(value, properties.get(property)!, a) })),
         })),
         // 新增一条记录，读这类记录的都算；改一个属性，只算读这个属性的

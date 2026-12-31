@@ -1,25 +1,36 @@
-// 左边：来电客户的资料。都是折算后的值，不带出生日期和账号。
+// 左边：这位客户的资料。都是折算后的值，不带出生日期和账号。
 import { useState, type FormEvent } from 'react';
-import { BellOff, MessageSquareText, Phone, Smartphone } from 'lucide-react';
+import { BellOff, CalendarClock, MessageSquareText, Phone, PhoneMissed, Smartphone } from 'lucide-react';
 import type { Customer } from '../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { Card, CardContent } from '#ui/card';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '#ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '#ui/popover';
-import { monthOf, yuan } from './format.ts';
+import { Book } from './Booking.tsx';
+import type { Call, Desk } from './call.ts';
+import { monthOf, whenOf, yuan } from './format.ts';
 
 const CHANNELS = { phone: ['电话', Phone], sms: ['短信', MessageSquareText], app: ['手机银行推送', Smartphone] } as const;
 const dueText = (days: number) => (days > 0 ? `${days} 天后到期` : days === 0 ? '今天到期' : `已到期 ${-days} 天`);
 
-export const CustomerPanel = ({ customer: { age, risk_level: risk, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts }, onOptOut }: { customer: Customer; onOptOut: (quote: string) => Promise<string | null> }) => (
+/** 等级和测评过了多久，过期的看得出来。 */
+function Assessed({ customer: { risk_level: level, assessed_days_ago: ago, assessment_expired: expired } }: { customer: Customer }) {
+  if (level === null) return <Badge className="bg-card text-foreground">风险未评估</Badge>;
+  return <Badge className={`bg-card ${expired ? 'text-destructive' : 'text-foreground'}`}>风险 {level} 级{expired ? '，测评过期' : ago === null ? '' : `，${ago} 天前测评`}</Badge>;
+}
+
+export const CustomerPanel = ({ call: { customer, customer: { age, open_years: years, open_days: days, opted_out: optedOut, holdings, assets, contacts }, booked, cards }, desk }: { call: Call; desk: Desk }) => (
   <aside aria-label="客户资料" className="no-scrollbar flex flex-col gap-5 *:shrink-0 md:max-h-[46dvh] md:scroll-fade-b md:overflow-y-auto xl:col-start-1 xl:max-h-none xl:min-h-0">
     <div className="px-1 pt-1">
       <p className="font-heading text-3xl font-semibold">{age} 岁</p>
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        <Badge className="bg-card text-foreground">{risk === null ? '风险未评估' : `风险 ${risk} 级`}</Badge>
+        <Assessed customer={customer} />
         <Badge className="bg-card text-foreground">开户 {years > 0 ? `${years} 年` : `${days} 天`}</Badge>
-        {optedOut ? <Badge className="bg-card text-destructive"><BellOff data-icon="inline-start" />谢绝营销</Badge> : <OptOut onSubmit={onOptOut} />}
+        {optedOut ? <Badge className="bg-card text-destructive"><BellOff data-icon="inline-start" />谢绝营销</Badge> : <OptOut onSubmit={desk.optOut} />}
+        {/* 改约的还是谈原来那个活动：一位客户只有一个下次联系 */}
+        <Book key={booked?.date} label="约下次联系" align="start" asOf={cards.as_of} initial={booked ?? {}} onBook={(booking) => desk.book(booking, booked?.campaign)}
+          trigger={<Button variant="outline" size="xs" className="bg-card"><CalendarClock data-icon="inline-start" />{booked ? `${whenOf(booked)} 再联系` : '约下次联系'}</Button>} />
       </div>
     </div>
     {holdings.length > 0 && (
@@ -37,9 +48,11 @@ export const CustomerPanel = ({ customer: { age, risk_level: risk, open_years: y
     {assets.length > 0 && <Assets assets={assets} />}
     {contacts.length > 0 && (
       <ul aria-label="近 90 天的联系" className="flex flex-wrap gap-1.5 px-1">
-        {contacts.map(({ channel, days_ago: ago }, i) => {
+        {contacts.map(({ channel, connected, days_ago: ago }, i) => {
           const [name, Icon] = CHANNELS[channel];
-          return <li key={i}><Badge variant="outline"><Icon aria-label={name} data-icon="inline-start" />{ago === 0 ? '今天' : `${ago} 天前`}</Badge></li>;
+          const when = ago === 0 ? '今天' : `${ago} 天前`;
+          return <li key={i}>{connected ? <Badge variant="outline"><Icon aria-label={name} data-icon="inline-start" />{when}</Badge>
+            : <Badge variant="outline" className="border-dashed text-muted-foreground"><PhoneMissed aria-label={name} data-icon="inline-start" />{when}没接通</Badge>}</li>;
         })}
       </ul>
     )}

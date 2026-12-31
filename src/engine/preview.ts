@@ -69,7 +69,7 @@ export async function previewDraft(
 
     // 圈人和取证据是两条查询，互相核对：圈到的都该满足，没圈到的都该有一条不满足
     const [samples, others] = await Promise.all([hits, everyone.difference(hits)].map((ids) => Promise.all(spread(ids, 10).map((id) => evidence(drafted, id, draft.campaign)))));
-    if (samples!.some((s) => !s.suitable) || others!.some((s) => s.suitable)) throw new Error(`${draft.campaign} 的独立查询和证据查询对不上，预览的人数不可信`);
+    if (samples!.some((s) => !s.contactable) || others!.some((s) => s.contactable)) throw new Error(`${draft.campaign} 的独立查询和证据查询对不上，预览的人数不可信`);
 
     const counts = Object.fromEntries([[draft.campaign, hits.size], ...overlaps.map((o) => [o.campaign, o.customers])]) as Record<string, number>;
     const pairs = overlaps.map((o): Pair => ({ a: draft.campaign, b: o.campaign, shared: o.shared }));

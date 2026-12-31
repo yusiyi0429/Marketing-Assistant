@@ -1,0 +1,10 @@
+policy: WealthSuitabilityPolicy
+applies_to: WealthCampaign
+layer: suitability
+version: 2
+subject: Customer
+unless:
+  any:
+    - {path: riskLevel, op: "<", value_from: campaign.minRiskLevel}   # 适当性
+    - {path: yearsSinceAssessment, op: ">=", value: 1}   # 测评满 12 个月要重做
+    - {path: age, op: "<", value: 18}   # 年龄限制

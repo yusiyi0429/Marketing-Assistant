@@ -21,9 +21,9 @@ const WEALTH_POLICY = 'rules/policies/wealth_campaign.yaml';
 const REACTIVATION = 'rules/campaigns/card_reactivation.yaml';
 
 /** 照存发布时的规矩检查，每个问题一行。 */
-function problemsOf(changed: Record<string, string>, callsOnly = true): string[] {
+function problemsOf(changed: Record<string, string>, forRelease = true): string[] {
   try {
-    compileRules(parseRules(changed, { callsOnly }), semantics, docs);
+    compileRules(parseRules(changed, { forRelease }), semantics, docs);
     return [];
   } catch (e) {
     if (!(e instanceof RuleProblems)) throw e;
@@ -32,18 +32,20 @@ function problemsOf(changed: Record<string, string>, callsOnly = true): string[]
 }
 const generated = (rules: RuleSet) => generate(compileRules(rules, semantics), semantics.vocabulary.enumValues, '2026-12-28');
 
+const connected = (days: number) => ({ link: 'hasContact', where: { all: [{ path: 'channel', op: '=', value: 'phone' }, { path: 'connected', op: '=', value: true }, { path: 'daysSinceContact', op: '<', value: days }] } });
 const phone = (days: number) => ({ link: 'hasContact', where: { all: [{ path: 'channel', op: '=', value: 'phone' }, { path: 'daysSinceContact', op: '<', value: days }] } });
 const spent = (days: number) => ({ link: 'hasTransaction', where: { all: [{ path: 'kind', op: '=', value: 'card_spend' }, { path: 'daysSinceTxn', op: '<', value: days }] } });
 
-describe('现有的五个', () => {
+describe('现有的六个', () => {
   test('定义都通过检查，口径里的汇总全是引用', () => {
-    expect(functions.map((f) => f.rule.function)).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'demand_deposit_total', 'phone_contacts']);
+    expect(functions.map((f) => f.rule.function)).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'phone_contacts']);
     expect(problemsOf(files)).toEqual([]);
   });
 
   // 右边照函数的意思手写，不从定义推
   test.each<[string, object]>([
     ['{function: phone_contacts, with: {days: 30}, op: ">=", value: 2}', { count: { ...phone(30), op: '>=', value: 2 } }],
+    ['{function: connected_calls, with: {days: 30}, op: ">=", value: 2}', { count: { ...connected(30), op: '>=', value: 2 } }],
     ['{function: card_spend_count, with: {days: 90}, op: "=", value: 0}', { count: { ...spent(90), op: '=', value: 0 } }],
     ['{function: card_spend_total, with: {days: 7}, op: between, value: [100, 200]}', { sum: { path: 'txnAmount', ...spent(7), op: 'between', value: [100, 200] } }],
     ['{function: demand_deposit_total, op: "<", value: 1000}', { sum: { link: 'holds', path: 'amount', where: { all: [{ path: 'ofProduct', is_a: 'DemandDeposit' }] }, op: '<', value: 1000 } }],
@@ -56,10 +58,11 @@ describe('现有的五个', () => {
   });
 
   test('以前的发布没有 functions/，汇总直接写在口径里：读得进来，生成的一个字不差', () => {
-    const { campaigns, segments, policies } = parseRules(files);
+    const unordered = parseRules(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, text.replace(/^order: .*\n/m, '')]))); // 也没有名单的排法
+    const { campaigns, segments, policies } = unordered;
     const older = Object.fromEntries([...campaigns, ...segments, ...policies].map((f) => [f.file, stringify(f.rule)]));
     expect(older[WEALTH_POLICY]).toContain('link: hasContact');
-    expect(generated(parseRules(older))).toEqual(generated(parseRules(files)));
+    expect(generated(parseRules(older))).toEqual(generated(unordered));
   });
 });
 
@@ -127,17 +130,17 @@ describe('定义写错一处，引用它的地方不跟着报', () => {
 
 describe('引用写错一处', () => {
   test.each<Case>([
-    ['没有这个函数', WEALTH_POLICY, 'phone_contacts', 'sms_contacts',
-      '8  unless.any[1].function  functions/ 里没有 sms_contacts，可以写 average_assets、card_spend_count、card_spend_total、demand_deposit_total、phone_contacts'],
-    ['缺参数', WEALTH_POLICY, ', with: {days: 30}', '', '8  unless.any[1].with  缺参数 days（天数）'],
-    ['多了参数', WEALTH_POLICY, '{days: 30}', '{days: 30, channel: sms}', '8  unless.any[1].with.channel  phone_contacts 没有参数 channel'],
-    ['参数不是整数', WEALTH_POLICY, '{days: 30}', '{days: "30"}', '8  unless.any[1].with.days  "30" 不对，要写整数'],
-    ['参数是小数', WEALTH_POLICY, '{days: 30}', '{days: 1.5}', '8  unless.any[1].with.days  1.5 不对，要写整数'],
-    ['参数太小', WEALTH_POLICY, '{days: 30}', '{days: 0}', '8  unless.any[1].with.days  0 超出了范围，最小是 1，最大是 365'],
-    ['参数太大', WEALTH_POLICY, '{days: 30}', '{days: 366}', '8  unless.any[1].with.days  366 超出了范围，最小是 1，最大是 365'],
-    ['多了字段', WEALTH_POLICY, 'with: {days: 30}', 'days: 30', '8  unless.any[1]  出现未知的键(key): "days"'],
-    ['比较的值类型不对', WEALTH_POLICY, 'value: 2}', 'value: "2"}', '8  unless.any[1].value  "2" 不对，要写整数'],
-    ['比较符和值不配', WEALTH_POLICY, 'op: ">="', 'op: between', '8  unless.any[1].op  between 和 in 要配一个列表，其余的配单个值'],
+    ['没有这个函数', WEALTH_POLICY, 'connected_calls', 'sms_contacts',
+      '8  unless.any[0].function  functions/ 里没有 sms_contacts，可以写 average_assets、card_spend_count、card_spend_total、connected_calls、demand_deposit_total、phone_contacts'],
+    ['缺参数', WEALTH_POLICY, ', with: {days: 30}', '', '8  unless.any[0].with  缺参数 days（天数）'],
+    ['多了参数', WEALTH_POLICY, '{days: 30}', '{days: 30, channel: sms}', '8  unless.any[0].with.channel  connected_calls 没有参数 channel'],
+    ['参数不是整数', WEALTH_POLICY, '{days: 30}', '{days: "30"}', '8  unless.any[0].with.days  "30" 不对，要写整数'],
+    ['参数是小数', WEALTH_POLICY, '{days: 30}', '{days: 1.5}', '8  unless.any[0].with.days  1.5 不对，要写整数'],
+    ['参数太小', WEALTH_POLICY, '{days: 30}', '{days: 0}', '8  unless.any[0].with.days  0 超出了范围，最小是 1，最大是 365'],
+    ['参数太大', WEALTH_POLICY, '{days: 30}', '{days: 366}', '8  unless.any[0].with.days  366 超出了范围，最小是 1，最大是 365'],
+    ['多了字段', WEALTH_POLICY, 'with: {days: 30}', 'days: 30', '8  unless.any[0]  出现未知的键(key): "days"'],
+    ['比较的值类型不对', WEALTH_POLICY, 'value: 2}', 'value: "2"}', '8  unless.any[0].value  "2" 不对，要写整数'],
+    ['比较符和值不配', WEALTH_POLICY, 'op: ">="', 'op: between', '8  unless.any[0].op  between 和 in 要配一个列表，其余的配单个值'],
     ['放进了 where', REACTIVATION, '{path: ofProduct, is_a: CreditCard}', '{function: phone_contacts, with: {days: 30}, op: ">=", value: 2}',
       '12  when.all[0].exists.where.all[0]  函数只能直接写在客户这一层，不能放进 where'],
     ['活动口径里缺引文', REACTIVATION, ', quote: "最近 90 天一笔消费都没有"', '', '14  when.all[1]  缺 quote：活动口径的每一条都要有文档里的原句'],
@@ -155,18 +158,19 @@ test('引用没有写在 all、any 下面，不说文件里没有的字段', () 
 
 describe('存发布时，口径里的汇总只能是引用', () => {
   /** 理财类策略里的频控换成 text，每行往里缩四格。 */
-  const capped = (text: string) => ({ ...files, [WEALTH_POLICY]: files[WEALTH_POLICY]!.replace(/- \{function: phone_contacts.*/, () => text.replaceAll('\n', '\n    ')) });
+  const capped = (text: string) => ({ ...files, [WEALTH_POLICY]: files[WEALTH_POLICY]!.replace(/- \{function: connected_calls.*/, () => text.replaceAll('\n', '\n    ')) });
   const CALLS = `- count:
     link: hasContact
     where:
       all:
         - {path: channel, op: "=", value: phone}
+        - {path: connected, op: "=", value: true}
         - {path: daysSinceContact, op: "<", value: 30}
     op: ">="
     value: 2`;
-  const refused = (advice: string, line = 9, at = 'unless.any[1].count') => [`${WEALTH_POLICY}:${line}  ${at}  汇总要引用函数，${advice}`];
-  const WRITE_THIS = '写成 {function: phone_contacts, with: {days: 30}, op: ">=", value: 2}';
-  const LOOK_FIRST = '先看 functions/phone_contacts.yaml 能不能用，条件对不上再加一个';
+  const refused = (advice: string, line = 9, at = 'unless.any[0].count') => [`${WEALTH_POLICY}:${line}  ${at}  汇总要引用函数，${advice}`];
+  const WRITE_THIS = '写成 {function: connected_calls, with: {days: 30}, op: ">=", value: 2}';
+  const LOOK_FIRST = '先看 functions/connected_calls.yaml、functions/phone_contacts.yaml 能不能用，条件对不上再加一个';
 
   test('有现成的函数，说出该怎么写；以前的发布里这样写着，生成的一样', () => {
     expect(problemsOf(capped(CALLS))).toEqual(refused(WRITE_THIS));
@@ -177,15 +181,16 @@ describe('存发布时，口径里的汇总只能是引用', () => {
     ['where 里有引文', CALLS.replace('value: phone}', 'value: phone, quote: 电话}'), refused(WRITE_THIS)],
     ['条件换了先后', CALLS.replace(/( +- .*)\n( +- .*)/, '$2\n$1'), refused(LOOK_FIRST)],
     ['参数超出了范围', CALLS.replace('value: 30}', 'value: 400}'), refused(LOOK_FIRST)],
-    ['数的是别的记录', CALLS.replace('hasContact', 'holds').replace(/( +- .*)\n( +- .*)/, '        - {path: ofProduct, is_a: Fund}'), refused('functions/ 里没有算这个的，先加一个')],
-    ['在里层的“或”里', `- all:\n    - any:\n${CALLS.replaceAll(/^/gm, '        ')}`, refused(WRITE_THIS, 11, 'unless.any[1].all[0].any[0].count')],
+    ['数的是别的记录', CALLS.replace('hasContact', 'holds').replace(/( +- .*)\n( +- .*)\n( +- .*)/, '        - {path: ofProduct, is_a: Fund}'), refused('functions/ 里没有算这个的，先加一个')],
+    ['在里层的“或”里', `- all:\n    - any:\n${CALLS.replaceAll(/^/gm, '        ')}`, refused(WRITE_THIS, 11, 'unless.any[0].all[0].any[0].count')],
   ])('%s', (_what, text, problems) => {
     expect(problemsOf(capped(text))).toEqual(problems);
   });
 
   test('函数自己没有写对，不叫人再加一个', () => {
-    expect(problemsOf({ ...capped(CALLS), [CONTACTS]: files[CONTACTS]!.replace('min: 1,', 'min: 400,') })).toEqual([
-      `${CONTACTS}:6  params.days  最小值大于最大值`, ...refused('functions/ 里有没写对的，先改好'),
+    const broken = ['functions/connected_calls.yaml', CONTACTS];
+    expect(problemsOf({ ...capped(CALLS), ...Object.fromEntries(broken.map((file) => [file, files[file]!.replace('min: 1,', 'min: 400,')])) })).toEqual([
+      ...broken.map((file) => `${file}:6  params.days  最小值大于最大值`), ...refused('functions/ 里有没写对的，先改好'),
     ]);
   });
 
@@ -207,9 +212,9 @@ describe('存发布时，口径里的汇总只能是引用', () => {
   });
 
   test('缩进写错、聚合是空的，照样说得出哪一行', () => {
-    const empty = files[WEALTH_POLICY]!.replace(/- \{function: phone_contacts.*/, () => '- count:\n      link: hasContact');
+    const empty = files[WEALTH_POLICY]!.replace(/- \{function: connected_calls.*/, () => '- count:\n      link: hasContact');
     expect(problemsOf({ ...files, [WEALTH_POLICY]: empty })).toEqual([
-      `${WEALTH_POLICY}:8  unless.any[1].count  无效输入：期望 object，实际接收 空值(null)`, `${WEALTH_POLICY}:8  unless.any[1]  出现未知的键(key): "link"`,
+      `${WEALTH_POLICY}:8  unless.any[0].count  无效输入：期望 object，实际接收 空值(null)`, `${WEALTH_POLICY}:8  unless.any[0]  出现未知的键(key): "link"`,
     ]);
   });
 });

@@ -31,7 +31,7 @@ async function contentsOf(client: Client): Promise<Record<string, string>> {
 }
 let before: Record<string, string>;
 
-/** 现有的五个函数里没有的写法：换算过的属性取最小，where 里的“或”，“且”里面再套一层，直接拿日期算、拿日期比。 */
+/** 现有的六个函数里没有的写法：换算过的属性取最小，where 里的“或”，“且”里面再套一层，直接拿日期算、拿日期比。 */
 const EXTRA = {
   'functions/last_contact.yaml': `function: last_contact
 label: 最近一次触达是几天前
@@ -100,6 +100,7 @@ const spent = (select: string, days: number) => `(SELECT ${select} FROM txn t WH
 const assets = (months: number) =>
   `(SELECT avg(avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id AND a.month >= date_trunc('month', ${D}) - INTERVAL '${months} months' AND a.month < date_trunc('month', ${D}))`;
 const phone = (days: number) => contacts('count(*)', `t.channel = 'phone' AND ${D} - t.contact_date < ${days}`);
+const connected = (days: number) => contacts('count(*)', `t.channel = 'phone' AND t.connected AND ${D} - t.contact_date < ${days}`);
 const demand = holdings('coalesce(sum(h.amount), 0)', "p.product_class = 'DemandDeposit'");
 const lastContact = contacts(`min(${D} - t.contact_date)`, "t.channel IN ('phone', 'sms')");
 const latestMaturity = holdings(`max(h.maturity_date) - ${D}`, "h.maturity_date >= DATE '2027-01-01'");
@@ -119,6 +120,7 @@ const EVEN = (width: number, unit: string) => `(floor(v / ${width}) * ${width}):
 const FUNCTIONS: [path: string, value: string, label: string, isMoney?: boolean][] = [
   ['phone_contacts?days=30', phone(30), byCount('次')],
   ['phone_contacts?days=90', phone(90), byCount('次')],
+  ['connected_calls?days=30', connected(30), byCount('次')],
   ['card_spend_count?days=30', spent('count(*)', 30), byCount('笔')],
   ['card_spend_count?days=365', spent('count(*)', 365), byCount('笔')],
   ['card_spend_total?days=30', spent('coalesce(sum(t.amount), 0)', 30), MONEY, true],
@@ -139,17 +141,18 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
   const held = (...classes: string[]) => counted(`holding JOIN product USING (product_id) WHERE product_class IN (${classes.map((c) => `'${c}'`).join()})`);
   const expected = {
     Customer: await counted('customer'), Holding: await counted('holding'), Contact: await counted('contact'), Transaction: await counted('txn'),
-    MonthlyAsset: await counted('asset_monthly'), Feedback: 0, Product: await counted('product'),
+    MonthlyAsset: await counted('asset_monthly'), Feedback: await counted('feedback'), Appointment: await counted('appointment'), Inquiry: await counted('inquiry'), Product: await counted('product'), Manager: await counted('manager'),
+    Answer: await counted("(SELECT DISTINCT customer_id, campaign FROM feedback WHERE outcome <> 'not_mentioned') answered"),
     DemandDeposit: await held('DemandDeposit'), TimeDeposit: await held('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'), LumpSumDeposit: await held('LumpSumDeposit'),
     InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
-    Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 4,
+    Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 6,
     NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
     PayrollCustomer: await counted(`customer c WHERE EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`),
     AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),
   };
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
   for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
-  expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'recent_calls']);
+  expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'recent_calls']);
 });
 
 describe('函数的分布', () => {
@@ -168,9 +171,9 @@ describe('函数的分布', () => {
   test('口径里的门槛画得出来，挡住的、圈到的人数和手写 SQL 相同', async () => {
     const reached = async (value: string, test: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM customer c WHERE ${value} ${test}`)).rows[0]!.n);
     const cutsOf = async (path: string) => (await request<Spread>(spreadPath(path))).body.cuts;
-    expect(await cutsOf('phone_contacts?days=30')).toEqual([
-      { before: 2, side: 'below', text: '理财类活动、信用卡类活动不推', count: await reached(phone(30), '>= 2') },
-      { before: 3, side: 'below', text: '存款类活动不推', count: await reached(phone(30), '>= 3') },
+    expect(await cutsOf('connected_calls?days=30')).toEqual([
+      { before: 2, side: 'below', text: '理财类活动、信用卡类活动不推', count: await reached(connected(30), '>= 2') },
+      { before: 3, side: 'below', text: '存款类活动不推', count: await reached(connected(30), '>= 3') },
     ]);
     expect(await cutsOf('phone_contacts?days=90')).toEqual([{ before: 1, side: 'above', text: '财富体检', count: await reached(phone(90), '= 0') }]);
     expect(await cutsOf('phone_contacts?days=31')).toEqual([]); // 参数不一样，那几个门槛说的不是这张图
@@ -181,6 +184,7 @@ describe('函数的分布', () => {
   test('怎么算的，一步一步说得清', async () => {
     const stepsOf = async (path: string) => (await request<Spread>(spreadPath(path))).body.steps;
     expect(await stepsOf('phone_contacts?days=30')).toEqual(['触达记录', '触达渠道为电话', '近 30 天内', '有几次']);
+    expect(await stepsOf('connected_calls?days=30')).toEqual(['触达记录', '触达渠道为电话', '接通', '近 30 天内', '有几次']);
     expect(await stepsOf('average_assets?months=3')).toEqual(['月资产记录', '近 3 个整月', '月日均资产平均']);
     expect(await stepsOf('latest_maturity')).toEqual(['持有记录', '到期日不早于 2027-01-01', '到期日最大', '离基准日还有几天']);
   });
@@ -197,6 +201,8 @@ test.each<[string, string, string, string]>([
   ['age', 'customer', `date_part('year', age(${D}, birth_date))`, "(floor(v / 10) * 10)::int || ' 至 ' || (floor(v / 10) * 10 + 9)::int || ' 周岁'"],
   ['daysToMaturity', 'holding', `maturity_date - ${D}`, "CASE WHEN v < 0 THEN '已过 ' || -(floor(v / 100.0) * 100 + 99)::int || ' 至 ' || -(floor(v / 100.0) * 100)::int || ' 天' ELSE (v / 100 * 100) || ' 至 ' || (v / 100 * 100 + 99) || ' 天' END"],
   ['monthsAgo', 'asset_monthly', `(date_part('year', ${D}) - date_part('year', month)) * 12 + date_part('month', ${D}) - date_part('month', month)`, "v || ' 个月'"],
+  ['yearsSinceAssessment', 'customer', `date_part('year', age(${D}, assessment_date))`, "v || ' 年'"],
+  ['daysSinceAnswer', 'last_answer', `${D} - feedback_date`, EVEN(10, '天')],
 ])('换算 %s 的分布，和手写 SQL 相同', async (name, table, value, label) => {
   const { body } = await request<Spread>(`/derived/${name}/spread`);
   const { rows } = await db.query<{ label: string | null; n: string; low: string }>(
@@ -301,14 +307,25 @@ describe('抽候选，和手写的本体比', () => {
   beforeAll(async () => { extraction = await extract(pool, stack); });
   afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-  test('绑定了表的都抽得到，多抽的只有四条', () => {
+  test('绑定了表的都抽得到，视图说得出为什么没有抽；多抽的都是本体里没有绑定的', () => {
     const { candidates, scores, values } = extraction.tables;
-    expect(scores.flatMap((s) => s.missed)).toEqual([]);
-    expect(candidates.filter((c) => c.ontology === null).map((c) => [c.kind, c.kind === 'class' ? c.table : `${c.table}.${c.column}`]).sort()).toEqual([
-      ['derived', 'feedback.feedback_date'], ['inverse', 'feedback.customer_id'], ['property', 'feedback.created_at'], ['property', 'product.product_name'],
+    expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason]))).toEqual([
+      ['Answer', 'last_answer 是视图，没有抽'],
+      ...[['answer', 'outcome'], ['answerDate', 'feedback_date'], ['answerAbout', 'campaign'], ['answerOf', 'customer_id'], ['hasAnswer', 'customer_id'], ['daysSinceAnswer', 'feedback_date']]
+        .map(([name, column]) => [name, `last_answer.${column} 没有抽：在视图里，是从别的表算出来的`]),
     ]);
-    // 这个库里还没有反馈，答复的四种看不到
-    expect([values.reference, values.found, values.missed.map((v) => [v.property, v.reason]), values.extra]).toEqual([11, 7, Array(4).fill(['outcome', '没有数据，看不到取值']), []]);
+    const extra = Map.groupBy(candidates.filter((c) => c.ontology === null), (c) => c.table);
+    expect(extra.get('feedback')!.map((c) => [c.kind, c.kind === 'class' ? null : c.column]).sort()).toEqual([['derived', 'feedback_date'], ['inverse', 'customer_id'], ['property', 'created_at']]);
+    expect([...extra.keys()].sort()).toEqual(['appointment', 'feedback', 'inquiry']);
+    expect(extra.get('appointment')!.map((c) => [c.kind, c.kind === 'class' ? null : c.column]).sort()).toEqual([['derived', 'appointment_date'], ['inverse', 'customer_id'], ['property', 'created_at']]);
+    expect(extra.get('inquiry')!.map((c) => [c.kind, c.kind === 'class' ? null : c.column]).sort()).toEqual([['inverse', 'customer_id'], ['property', 'created_at']]);
+    // 这个库里只有几条反馈，看不出答复固定是四种。视图里的那三种也跟着看不到
+    expect([values.reference, values.found, values.extra]).toEqual([28, 7, []]);
+    expect(values.missed.map((v) => [v.property, v.reason]).sort()).toEqual([
+      ...Array(3).fill(['answer', '最后的答复没有抽到']), ...Array(2).fill(['appointmentKind', '没有数据，看不到取值']), ...Array(6).fill(['declineReason', '没有数据，看不到取值']),
+      ...Array(3).fill(['fluctuation', '没有数据，看不到取值']), ...Array(3).fill(['inquiryAnswer', '没有数据，看不到取值']),
+      ...Array(4).fill(['outcome', '平均一种取值不到 10 行，看不出是固定的几种']),
+    ]);
     expect([extraction.release, extraction.asOf, extraction.datasetAsOf]).toEqual([releaseId, AS_OF, AS_OF]);
   });
 
@@ -325,15 +342,14 @@ describe('抽候选，和手写的本体比', () => {
     expect(reachOf('R-25', 'R-26', 'R-27')).toEqual([{ params: {}, customers: card }]);
     expect(reachOf('R-21', 'R-22')).toEqual([{ params: {}, customers: noDeposit }]);
     expect(reachOf('R-14', 'R-19')).toEqual([{ params: {}, customers: await counted(`${heldOf('DemandDeposit')} > 0`) }]);
-    const calls = reachOf('CardContactPolicy', 'DepositContactPolicy', 'R-30', 'WealthContactPolicy');
-    expect(calls.toSorted((a, b) => a.customers - b.customers)).toEqual([
-      { params: { days_since_contact: 30 }, customers: await counted(`${phone(30)} > 0`) }, { params: { days_since_contact: 90 }, customers: await counted(`${phone(90)} > 0`) },
-    ]);
+    expect(reachOf('CardContactPolicy', 'DepositContactPolicy', 'WealthContactPolicy')).toEqual([{ params: { days_since_contact: 30 }, customers: await counted(`${connected(30)} > 0`) }]);
+    expect(reachOf('R-26', 'R-28').toSorted((a, b) => a.customers - b.customers)).toEqual(await Promise.all([30, 90].map(async (days) => (
+      { params: { days_since_txn: days }, customers: await counted(`${spent('count(*)', days)} > 0`) }))));
   });
 
   test('没有口径用到的四个函数，漏抽，写明原因', () => {
     const { scores } = extraction.rules;
-    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 5, 9]]);
+    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 6, 10]]);
     expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual(['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到']));
   });
 

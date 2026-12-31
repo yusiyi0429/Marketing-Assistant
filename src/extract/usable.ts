@@ -21,7 +21,7 @@ export function compileCondition(condition: Condition, semantics: Semantics): No
   const named = (name: string): Term => ({ name, label: name, synonyms: [], comment: null, unit: null });
   // 现有的客群都当成普通的类，不然编译器会要它们的口径文件
   const classes = new Map([...vocabulary.classes].map(([name, c]): [string, ClassTerm] => [name, { ...c, definedIn: null }]));
-  classes.set(PROBE, { ...named(PROBE), ancestors: [PROBE, CUSTOMER], descendants: [PROBE], definedIn: PROBE });
+  classes.set(PROBE, { ...named(PROBE), ancestors: [PROBE, CUSTOMER], descendants: [PROBE], definedIn: PROBE, disclosure: null, dealsIn: [] });
   const { segments } = compileRules({
     functions: [], campaigns: [], policies: [],
     segments: [{ file: PROBE, rule: { segment: PROBE, version: 1, subject: CUSTOMER, when: { all: [condition] } }, locate: (path) => ({ line: null, at: showPath(path) }) }],
@@ -47,11 +47,11 @@ function adopted(candidates: TableCandidate[], inOntology: Map<string, InOntolog
     const binding = () => bindings.find((b) => b.table === c.table)!; // 类在前，它的列在后
     switch (c.kind) {
       case 'class':
-        classes.set(name, { ...term, ancestors: [name], descendants: [name], definedIn: null });
+        classes.set(name, { ...term, ancestors: [name], descendants: [name], definedIn: null, disclosure: null, dealsIn: [] });
         bindings.push({ class: name, table: c.table, key: null, columns: new Map(), links: new Map(), classColumn: null });
         break;
       case 'subclass':
-        classes.set(name, { ...term, ancestors: [name, ...classes.get(nameOf(c.parent))!.ancestors], descendants: [name], definedIn: null });
+        classes.set(name, { ...term, ancestors: [name, ...classes.get(nameOf(c.parent))!.ancestors], descendants: [name], definedIn: null, disclosure: null, dealsIn: [] });
         break;
       case 'property':
         add({ kind: 'data', domain: nameOf(c.of), range: c.type });
@@ -123,7 +123,7 @@ function probe(name: string, ontology: Semantics, all: Semantics): { condition: 
       return inner && through(path, inner);
     });
   }
-  if (property.range === 'xsd:dateTime') return { reason: '口径里没有带时刻的类型' };
+  if (property.kind === 'data' && !(property.range! in TYPES)) return { reason: '口径里没有带时刻的类型' };
   // 指向客户的，口径从客户那一头写
   if (property.kind === 'object' && property.range === CUSTOMER && bound.has(name)) {
     const inverse = [...properties.values()].find((p) => p.inverseOf === name);

@@ -1,6 +1,6 @@
 import type { Health } from '../../src/api.ts';
 
-/** 服务没有照办。status 是状态码，连不上的是空的；message 是服务给的说明，可以直接给坐席看。 */
+/** 服务没有照办。status 是状态码，连不上的是空的；message 是服务给的说明，可以直接给客户经理看。 */
 export class Refused extends Error {
   readonly status: number | null;
 

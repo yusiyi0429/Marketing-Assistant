@@ -11,7 +11,7 @@ import { previewDraft } from '../../src/engine/preview.ts';
 import { changedFiles } from '../../src/engine/release.ts';
 import { recordCall, summarizeCalls } from '../../src/llm/calls.ts';
 import { scripted } from '../../src/llm/scripted.ts';
-import { ORACLE } from '../oracle.ts';
+import { contactableSql } from '../oracle.ts';
 
 const directory = join(BUILD_DIR, 'test-drafts');
 const output = { drafts: join(directory, 'pension_week'), report: join(directory, 'pension_week.md') };
@@ -35,13 +35,12 @@ function withAge(age: number, change: (draft: Draft) => void = () => {}): string
 }
 const count = async (where: string) =>
   (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM customer c WHERE ${where}`, [base.asOf])).rows[0]!.n;
-const suitable = (campaign: string) => `(${ORACLE[campaign]!.eligible}) AND (${ORACLE[campaign]!.allowed})`;
 
 test('改过门槛的草稿：命中、多出、少掉、重叠都和手写 SQL 相同', async () => {
   const run = await draftRule(scripted([withAge(50)]).llm, 'm', doc, base);
   const preview = (await review(client, run, base, output))!;
 
-  const [before, after] = [suitable('PensionWeek'), suitable('PensionWeek').replace('>= 55', '>= 50')];
+  const [before, after] = [contactableSql('PensionWeek'), contactableSql('PensionWeek').replace('>= 55', '>= 50')];
   expect(after).not.toBe(before);
   const [hits, added, removed] = [await count(after), await count(`(${after}) AND NOT coalesce((${before}), false)`), await count(`(${before}) AND NOT coalesce((${after}), false)`)];
   expect(added).toBeGreaterThan(0);
@@ -50,12 +49,12 @@ test('改过门槛的草稿：命中、多出、少掉、重叠都和手写 SQL 
   for (const example of preview.change!.addedExamples) expect(example).toMatch(/^年龄不低于 55 周岁（实际：5[0-4] 周岁）$/);
   for (const other of ['TimeDepositRenewal', 'WealthCheckup']) {
     expect(preview.overlaps.find((o) => o.campaign === other), other)
-      .toMatchObject({ customers: await count(suitable(other)), shared: await count(`(${after}) AND (${suitable(other)})`) });
+      .toMatchObject({ customers: await count(contactableSql(other)), shared: await count(`(${after}) AND (${contactableSql(other)})`) });
   }
 
   expect(preview.samples).toHaveLength(10);
   expect(preview.samples.flat().every((c) => c.status === 'met')).toBe(true);
-  expect(readdirSync(output.drafts).sort()).toEqual(['PensionWeek.evidence.rq', 'PensionWeek.match.rq', 'attempts.json', 'campaign.ttl', 'pension_week.yaml']);
+  expect(readdirSync(output.drafts).sort()).toEqual(['PensionWeek.evidence.rq', 'PensionWeek.match.rq', 'PensionWeek.suitable.rq', 'attempts.json', 'campaign.ttl', 'pension_week.yaml']);
   expect(readFileSync(output.report, 'utf8')).toContain('| 年满 55 周岁 | 年龄不低于 50 周岁 |');
 });
 

@@ -46,11 +46,11 @@ describe('从现有的口径抽', () => {
 
   test('汇总按算法抽成函数，数换成参数，每处用法只记一次', () => {
     const functions = functionsIn(files);
-    const used = Object.entries(files).filter(([file]) => file.startsWith('rules/')).reduce((sum, [, text]) => sum + [...text.matchAll(/\{function: /g)].length, 0);
-    expect([functions.length, functions.reduce((sum, c) => sum + c.places.length, 0)]).toEqual([5, used]);
-    const calls = functions.find((c) => 'count' in c.compute && c.compute.count.link === 'hasContact')!;
-    expect(calls.compute).toEqual({ count: { link: 'hasContact', where: { all: [{ path: 'daysSinceContact', op: '<', value: '$days_since_contact' }, { path: 'channel', op: '=', value: 'phone' }] } } });
-    expect([calls.seen.map((s) => s.days_since_contact).sort(), rulesOf(calls)]).toEqual([[30, 90], ['CardContactPolicy', 'DepositContactPolicy', 'R-30', 'WealthContactPolicy']]);
+    const used = Object.entries(files).filter(([file]) => file.startsWith('rules/')).reduce((sum, [, text]) => sum + [...text.matchAll(/^(?!order:).*\{function: /gm)].length, 0); // 名单的排法不是口径的条件
+    expect([functions.length, functions.reduce((sum, c) => sum + c.places.length, 0)]).toEqual([6, used]);
+    const spends = functions.find((c) => 'count' in c.compute && c.compute.count.link === 'hasTransaction')!;
+    expect(spends.compute).toEqual({ count: { link: 'hasTransaction', where: { all: [{ path: 'daysSinceTxn', op: '<', value: '$days_since_txn' }, { path: 'kind', op: '=', value: 'card_spend' }] } } });
+    expect([spends.seen.map((s) => s.days_since_txn).sort(), rulesOf(spends)]).toEqual([[30, 90], ['R-26', 'R-28']]);
     // 写在客群里的算在客群头上，引用这个客群的两个活动不再各算一次
     const assets = functions.find((c) => 'avg' in c.compute)!;
     expect([assets.seen, rulesOf(assets)]).toEqual([[{ months_ago_from: 1, months_ago_to: 3 }], ['AffluentCustomer']]);
@@ -106,11 +106,11 @@ describe('口径抽出来的，和手写的客群、函数比', () => {
 
   test('客群按条件对，函数按算法对，不看名字', () => {
     const { inOntology, scores } = compared(files);
-    expect(scores.map((s) => [s.kind, s.candidates, s.matched, s.different, s.extra, s.reference, s.missed.length])).toEqual([['segment', 6, 3, 0, 3, 3, 0], ['function', 5, 5, 1, 0, 5, 0]]);
+    expect(scores.map((s) => [s.kind, s.candidates, s.matched, s.different, s.extra, s.reference, s.missed.length])).toEqual([['segment', 6, 3, 0, 3, 3, 0], ['function', 6, 6, 1, 0, 6, 0]]);
     const matches = extracted(files).flatMap((c) => { const term = inOntology.get(c.id); return term ? [[term.name, rulesOf(c).length]] : []; });
     expect(Object.fromEntries(matches)).toEqual({
       PayrollCustomer: 4, AffluentCustomer: 2, NearMaturityTimeDepositCustomer: 2,
-      phone_contacts: 4, card_spend_count: 2, card_spend_total: 1, demand_deposit_total: 2, average_assets: 1,
+      phone_contacts: 1, connected_calls: 3, card_spend_count: 2, card_spend_total: 1, demand_deposit_total: 2, average_assets: 1,
     });
   });
 
@@ -135,9 +135,9 @@ describe('口径抽出来的，和手写的客群、函数比', () => {
 
   test('两个函数算法一样的，对上参数多的那个，另一个写明原因', () => {
     const fixed = (days: number) => `function: calls_${days}\nlabel: 近 ${days} 天电话\ndescription: 电话\non: Customer\ncompute:\n  count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: daysSinceContact, op: "<", value: ${days}}]}}\n`;
-    // 口径里填过 30，没有填过 10
-    expect(missedIn({ ...files, 'functions/calls_10.yaml': fixed(10), 'functions/calls_30.yaml': fixed(30) })).toEqual([
-      ['calls_10', '没有口径用到'], ['calls_30', '算法和 phone_contacts 一样，口径里的用法都算在它那边'],
+    // 口径里填过 90，没有填过 10
+    expect(missedIn({ ...files, 'functions/calls_10.yaml': fixed(10), 'functions/calls_90.yaml': fixed(90) })).toEqual([
+      ['calls_10', '没有口径用到'], ['calls_90', '算法和 phone_contacts 一样，口径里的用法都算在它那边'],
     ]);
   });
 });
@@ -145,7 +145,7 @@ describe('口径抽出来的，和手写的客群、函数比', () => {
 // ---------- 小本体：客户借书。借阅的书没有外键，罚款这张表库里没有，画册一直没有人借 ----------
 
 const named = (name: string, label: string) => ({ name, label, synonyms: [], comment: null, unit: null });
-const cls = (name: string, label: string, above: string[] = [], below: string[] = []): [string, ClassTerm] => [name, { ...named(name, label), ancestors: [name, ...above], descendants: [name, ...below], definedIn: null }];
+const cls = (name: string, label: string, above: string[] = [], below: string[] = []): [string, ClassTerm] => [name, { ...named(name, label), ancestors: [name, ...above], descendants: [name, ...below], definedIn: null, disclosure: null, dealsIn: [] }];
 const property = (name: string, label: string, domain: string, range: string, more: Partial<PropertyTerm> = {}): [string, PropertyTerm] =>
   [name, { ...named(name, label), kind: range.startsWith('xsd:') ? 'data' : 'object', domain, range, inverseOf: null, derived: null, recordName: null, ...more }];
 const anything = { required: false, oneOf: null, min: null, max: null };
@@ -163,7 +163,7 @@ const library: Semantics = {
       property('loanOf', '借书的人', 'Loan', 'Customer'), property('borrowed', '借过', 'Customer', 'Loan', { inverseOf: 'loanOf' }),
       property('ofItem', '借的什么', 'Loan', 'Item'), property('state', '状态', 'Loan', 'xsd:string'), property('remark', '备注', 'Loan', 'xsd:string'),
       property('dueOn', '应还日期', 'Loan', 'xsd:date'), property('daysToDue', '还有几天到期', 'Loan', 'xsd:integer', { derived: { from: 'dueOn', by: 'daysUntil' } }),
-      property('fined', '罚了多少', 'Fine', 'xsd:decimal'), property('suitableFor', '适合', 'Customer', 'Campaign'),
+      property('fined', '罚了多少', 'Fine', 'xsd:decimal'), property('suitableFor', '适合', 'Customer', 'Campaign'), property('contactableFor', '能联系', 'Customer', 'Campaign'),
     ]),
     enumValues: ['open', 'closed', 'lost'].map((code) => ({ ...named(code, `状态 ${code}`), property: 'state', code })),
   },
@@ -253,12 +253,12 @@ describe('表结构抽出来的，和手写的本体比', () => {
   test('整个本体，两路都给不出来的说得出原因', () => {
     const rules = compareRules([], { functions: [], campaigns: [], segments: [], policies: [] }, library.vocabulary);
     const coverage = coverageOf(library.vocabulary, compared, rules);
-    expect([coverage.terms, coverage.tables, coverage.rules]).toEqual([21, 13, 0]);
+    expect([coverage.terms, coverage.tables, coverage.rules]).toEqual([22, 13, 0]);
     expect(Object.fromEntries(coverage.uncovered.map((u) => [u.name, u.reason]))).toEqual({
       Book: 'item.item_type 里没有出现过这个取值', Atlas: 'item.item_type 里没有出现过这个取值', Fine: '库里没有 fine 这张表', Campaign: '活动怎么分类由人定，写在 ontology/ 里，业务表里没有',
-      monthsJoined: expect.stringMatching(/^同一列只给一种换算/), remark: 'loan 里没有 remark 这一列', fined: '库里没有 fine 这张表', suitableFor: '是口径推出来的结论，不是数据',
+      monthsJoined: expect.stringMatching(/^同一列只给一种换算/), remark: 'loan 里没有 remark 这一列', fined: '库里没有 fine 这张表', suitableFor: '是口径推出来的结论，不是数据', contactableFor: '是口径推出来的结论，不是数据',
     });
-    expect(beyondReach(library)).toEqual({ labels: 24, synonyms: 0, comments: 0, units: 0, ranges: 1 });
+    expect(beyondReach(library)).toEqual({ labels: 25, synonyms: 0, comments: 0, units: 0, ranges: 1 });
   });
 });
 
@@ -325,8 +325,8 @@ describe('报告', () => {
     const titles = [...report.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(titles).toEqual(['汇总', '多抽的', '漏抽的', '定义不同的', '两路都给不出来的', '全部候选：表结构', '全部候选：现有口径', '没有抽的列']);
     expect(report).toContain('| 表结构 | 合计 | 22 | 13 | 5 | 9 | 19 | 6 |');
-    expect(report).toContain('| 现有口径 | 合计 | 11 | 8 | 1 | 3 | 8 | 0 |');
-    expect(report).toContain('对上的 3 个客群和 5 个函数，口径里本来就在引用');
+    expect(report).toContain('| 现有口径 | 合计 | 12 | 9 | 1 | 3 | 9 | 0 |');
+    expect(report).toContain('对上的 3 个客群和 6 个函数，口径里本来就在引用');
     expect(report).toContain('| 下级类 | 画册 `Atlas` | item.item_type 里没有出现过这个取值 |');
     expect(report).toContain('| 取值 | 状态 lost `state` = `lost` | 数据里没有出现过 |');
     expect(report).toContain('有 1 条关系在表里没有外键');

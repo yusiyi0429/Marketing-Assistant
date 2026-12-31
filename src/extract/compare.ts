@@ -1,6 +1,7 @@
 // 候选和手写的本体比：对上几条，定义哪里不同，多抽了什么，漏了什么、为什么漏。约定见实施计划第 16 节的 M7。
 // 表结构来的按绑定指向的表和列对，口径来的按写法对，都不看名字：默认的名字本来就和手写的不同。
 import { HOW } from '../platform/spread.ts';
+import { INFERRED } from '../rules/generate.ts';
 import { formatNumber } from '../rules/readback.ts';
 import type { RuleSet } from '../rules/load.ts';
 import { boundNames, columnOf } from '../semantic/bindings.ts';
@@ -28,7 +29,7 @@ export type Uncovered = { name: string; label: string; kind: 'class' | 'property
 type Reference = Omit<Missed, 'reason'> & { reason: () => string };
 
 const TYPE_WORDS: Record<string, string> = {
-  'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:boolean': '是或否', 'xsd:string': '文本', 'xsd:dateTime': '带时刻的日期',
+  'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:boolean': '是或否', 'xsd:string': '文本', 'xsd:dateTime': '带时刻的日期',
 };
 const typeWord = (type: string | null) => TYPE_WORDS[type ?? 'xsd:string'] ?? type!;
 
@@ -121,10 +122,10 @@ export function compareTables(candidates: TableCandidate[], skipped: Skipped[], 
   const onColumn = (table: string, column: string) => candidates.filter((c) => c.kind !== 'class' && c.table === table && c.column === column);
   /** 这一列根本没有抽出东西来的原因。抽出来了的返回空。 */
   function reasonAt(table: string, column: string): string | null {
-    if (!candidates.some((c) => c.table === table)) return `库里没有 ${table} 这张表`;
     if (onColumn(table, column).length > 0) return null;
     const reason = skipped.find((s) => s.table === table && s.column === column)?.reason;
-    return reason === undefined ? `${table} 里没有 ${column} 这一列` : `${table}.${column} 没有抽：${reason}`;
+    if (reason !== undefined) return `${table}.${column} 没有抽：${reason}`;
+    return candidates.some((c) => c.table === table) ? `${table} 里没有 ${column} 这一列` : `库里没有 ${table} 这张表`;
   }
   const sharedWith = (table: string, column: string) => `${table}.${column} 已经对上了${onColumn(table, column).map((c) => inOntology.get(c.id)?.label).filter((label) => label !== undefined).join('、')}`;
   const placeOf = (property: string) => bindings.flatMap((b) => { const column = columnOf(b, property); return column === null ? [] : [{ table: b.table, column }]; })[0]!;
@@ -132,7 +133,7 @@ export function compareTables(candidates: TableCandidate[], skipped: Skipped[], 
   const bound = boundNames(bindings);
   const refer = (kind: Kind, term: ClassTerm | PropertyTerm, reason: () => string): Reference => ({ kind, name: term.name, label: term.label, reason });
   const references: Reference[] = [
-    ...bindings.map((b) => refer('class', classes.get(b.class)!, () => `库里没有 ${b.table} 这张表`)),
+    ...bindings.map((b) => refer('class', classes.get(b.class)!, () => (skipped.some((s) => s.table === b.table) ? `${b.table} 是视图，没有抽` : `库里没有 ${b.table} 这张表`))),
     ...bindings.flatMap(({ class: cls, table, classColumn }) => (classColumn === null ? [] : classes.get(cls)!.descendants.filter((name) => name !== cls).map((name) => refer('subclass', classes.get(name)!, () => {
       const isListed = onColumn(table, classColumn).some((c) => c.kind === 'subclass');
       return isListed ? `${table}.${classColumn} 里没有出现过这个取值` : reasonAt(table, classColumn) ?? `${table}.${classColumn} 没有当成分类的列`;
@@ -237,7 +238,7 @@ export function coverageOf({ classes, properties }: Vocabulary, tables: ReturnTy
     if (missed.has(term.name)) return missed.get(term.name)!;
     if (belongsTo('Policy')) return '策略由人写，在 ontology/campaigns.ttl 里';
     if (belongsTo('Campaign')) return isClass ? '活动怎么分类由人定，写在 ontology/ 里，业务表里没有' : '活动的事实写在 ontology/campaigns.ttl 里，业务表里没有';
-    if (term.name === 'suitableFor') return '是口径推出来的结论，不是数据';
+    if (INFERRED.some((relation) => relation === term.name)) return '是口径推出来的结论，不是数据';
     return '没有绑定到表，也没有口径写到';
   }
   const terms = [...[...classes.values()].map((term) => ({ term, kind: 'class' as const })), ...[...properties.values()].map((term) => ({ term, kind: 'property' as const }))];

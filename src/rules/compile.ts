@@ -11,7 +11,7 @@ import { fill, type Tally } from './functions.ts';
 import { RuleProblems, type Problem, type RuleFile, type RuleSet } from './load.ts';
 import {
   AGGREGATES,
-  type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type Scalar,
+  type Aggregate, type CampaignRule, type Comparison, type Condition, type FunctionRule, type Group, type Linked, type Path, type PolicyRule, type Scalar,
 } from './schema.ts';
 import { negate, type Compared, type Node, type Records, type Tallied } from './tree.ts';
 
@@ -20,7 +20,11 @@ export type CompiledCampaign = {
   rule: CampaignRule;
   eligibility: Node;
   /** 继承到的策略，已经从排除条件取反成准入条件。 */
-  policies: { policy: Policy; admission: Node }[];
+  policies: { policy: Policy; layer: PolicyRule['layer']; waivedBy: PolicyRule['waived_by']; admission: Node }[];
+  /** 名单照哪个数从大到小排，label 是它的中文名。没有写的是空的。 */
+  order: { label: string; tally: Tallied } | null;
+  /** 不能和哪些活动在同一通里讲。有一方写着就算，所以两边都有对方。 */
+  apartFrom: string[];
 };
 export type Compiled = {
   segments: { segment: ClassTerm; definition: Node }[];
@@ -60,6 +64,8 @@ type Allowed = Pick<Constraint, 'oneOf' | 'min' | 'max'>;
 /** 按基准日折算的属性，往前往后最多推一千年。再远就算不出合法的日期，数据库会报错。 */
 const FARTHEST = { yearsSince: 1000, monthsSince: 12_000, daysSince: 365_000, daysUntil: 365_000 };
 
+const ONLY_IN_POLICY = 'value_from 只能用在策略里';
+const ONLY_WITH_CAMPAIGN = 'campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>';
 const UNDOCUMENTED = '只有活动口径能写 quote，这里没有可以核对的文档';
 
 /** 比较引文之前把连续的空白压成一个空格。 */
@@ -111,8 +117,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     };
     let value = c.value;
     if (c.value_from !== undefined) {
+      if (!scope.campaign) return fail('value_from', ONLY_IN_POLICY);
+      if (c.value_from === 'campaign') return fail('value_from', ONLY_WITH_CAMPAIGN);
       const name = c.value_from.slice('campaign.'.length);
-      if (!scope.campaign) return fail('value_from', 'value_from 只能用在策略里');
       if (properties.get(name)?.domain !== 'Campaign') return fail('value_from', `本体里活动没有 ${name} 这个属性`);
       const fact = (scope.campaign as Record<string, unknown>)[name] as Scalar | null | undefined;
       if (fact === null || fact === undefined) return fail('value_from', `活动 ${scope.campaign.name} 没有写 ${name}，这条策略对它生效，要用到`);
@@ -184,6 +191,18 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     return broken;
   }
 
+  /** 指向活动的属性，只能和正在判断的那个活动比。 */
+  function about(c: Comparison, property: PropertyTerm, path: Path, scope: Scope): Node {
+    const fail = (key: string, message: string): Node => {
+      report(scope.file, [...path, key], message);
+      return broken;
+    };
+    if (c.value_from !== 'campaign') return fail(c.value_from === undefined ? 'value' : 'value_from', `${property.name}（${property.label}）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign`);
+    if (!scope.campaign) return fail('value_from', ONLY_IN_POLICY);
+    if (c.op !== '=') return fail('op', '和正在判断的活动比，只能用 =');
+    return { kind: 'about', property, campaign: scope.campaign.name };
+  }
+
   function condition(c: Condition, path: Path, scope: Scope): Node {
     if ('all' in c || 'any' in c) return group(c, path, scope);
     if ('exists' in c || 'not_exists' in c) {
@@ -204,7 +223,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         return broken;
       }
       if (property.kind === 'data') return { kind: 'compare', property, ...compared(c, property.range!, allowedValues(property), path, scope) };
-      report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
+      if (property.range === 'Campaign') return about(c, property, path, scope);
+      if (c.value_from === 'campaign') report(scope.file, [...path, 'value_from'], ONLY_WITH_CAMPAIGN);
+      else report(scope.file, [...path, 'path'], `${property.name}（${property.label}）指向别的对象，不能和常量比`);
       return broken;
     }
     const fn = AGGREGATES.find((f) => f in c)!;
@@ -262,6 +283,17 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   const flaws = rules.functions.flatMap(flawsOf);
   if (flaws.length > 0) throw new RuleProblems(flaws);
 
+  function orderOf(f: RuleFile<CampaignRule>): CompiledCampaign['order'] {
+    const { order } = f.rule;
+    const definition = order && rules.functions.find((d) => d.rule.function === order.function)?.rule;
+    if (!definition) return null;
+    const values = (order.with ?? {}) as Record<string, number>;
+    const { fn, tally } = fill(definition.compute, values);
+    const { records, property, range } = tallied(fn, tally, ['order'], { file: f, object: classes.get(definition.on)!, nested: false, campaign: null })!;
+    if (property && (property.derived || !['xsd:integer', 'xsd:decimal'].includes(range))) report(f, ['order'], `${order.function} 算出来的不是数，不能用来排先后`);
+    return { label: definition.label.replace(/\{(\w+)\}/g, (_, param: string) => String(values[param])), tally: { fn, property, ...records } };
+  }
+
   // ---------- 本体和口径文件互相指认，一一对应 ----------
 
   function pair<T>(kind: string, field: string & keyof T, files: RuleFile<T>[], terms: { name: string; definedIn: string }[]): void {
@@ -282,6 +314,7 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
   for (const f of rules.policies) {
     const { appliesTo } = semantics.policies.find((p) => p.name === f.rule.policy) ?? {};
     if (appliesTo !== undefined && appliesTo !== f.rule.applies_to) report(f, ['applies_to'], `本体里这条策略挂在 ${appliesTo} 上`);
+    if (f.rule.waived_by !== undefined && f.rule.layer !== 'contact') report(f, ['waived_by'], '只有能联系那一层（layer: contact）的策略可以放过，适合不适合不能因为约了时间就不看');
   }
 
   // ---------- 活动口径自己的规矩 ----------
@@ -322,6 +355,9 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
 
   // ---------- 汇总 ----------
 
+  /** 讲 one 的那一通不讲 other 这一类。活动类含它的下级。 */
+  const avoids = (one: Campaign, other: Campaign) => one !== other && one.notAlongside.some((cls) => classes.get(other.class)!.ancestors.includes(cls));
+
   const compiled: Compiled = {
     functions: rules.functions.map((file) => ({
       rule: file.rule,
@@ -345,8 +381,11 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
         eligibility: group(f.rule.when, ['when'], { file: f, object, nested: false, campaign: null }),
         policies: campaign.policies.flatMap((policy) => {
           const file = rules.policies.find((p) => p.rule.policy === policy.name);
-          return file ? [{ policy, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }] : [];
+          if (!file) return [];
+          return [{ policy, layer: file.rule.layer, waivedBy: file.rule.waived_by, admission: negate(group(file.rule.unless, ['unless'], { file, object, nested: false, campaign })) }];
         }),
+        order: orderOf(f),
+        apartFrom: semantics.campaigns.filter((other) => avoids(campaign, other) || avoids(other, campaign)).map((other) => other.name),
       }];
     }),
   };

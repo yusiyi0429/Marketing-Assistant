@@ -12,4 +12,5 @@ when:
           all:
             - {path: ofProduct, is_a: WealthProduct}
       quote: "目前没有持有任何理财产品"
+order: {function: demand_deposit_total}
 source: {doc: campaign_docs/idle_cash_to_wealth.md, section: "二、目标客群"}

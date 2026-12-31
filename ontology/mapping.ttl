@@ -10,13 +10,26 @@
     rr:predicateObjectMap [ rr:predicate :birthDate ;       rr:objectMap [ rr:column "birth_date" ] ] ;
     rr:predicateObjectMap [ rr:predicate :openDate ;        rr:objectMap [ rr:column "open_date" ] ] ;
     rr:predicateObjectMap [ rr:predicate :riskLevel ;       rr:objectMap [ rr:column "risk_level" ] ] ;
-    rr:predicateObjectMap [ rr:predicate :marketingOptOut ; rr:objectMap [ rr:column "marketing_opt_out" ] ] .
+    rr:predicateObjectMap [ rr:predicate :marketingOptOut ; rr:objectMap [ rr:column "marketing_opt_out" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :assessmentDate ;  rr:objectMap [ rr:column "assessment_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :managedBy ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/manager/{manager_id}" ; rr:termType rr:IRI ] ] .
+
+<#ManagerMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "manager" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/manager/{manager_id}" ; rr:class :Manager ] ;
+    rr:predicateObjectMap [ rr:predicate :managerName ; rr:objectMap [ rr:column "manager_name" ] ] .
 
 <#ProductMap> a rr:TriplesMap ;
     rr:logicalTable [ rr:tableName "product" ] ;
     rr:subjectMap [ rr:template "https://example.org/bank-marketing/product/{product_id}" ; rr:class :Product ] ;
     rr:predicateObjectMap [ rr:predicate rdf:type ;
-        rr:objectMap [ rr:template "https://example.org/bank-marketing#{product_class}" ; rr:termType rr:IRI ] ] .
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{product_class}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :productName ;      rr:objectMap [ rr:column "product_name" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :productRiskLevel ; rr:objectMap [ rr:column "risk_level" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :termDays ;         rr:objectMap [ rr:column "term_days" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :minAmount ;        rr:objectMap [ rr:column "min_amount" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :onSale ;           rr:objectMap [ rr:column "on_sale" ] ] .
 
 <#HoldingMap> a rr:TriplesMap ;
     rr:logicalTable [ rr:tableName "holding" ] ;
@@ -33,6 +46,7 @@
     rr:subjectMap [ rr:template "https://example.org/bank-marketing/contact/{contact_id}" ; rr:class :Contact ] ;
     rr:predicateObjectMap [ rr:predicate :channel ;     rr:objectMap [ rr:column "channel" ] ] ;
     rr:predicateObjectMap [ rr:predicate :contactDate ; rr:objectMap [ rr:column "contact_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :connected ;   rr:objectMap [ rr:column "connected" ] ] ;
     rr:predicateObjectMap [ rr:predicate :contactOf ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .
 
@@ -53,7 +67,7 @@
     rr:predicateObjectMap [ rr:predicate :assetOf ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] .
 
-# 这张表只由动作写，见 actions/log_feedback.yaml
+# 除了造数时的几位黄金客户，这张表只由动作写，见 actions/log_feedback.yaml
 <#FeedbackMap> a rr:TriplesMap ;
     rr:logicalTable [ rr:tableName "feedback" ] ;
     rr:subjectMap [ rr:template "https://example.org/bank-marketing/feedback/{feedback_id}" ; rr:class :Feedback ] ;
@@ -63,7 +77,47 @@
     rr:predicateObjectMap [ rr:predicate :inCall ;       rr:objectMap [ rr:column "session_id" ] ] ;
     rr:predicateObjectMap [ rr:predicate :ruleId ;       rr:objectMap [ rr:column "rule_id" ] ] ;
     rr:predicateObjectMap [ rr:predicate :ruleVersion ;  rr:objectMap [ rr:column "rule_version" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :declineReason ; rr:objectMap [ rr:column "decline_reason" ] ] ;
     rr:predicateObjectMap [ rr:predicate :feedbackOf ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
     rr:predicateObjectMap [ rr:predicate :aboutCampaign ;
         rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .
+
+# feedback 上的视图。Ontop 看不出视图的哪一列唯一，启动时另外告诉它，见 src/engine/processes.ts
+<#AnswerMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "last_answer" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/answer/{feedback_id}" ; rr:class :Answer ] ;
+    rr:predicateObjectMap [ rr:predicate :answer ;     rr:objectMap [ rr:column "outcome" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :answerDate ; rr:objectMap [ rr:column "feedback_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :answerOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :answerAbout ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .
+
+# 这张表只由动作写，见 actions/schedule_contact.yaml
+<#AppointmentMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "appointment" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/appointment/{appointment_id}" ; rr:class :Appointment ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentDate ;   rr:objectMap [ rr:column "appointment_date" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentTime ;   rr:objectMap [ rr:column "appointment_time" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentReason ; rr:objectMap [ rr:column "reason" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentKind ;   rr:objectMap [ rr:column "kind" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :bookedIn ;          rr:objectMap [ rr:column "session_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :appointmentAbout ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing#{campaign}" ; rr:termType rr:IRI ] ] .
+
+# 这张表只由动作写，见 actions/log_inquiry.yaml
+<#InquiryMap> a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "inquiry" ] ;
+    rr:subjectMap [ rr:template "https://example.org/bank-marketing/inquiry/{inquiry_id}" ; rr:class :Inquiry ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAmount ; rr:objectMap [ rr:column "amount" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :neededInDays ;  rr:objectMap [ rr:column "needed_in" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :fluctuation ;   rr:objectMap [ rr:column "fluctuation" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAnswer ; rr:objectMap [ rr:column "answer" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiredIn ;    rr:objectMap [ rr:column "session_id" ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryOf ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/customer/{customer_id}" ; rr:termType rr:IRI ] ] ;
+    rr:predicateObjectMap [ rr:predicate :inquiryAbout ;
+        rr:objectMap [ rr:template "https://example.org/bank-marketing/product/{product_id}" ; rr:termType rr:IRI ] ] .

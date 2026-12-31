@@ -1,4 +1,4 @@
-// 坐席用的 HTTP 服务，要先 pnpm stack:up。用法：pnpm dev:api，连页面一起起是 pnpm dev
+// 客户经理用的 HTTP 服务，要先 pnpm stack:up。用法：pnpm dev:api，连页面一起起是 pnpm dev
 import { existsSync } from 'node:fs';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -17,7 +17,7 @@ const client = await connect();
 await createAppTables(client).finally(() => client.end());
 
 const pool = openPool();
-const llm = deepseek(recordCall(pool)); // 没有密钥就在这里停下，不等到第一通来电
+const llm = deepseek(recordCall(pool)); // 没有密钥就在这里停下，不等到第一次谈话
 const tools = toolbox(pool);
 const api = createApp(pool, tools, assistant(pool, tools, llm));
 const app = new Hono().use(logger());

@@ -1,11 +1,14 @@
-# 挂断时由页面提交：有活动记了采纳、婉拒或回拨，这通电话才算一次触达。助手不提议
+# 主动联系时每次都记，由页面提交：没接通的当场记，接通的在结束时记。助手不提议
 action: log_contact
-label: 登记电话触达
-description: 这通电话里介绍过活动，记一次电话触达。近 30 天打过几次，频控从这里数
-by: 坐席
+label: 登记联系
+description: 这次打电话接通没有。近 30 天接通过几次，频控从这里数；没接通的不算
+by: 客户经理
+kind: outreach
 on: Customer
+params:
+  connected: {type: connected}
 requires:
-  - {once_per: call, message: 这通来电已经登记过触达}
+  - {once_per: call, message: 这次谈话已经登记过联系}
 effects:
   - create: Contact
-    set: {contactOf: $customer, channel: phone, contactDate: $today}
+    set: {contactOf: $customer, channel: phone, contactDate: $today, connected: $connected}

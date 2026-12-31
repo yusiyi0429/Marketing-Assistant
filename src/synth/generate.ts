@@ -4,14 +4,15 @@ import type { Client } from 'pg';
 import { assertDate, firstOfMonth } from '../dates.ts';
 import { createAppTables } from '../db/client.ts';
 import { goldenCustomers, insertGolden } from './golden.ts';
-import { PRODUCTS, productIds } from './products.ts';
+import { FIRST_MANAGER, managerCount, managers } from './managers.ts';
+import { PRODUCTS } from './products.ts';
 
 export type DatasetOptions = { customers: number; seed: number; asOf: string };
 
 /** 基准日是写死的，不取系统日期：换一天，“30 天内到期”这类窗口就对不上数据了。 */
 export const DEFAULT_DATASET: DatasetOptions = { customers: 100_000, seed: 42, asOf: '2026-12-28' };
 
-export const TABLES = ['customer', 'product', 'holding', 'contact', 'txn', 'asset_monthly'] as const;
+export const TABLES = ['manager', 'customer', 'product', 'holding', 'contact', 'txn', 'asset_monthly'] as const;
 
 const sqlFile = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 
@@ -45,9 +46,7 @@ function inserts({ customers, seed, asOf }: DatasetOptions): string[] {
     ['Fund', 0.07, 1_000, 200_000, 4, false],
     ['CreditCard', 0.45, 5_000, 200_000, 3, false],
   ] as const;
-  const slotRows = slots.map(
-    ([cls, p, lo, hi, skew, matures], i) => `(${i + 1}, ARRAY[${productIds(cls)}], ${p}, ${lo}, ${hi}, ${skew}, ${matures})`,
-  );
+  const slotRows = slots.map(([cls, p, lo, hi, skew, matures], i) => `(${i + 1}, '${cls}', ${p}, ${lo}, ${hi}, ${skew}, ${matures})`);
   const holdingKey = 'c.customer_id * 100 + s.slot';
 
   const holdersOf = (cls: 'CreditCard' | 'Fund') => `(
@@ -65,30 +64,48 @@ function inserts({ customers, seed, asOf }: DatasetOptions): string[] {
   const months = [1, 2, 3, 4, 5, 6].map((ago) => `(${ago}, DATE '${firstOfMonth(asOf, -ago)}')`);
 
   return [
-    // 16 到 85 岁；开户在 15 年之内；风险等级约 3% 为空；约 8% 谢绝营销
-    `INSERT INTO customer (customer_id, birth_date, open_date, risk_level, marketing_opt_out)
-    SELECT i,
-           ${day} - 16 * 365 - ${int('i', 1, 69 * 365)},
-           ${day} - ${int('i', 2, 15 * 365)},
-           CASE WHEN ${rnd('i', 3)} >= 0.03 THEN 1 + ${int('i', 4, 5)} END,
-           ${rnd('i', 5)} < 0.08
-    FROM generate_series(1, ${customers}) i`,
+    `INSERT INTO manager (manager_id, manager_name)
+    VALUES ${managers(customers).map((m) => `('${m.id}', '${m.name}')`).join(', ')}`,
 
-    `INSERT INTO product (product_id, product_class, product_name)
-    VALUES ${PRODUCTS.map((p) => `(${p.id}, '${p.productClass}', '${p.name}')`).join(', ')}`,
+    // 16 到 85 岁；开户在 15 年之内；风险等级约 3% 为空；约 8% 谢绝营销；客户经理挨个轮着分。
+    // 测评日期：有风险等级的里约 15% 满了 12 个月，过期不超过两年，也不早于开户。
+    // 开户不满一年的不会过期，约占十五分之一，其余的多摊一点，合起来是 15%
+    `INSERT INTO customer (customer_id, birth_date, open_date, risk_level, marketing_opt_out, assessment_date, manager_id)
+    SELECT i, birth_date, open_date, risk_level, marketing_opt_out,
+           CASE WHEN risk_level IS NOT NULL THEN greatest(open_date, CASE
+             WHEN open_date <= expired AND ${rnd('i', 6)} < 0.15 * 15 / 14 THEN expired - ${int('i', 7, 730)}
+             ELSE expired + 1 + floor(${rnd('i', 7)} * (${day} - expired))::int END) END,
+           (${FIRST_MANAGER} + (i - 1) % ${managerCount(customers)})::text
+    FROM (
+      SELECT i,
+             ${day} - 16 * 365 - ${int('i', 1, 69 * 365)} AS birth_date,
+             ${day} - ${int('i', 2, 15 * 365)} AS open_date,
+             CASE WHEN ${rnd('i', 3)} >= 0.03 THEN 1 + ${int('i', 4, 5)} END AS risk_level,
+             ${rnd('i', 5)} < 0.08 AS marketing_opt_out,
+             (${day} - INTERVAL '1 year')::date AS expired
+      FROM generate_series(1, ${customers}) i) t`,
 
-    // 到期日在基准日前 30 天到后 719 天之间
+    `INSERT INTO product (product_id, product_class, product_name, risk_level, term_days, min_amount, on_sale)
+    VALUES ${PRODUCTS.map((p) => `(${p.id}, '${p.productClass}', '${p.name}', ${p.riskLevel}, ${p.termDays}, ${p.minAmount}, ${p.onSale})`).join(', ')}`,
+
+    // 到期日在基准日前 30 天到后 719 天之间。
+    // 理财和基金只从不超过客户等级的里挑。没有风险等级的客户没有做过测评，买不了，算 0 级，只有不分级的可以挑；一款都挑不到的，这一条就没有
     `INSERT INTO holding (holding_id, customer_id, product_id, amount, maturity_date)
     SELECT (c.customer_id - 1) * ${slots.length} + s.slot,
            c.customer_id,
-           s.products[1 + floor(${rnd(holdingKey, 11)} * cardinality(s.products))::int],
+           p.products[1 + floor(${rnd(holdingKey, 11)} * cardinality(p.products))::int],
            round((s.lo + power(${rnd(holdingKey, 12)}, s.skew) * (s.hi - s.lo))::numeric, 2),
            CASE WHEN s.matures THEN ${day} - 30 + ${int(holdingKey, 13, 750)} END
     FROM customer c
-    CROSS JOIN (VALUES ${slotRows.join(', ')}) AS s (slot, products, probability, lo, hi, skew, matures)
+    CROSS JOIN (VALUES ${slotRows.join(', ')}) AS s (slot, product_class, probability, lo, hi, skew, matures)
+    JOIN (
+      SELECT product_class, level, array_agg(product_id ORDER BY product_id) AS products
+      FROM product CROSS JOIN generate_series(0, 5) level
+      WHERE coalesce(risk_level, 0) <= level
+      GROUP BY product_class, level) p ON p.product_class = s.product_class AND p.level = coalesce(c.risk_level, 0)
     WHERE ${rnd(holdingKey, 10)} < s.probability`,
 
-    // 近 180 天的触达，偏向最近；电话、短信、手机银行 2:2:1
+    // 近 180 天的触达，偏向最近；电话、短信、手机银行 2:2:1。电话都算接通
     `INSERT INTO contact (contact_id, customer_id, channel, contact_date)
     SELECT (customer_id - 1) * 6 + n, customer_id, channel, contact_date
     FROM (

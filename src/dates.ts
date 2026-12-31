@@ -55,6 +55,21 @@ export function addYears(date: string, years: number): string {
   return format([year, m, m === 2 && d === 29 && !leap ? 28 : d]);
 }
 
+/** 往后加整月。那个月没有这一天的，取月底。 */
+export function addMonths(date: string, months: number): string {
+  const last = addDays(firstOfMonth(date, months + 1), -1);
+  return `${last.slice(0, 8)}${date.slice(8) < last.slice(8) ? date.slice(8) : last.slice(8)}`;
+}
+
+/** 多久，写成 26d、6m、1y。五年期的存款还有几天到期也写得下。 */
+export const SPAN = /^(?:\d{1,4}d|\d{1,3}m|\d{1,2}y)$/;
+/** 从 date 往后数这么久是哪一天。 */
+export function addSpan(date: string, span: string): string {
+  if (!SPAN.test(span)) throw new Error(`多久要写成 26d、6m、1y：${span}`);
+  const n = parseInt(span, 10);
+  return span.endsWith('d') ? addDays(date, n) : addMonths(date, span.endsWith('m') ? n : n * 12);
+}
+
 /** 从 from 到 to 过了几天，to 在前时是负数。 */
 export const daysBetween = (from: string, to: string): number => toDayNumber(parse(to)) - toDayNumber(parse(from));
 

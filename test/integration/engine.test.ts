@@ -7,9 +7,10 @@ import { stringify } from 'yaml';
 import { BUILD_DIR } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
-import { evidence, explain, recommend, suitableCampaigns } from '../../src/engine/evaluate.ts';
+import { campaignsFor, evidence, explain } from '../../src/engine/evaluate.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun, type ActiveRun } from '../../src/engine/release.ts';
+import { recommend } from '../../src/outreach/standing.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate as generateRules } from '../../src/rules/generate.ts';
 import { checkHealth } from '../../src/rules/health.ts';
@@ -18,7 +19,7 @@ import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { generate as generateData } from '../../src/synth/generate.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { select } from '../../src/sparql.ts';
-import { ORACLE } from '../oracle.ts';
+import { contactableSql, ORACLE, suitableSql } from '../oracle.ts';
 import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -26,6 +27,11 @@ const CAMPAIGNS = Object.keys(ORACLE);
 const WEALTH_CAMPAIGNS = [
   'PensionWeek', 'PensionAccountGift', 'IdleCashToWealth', 'WealthMaturityRenewal', 'AffluentWealthInvite', 'FundAutoInvest', 'FundTopUp',
 ];
+/** 两层各比各的：规则推出的关系、独立查询的文件、手写的 SQL。 */
+const LAYERS = [
+  { layer: '适合', relation: 'suitableFor', query: 'suitable.rq', sql: suitableSql },
+  { layer: '能联系', relation: 'contactableFor', query: 'match.rq', sql: contactableSql },
+] as const;
 const golden = goldenCustomers(AS_OF);
 const SIGNED = { createdBy: '经办人', reviewedBy: '复核人' };
 
@@ -56,22 +62,27 @@ async function matches(runId: number): Promise<Map<string, string[]>> {
   );
   return new Map(rows.map((r) => [r.campaign, r.customers]));
 }
-async function expected(campaign: string, asOf: string): Promise<string[]> {
-  const { eligible, allowed } = ORACLE[campaign]!;
-  const { rows } = await db.query<{ customer_id: string }>(`SELECT customer_id FROM customer c WHERE (${eligible}) AND (${allowed})`, [asOf]);
+/** 手写 SQL 圈出的人。有的活动适不适合用不到基准日，参数也要出现一次。 */
+async function expected(campaign: string, asOf: string, sql = contactableSql): Promise<string[]> {
+  const { rows } = await db.query<{ customer_id: string }>(`SELECT customer_id FROM customer c WHERE $1::date IS NOT NULL AND ${sql(campaign)}`, [asOf]);
   return rows.map((r) => r.customer_id);
 }
-const matchQuery = (directory: string, campaign: string) => readFileSync(join(directory, `${campaign}.match.rq`), 'utf8');
+const inferred = (relation: string, campaign: string) => customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :${relation} :${campaign} }`);
+const independent = (directory: string, file: string) => customersFrom(run.endpoint, readFileSync(join(directory, file), 'utf8'));
 
 describe('圈客结果', () => {
-  test.for(CAMPAIGNS)('%s：规则、独立查询、手写 SQL 圈出的人相同', async (campaign, { task }) => {
-    const byRule = (await matches(batch.runId)).get(campaign) ?? [];
-    const bySql = await expected(campaign, AS_OF);
-    task.meta.customers = bySql.length;
-    expect(bySql.length).toBeGreaterThan(0);
-    expect(batch.counts[campaign]).toBe(bySql.length);
-    expectSameCustomers(byRule, bySql, '规则');
-    expectSameCustomers(await customersFrom(run.endpoint, matchQuery(run.directory, campaign)), bySql, '独立查询');
+  test.for(CAMPAIGNS)('%s：适合的、能联系的，各自规则、独立查询、手写 SQL 圈出的人相同', async (campaign, { task }) => {
+    for (const { layer, relation, query, sql } of LAYERS) {
+      const bySql = await expected(campaign, AS_OF, sql);
+      expect(bySql.length).toBeGreaterThan(0);
+      expectSameCustomers(await inferred(relation, campaign), bySql, `${layer}，规则`);
+      expectSameCustomers(await independent(run.directory, `${campaign}.${query}`), bySql, `${layer}，独立查询`);
+    }
+    // 批量圈的是能联系的
+    const contactable = await expected(campaign, AS_OF);
+    task.meta.customers = contactable.length;
+    expect(batch.counts[campaign]).toBe(contactable.length);
+    expectSameCustomers((await matches(batch.runId)).get(campaign) ?? [], contactable, '批量');
   });
 
   test('风险等级为空的客户不出现在任何理财类活动里，别的活动里有', async () => {
@@ -91,41 +102,67 @@ describe('黄金客户', () => {
       const id = String(c.id);
       const wanted = [...c.suitable].sort();
       expect(CAMPAIGNS.filter((k) => byCampaign.get(k)!.includes(id)).sort(), `批量 ${id} ${c.note}`).toEqual(wanted);
-      expect((await suitableCampaigns(run, id)).sort(), `在线 ${id} ${c.note}`).toEqual(wanted);
+      expect((await campaignsFor(run, id, 'contactableFor')).sort(), `在线 ${id} ${c.note}`).toEqual(wanted);
     }
+  });
+
+  test('谢绝营销的客户：适合的列得出来，一个也不能联系，什么都不推', async () => {
+    const id = '900000002'; // 57 周岁，有一笔 10 天后到期的定期
+    expect((await campaignsFor(run, id, 'suitableFor')).sort()).toEqual(['PensionWeek', 'TimeDepositRenewal']);
+    expect(await campaignsFor(run, id, 'contactableFor')).toEqual([]);
+    expect(await recommend(db, id, 3, stack)).toMatchObject({ items: [], suppressed: [] });
+    expect(await explain(db, id, 'PensionWeek', stack)).toMatchObject({ suitable: true, contactable: false });
+  });
+
+  // 没过的那几条，照 golden.ts 里每位客户的说明手写。证据里说得出是哪一天、几岁
+  test.each<[string, string, string, { suitable: boolean; failed: string[] }]>([
+    ['测评刚满 12 个月', '900000015', 'PensionWeek', { suitable: false, failed: ['WealthSuitabilityPolicy.2 1 年'] }],
+    ['测评差一天满', '900000014', 'PensionWeek', { suitable: true, failed: [] }],
+    ['89 天前婉拒', '900000016', 'PensionWeek', { suitable: true, failed: ['CampaignContactPolicy.2 1 条，最近一条 89 天前答复'] }],
+    ['89 天前婉拒，别的活动不停', '900000016', 'TimeDepositRenewal', { suitable: true, failed: [] }],
+    ['先婉拒后约时间', '900000019', 'PensionWeek', { suitable: true, failed: [] }],
+    ['先婉拒后未提及', '900000020', 'PensionWeek', { suitable: true, failed: ['CampaignContactPolicy.2 1 条，最近一条 20 天前答复'] }],
+    ['17 周岁，存款', '900000023', 'TimeDepositRenewal', { suitable: true, failed: ['CampaignContactPolicy.3 17 周岁'] }],
+    ['17 周岁，理财', '900000023', 'IdleCashToWealth', { suitable: false, failed: ['WealthSuitabilityPolicy.3 17 周岁', 'CampaignContactPolicy.3 17 周岁'] }],
+  ])('新加的三条：%s', async (_what, id, campaign, { suitable, failed }) => {
+    const seen = await explain(db, id, campaign, stack);
+    expect({ suitable: seen.suitable, contactable: seen.contactable }).toEqual({ suitable, contactable: failed.length === 0 });
+    expect(seen.conditions.filter((k) => k.status !== 'met').map((k) => `${k.id} ${k.shown ?? '缺数据'}`)).toEqual(failed);
   });
 
   // 不适合的客户，恰好是这一条没过，实际值也对。照 golden.ts 里每位客户的说明手写
   const FAILED: Record<string, { ineligible: string; blocked: string }> = {
-    PensionWeek: { ineligible: 'R-12.1 50 周岁', blocked: 'WealthContactPolicy.1 1 级' },
-    PensionAccountGift: { ineligible: 'R-13.2 0 笔', blocked: 'WealthContactPolicy.2 2 次' },
-    IdleCashToWealth: { ineligible: 'R-14.1 99,999.99 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    WealthMaturityRenewal: { ineligible: 'R-15.1 0 笔', blocked: 'WealthContactPolicy.1 缺数据' },
-    AffluentWealthInvite: { ineligible: 'R-16.1 490,000 元', blocked: 'WealthContactPolicy.1 2 级' },
-    FundAutoInvest: { ineligible: 'R-17.2 1 笔', blocked: 'WealthContactPolicy.1 2 级' },
-    FundTopUp: { ineligible: 'R-18.2 1 笔，最近一笔 89 天前交易', blocked: 'WealthContactPolicy.2 2 次' },
+    PensionWeek: { ineligible: 'R-12.1 50 周岁', blocked: 'WealthSuitabilityPolicy.1 1 级' },
+    PensionAccountGift: { ineligible: 'R-13.2 0 笔', blocked: 'WealthContactPolicy.1 2 次' },
+    IdleCashToWealth: { ineligible: 'R-14.1 99,999.99 元', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    WealthMaturityRenewal: { ineligible: 'R-15.1 0 笔', blocked: 'WealthSuitabilityPolicy.2 1 年' },
+    AffluentWealthInvite: { ineligible: 'R-16.1 490,000 元', blocked: 'WealthSuitabilityPolicy.1 2 级' },
+    FundAutoInvest: { ineligible: 'R-17.2 1 笔', blocked: 'WealthSuitabilityPolicy.1 2 级' },
+    FundTopUp: { ineligible: 'R-18.2 1 笔，最近一笔 89 天前交易', blocked: 'WealthContactPolicy.1 2 次' },
     LargeCertificate: { ineligible: 'R-19.1 199,999.99 元', blocked: 'DepositContactPolicy.1 3 次' },
-    TimeDepositRenewal: { ineligible: 'R-20.1 0 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    TimeDepositRenewal: { ineligible: 'R-20.1 0 笔', blocked: 'CampaignContactPolicy.1 谢绝营销' },
     PayrollTimeDeposit: { ineligible: 'R-21.2 1 笔', blocked: 'DepositContactPolicy.1 3 次' },
-    NewCustomerDeposit: { ineligible: 'R-22.1 90 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    NewCustomerDeposit: { ineligible: 'R-22.1 90 天', blocked: 'CampaignContactPolicy.1 谢绝营销' },
     SeniorDepositCare: { ineligible: 'R-23.1 年龄 50 周岁；风险等级 2 级', blocked: 'DepositContactPolicy.1 3 次' },
-    FirstCardOffer: { ineligible: 'R-24.1 1 笔', blocked: 'CardContactPolicy.2 61 周岁' },
-    CardInstallment: { ineligible: 'R-25.2 3,000 元', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    CardReactivation: { ineligible: 'R-26.2 1 笔', blocked: 'CardContactPolicy.3 2 次' },
-    PlatinumUpgrade: { ineligible: 'R-27.2 100,000 元', blocked: 'CardContactPolicy.2 61 周岁' },
-    FrequentSpenderCashback: { ineligible: 'R-28.1 4 笔', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    PayrollBenefits: { ineligible: 'R-29.2 364 天', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    WealthCheckup: { ineligible: 'R-30.2 1 次', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
-    DormantWakeup: { ineligible: 'R-31.2 1 笔，最近一笔 179 天前交易', blocked: 'MarketingOptOutPolicy.1 谢绝营销' },
+    FirstCardOffer: { ineligible: 'R-24.1 1 笔', blocked: 'CardSuitabilityPolicy.2 61 周岁' },
+    CardInstallment: { ineligible: 'R-25.2 3,000 元', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    CardReactivation: { ineligible: 'R-26.2 1 笔', blocked: 'CardContactPolicy.1 2 次' },
+    PlatinumUpgrade: { ineligible: 'R-27.2 100,000 元', blocked: 'CardSuitabilityPolicy.2 61 周岁' },
+    FrequentSpenderCashback: { ineligible: 'R-28.1 4 笔', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    PayrollBenefits: { ineligible: 'R-29.2 364 天', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    WealthCheckup: { ineligible: 'R-30.2 1 次', blocked: 'CampaignContactPolicy.1 谢绝营销' },
+    DormantWakeup: { ineligible: 'R-31.2 1 笔，最近一笔 179 天前交易', blocked: 'CampaignContactPolicy.1 谢绝营销' },
   };
-  test.each(CAMPAIGNS)('%s：适合的逐条满足；不适合的指得出是哪一条没过', async (campaign) => {
+  test.each(CAMPAIGNS)('%s：能联系的逐条满足；其余的指得出是哪一条没过，是不适合还是不能联系', async (campaign) => {
     for (const c of golden.filter((g) => g.focus?.campaign === campaign)) {
-      const { suitable, conditions } = await explain(db, String(c.id), campaign, stack);
+      const { suitable, contactable, conditions } = await explain(db, String(c.id), campaign, stack);
       const { outcome } = c.focus!;
       const failed = conditions.filter((k) => k.status !== 'met');
-      expect(suitable, c.note).toBe(outcome === 'suitable');
-      expect(failed.map((k) => `${k.id} ${k.shown ?? '缺数据'}`), c.note).toEqual(outcome === 'suitable' ? [] : [FAILED[campaign]![outcome]]);
-      expect(failed.map((k) => k.layer), c.note).toEqual(outcome === 'suitable' ? [] : [outcome === 'blocked' ? 'policy' : 'eligibility']);
+      const wanted = outcome === 'suitable' ? [] : [FAILED[campaign]![outcome]];
+      expect(failed.map((k) => `${k.id} ${k.shown ?? '缺数据'}`), c.note).toEqual(wanted);
+      const layers = wanted.map((w) => (outcome === 'ineligible' ? 'eligibility' : w.includes('Suitability') ? 'policy' : 'contact'));
+      expect(failed.map((k) => k.layer), c.note).toEqual(layers);
+      expect({ suitable, contactable }, c.note).toEqual({ suitable: layers.every((l) => l === 'contact'), contactable: outcome === 'suitable' });
     }
   });
 });
@@ -139,19 +176,30 @@ describe('一致性', () => {
        LEFT JOIN app.match m USING (customer_id) WHERE m.run_id = $1 OR m.run_id IS NULL GROUP BY 1`, [batch.runId],
     );
     expect(rows).toHaveLength(1000);
-    const online = await inParallel(rows, async (r) => (await suitableCampaigns(run, r.customer_id)).sort());
+    const online = await inParallel(rows, async (r) => (await campaignsFor(run, r.customer_id, 'contactableFor')).sort());
     expect(online).toEqual(rows.map((r) => r.campaigns.sort()));
   });
 
-  test('证据逐条全部满足，当且仅当规则判定适合', async () => {
+  test('抽 1,000 位客户，在线评估说适合的，和手写 SQL 相同', async () => {
+    const { rows } = await db.query<{ customer_id: string; campaigns: string[] }>(
+      `SELECT customer_id, array_remove(ARRAY[${CAMPAIGNS.map((k) => `CASE WHEN ${suitableSql(k)} THEN '${k}' END`).join(', ')}], NULL) AS campaigns
+       FROM (SELECT * FROM customer ORDER BY hashint8extended(customer_id, 1) LIMIT 1000) c`, [AS_OF],
+    );
+    const online = await inParallel(rows, async (r) => (await campaignsFor(run, r.customer_id, 'suitableFor')).sort());
+    expect(online).toEqual(rows.map((r) => r.campaigns.sort()));
+  });
+
+  test('证据里适合的、能联系的，和规则判定的一样', async () => {
     const byCampaign = await matches(batch.runId);
+    const suitable = new Map(await inParallel(CAMPAIGNS, async (k) => [k, new Set(await inferred('suitableFor', k))] as const));
     const { rows } = await db.query<{ customer_id: string }>('SELECT customer_id FROM customer ORDER BY hashint8extended(customer_id, 2) LIMIT 40');
     const pairs = CAMPAIGNS.flatMap((campaign) => {
       const ids = new Set([...golden.map((c) => String(c.id)), ...rows.map((r) => r.customer_id), ...byCampaign.get(campaign)!.slice(0, 40)]);
       return [...ids].map((id) => ({ id, campaign }));
     });
-    const suitable = await inParallel(pairs, async ({ id, campaign }) => (await evidence(run, id, campaign)).suitable);
-    const wrong = pairs.filter(({ id, campaign }, i) => suitable[i] !== byCampaign.get(campaign)!.includes(id));
+    const judged = await inParallel(pairs, ({ id, campaign }) => evidence(run, id, campaign));
+    const wrong = pairs.filter(({ id, campaign }, i) =>
+      judged[i]!.suitable !== suitable.get(campaign)!.has(id) || judged[i]!.contactable !== byCampaign.get(campaign)!.includes(id));
     expect(wrong).toEqual([]);
   });
 });
@@ -160,25 +208,29 @@ test('一条查询在数据库里报错，后面的查询不受牵连', async ()
   // 折不出合法日期的门槛，生成前的检查会拦住，这里绕过去
   const bad = 'SELECT ?c WHERE { ?c a :Customer ; :birthDate ?b . FILTER(?b <= "-7971-12-28"^^xsd:date) }';
   await expect(select(run.endpoint, bad)).rejects.toThrow('HTTP 500');
-  for (let i = 0; i < 60; i++) expect(await suitableCampaigns(run, '900000111')).toHaveLength(3);
+  for (let i = 0; i < 60; i++) expect(await campaignsFor(run, '900000111', 'contactableFor')).toHaveLength(3);
 });
 
 describe('推荐', () => {
   test('按优先级排，同一个互斥组只留一个，每个都带证据', async () => {
     const { asOf, release, items, suppressed } = await recommend(db, '900000111', 3, stack);
     expect({ asOf, release }).toEqual({ asOf: AS_OF, release: releaseId });
-    expect(items.map((i) => [i.rank, i.campaign, i.suitable])).toEqual([[1, 'PensionWeek', true], [2, 'SeniorDepositCare', true]]);
+    expect(items.map((i) => [i.rank, i.campaign, i.contactable])).toEqual([[1, 'PensionWeek', true]]);
     expect(items[0]!.conditions[1]).toEqual({
       id: 'R-12.2', layer: 'eligibility', text: '属于临期定存客户（持有 0 至 30 天内到期的定期存款）', status: 'met',
       shown: '1 笔，最近一笔 10 天后到期', source: 'campaign_docs/pension_week.md 二、目标客群',
     });
-    expect(suppressed).toEqual([{ campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: 'PensionWeek' }]);
+    expect(suppressed).toEqual([
+      { campaign: 'TimeDepositRenewal', label: '定期到期续存礼', reason: 'exclusive_group', by: 'PensionWeek' },
+      { campaign: 'SeniorDepositCare', label: '长辈存款关怀', reason: 'not_alongside', by: 'PensionWeek' },
+    ]);
+    expect((await recommend(db, '900000121', 3, stack)).items.map((i) => [i.rank, i.campaign])).toEqual([[1, 'PensionAccountGift'], [2, 'PayrollTimeDeposit'], [3, 'FirstCardOffer']]);
   });
 
   test('只取一个时，其余的说明是名额满了', async () => {
-    const { items, suppressed } = await recommend(db, '900000111', 1, stack);
-    expect(items.map((i) => i.campaign)).toEqual(['PensionWeek']);
-    expect(suppressed.map((s) => [s.campaign, s.reason])).toEqual([['TimeDepositRenewal', 'exclusive_group'], ['SeniorDepositCare', 'top_n']]);
+    const { items, suppressed } = await recommend(db, '900000121', 1, stack);
+    expect(items.map((i) => i.campaign)).toEqual(['PensionAccountGift']);
+    expect(suppressed.map((s) => [s.campaign, s.reason])).toEqual([['PayrollTimeDeposit', 'top_n'], ['FirstCardOffer', 'top_n']]);
   });
 
   test('没有这位客户时什么都不推；客户号不是数字、活动不存在时报错', async () => {
@@ -244,9 +296,15 @@ describe('发布和切换', () => {
 
   test('口径里直接写着汇总的，不给发布', async () => {
     const files = await savedFiles();
-    replace(files, 'rules/policies/deposit_campaign.yaml', '{function: phone_contacts, with: {days: 30}, op: ">=", value: 3}',
-      'count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: daysSinceContact, op: "<", value: 30}]}, op: ">=", value: 3}');
-    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('汇总要引用函数，写成 {function: phone_contacts, with: {days: 30}, op: ">=", value: 3}');
+    replace(files, 'rules/policies/deposit_campaign.yaml', '{function: connected_calls, with: {days: 30}, op: ">=", value: 3}',
+      'count: {link: hasContact, where: {all: [{path: channel, op: "=", value: phone}, {path: connected, op: "=", value: true}, {path: daysSinceContact, op: "<", value: 30}]}, op: ">=", value: 3}');
+    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('汇总要引用函数，写成 {function: connected_calls, with: {days: 30}, op: ">=", value: 3}');
+  });
+
+  test('策略没有写明属于哪一层的，不给发布', async () => {
+    const files = await savedFiles();
+    replace(files, 'rules/policies/deposit_campaign.yaml', 'layer: contact\n', '');
+    await expect(createRelease(db, SIGNED, stack, files)).rejects.toThrow('rules/policies/deposit_campaign.yaml:1  layer  策略要写明属于哪一层');
   });
 
   test('同一个发布和基准日再跑一次，校验和相同，运行记录只有一条', async () => {
@@ -293,12 +351,45 @@ describe('发布和切换', () => {
   test('以前的发布没有函数，汇总直接写在口径里：照样切得过去，圈出的人相同', async () => {
     const older = await saveRelease('older', (files) => {
       const { campaigns, segments, policies } = parseRules(files);
-      for (const { file, rule } of [...campaigns, ...segments, ...policies]) files[file] = stringify(rule);
+      for (const { file, rule } of [...campaigns, ...segments, ...policies]) files[file] = stringify({ ...rule, order: undefined }); // 也没有名单的排法
       for (const path of Object.keys(files)) if (path.startsWith('functions/')) delete files[path];
       expect(files['rules/policies/wealth_campaign.yaml']).toContain('link: hasContact');
     });
     await activate(db, older, AS_OF, stack);
     expect(await runBatch(db, stack)).toMatchObject({ counts: batch.counts, checksum: batch.checksum });
+  });
+
+  test('以前的发布策略没有分层，本体里也没有能联系：照样切得过去，圈出的人相同，适合就是能联系', async () => {
+    const older = await saveRelease('unlayered', (files) => {
+      const { policies } = parseRules(files);
+      const { WealthContactPolicy: wealth, CardContactPolicy: card, ...others } = Object.fromEntries(policies.map((p) => [p.rule.policy, p]));
+      // 适合的那条并进频控的那条，写在前面，就是拆开之前的样子
+      for (const [into, from] of [[wealth!, others.WealthSuitabilityPolicy!], [card!, others.CardSuitabilityPolicy!]] as const) {
+        into.rule.unless = { any: [...(from.rule.unless as { any: [] }).any, ...(into.rule.unless as { any: [] }).any] };
+        delete files[from.file];
+      }
+      for (const { file, rule: { layer: _, waived_by: __, ...rule } } of [wealth!, card!, others.DepositContactPolicy!, others.CampaignContactPolicy!]) files[file] = stringify(rule);
+      for (const [path, block] of [['ontology/campaigns.ttl', /^:(Wealth|Card)SuitabilityPolicy [^]*?" \.\n/gm], ['ontology/bank.ttl', /^:contactableFor [^]*?@zh \.\n/gm]] as const) {
+        expect(files[path]).toMatch(block);
+        files[path] = files[path]!.replace(block, '');
+      }
+    });
+    await activate(db, older, AS_OF, stack);
+    expect(await runBatch(db, stack)).toMatchObject({ counts: batch.counts, checksum: batch.checksum });
+
+    const then = await activeRun(db, stack);
+    expect(new Set(then.campaigns.flatMap((c) => c.conditions.map((k) => k.layer)))).toEqual(new Set(['eligibility', 'policy']));
+    const { conditions } = then.campaigns.find((c) => c.campaign === 'PensionWeek')!;
+    expect(conditions.map((k) => `${k.id} ${k.text}`).slice(2)).toEqual([
+      'CampaignContactPolicy.1 未谢绝营销', 'CampaignContactPolicy.2 近 90 天内没有对这个活动的采纳或婉拒', 'CampaignContactPolicy.3 年龄不低于 18 周岁',
+      'WealthContactPolicy.1 风险等级不低于 2 级', 'WealthContactPolicy.2 距测评年数低于 1 年', 'WealthContactPolicy.3 年龄不低于 18 周岁', 'WealthContactPolicy.4 近 30 天内接通的电话触达少于 2 次',
+    ]);
+    for (const id of ['900000002', '900000111']) {
+      const [suitable, contactable] = await Promise.all((['suitableFor', 'contactableFor'] as const).map(async (relation) => (await campaignsFor(then, id, relation)).sort()));
+      expect(suitable).toEqual(contactable);
+      expect(suitable).toEqual(id === '900000002' ? [] : ['PensionWeek', 'SeniorDepositCare', 'TimeDepositRenewal']);
+    }
+    expect(await explain(db, '900000002', 'PensionWeek', stack)).toMatchObject({ suitable: false, contactable: false });
   });
 
   test('换成改过的发布，口径和活动事实一起变；换回原来的，结果和最初相同', async () => {
@@ -329,12 +420,12 @@ describe('别的基准日', () => {
     mkdirSync(directory, { recursive: true });
     for (const [name, content] of Object.entries(files)) writeFileSync(join(directory, name), content);
 
-    for (const campaign of CAMPAIGNS) {
-      expectSameCustomers(await customersFrom(run.endpoint, matchQuery(directory, campaign)), await expected(campaign, asOf), campaign);
+    for (const campaign of CAMPAIGNS) for (const { layer, query, sql } of LAYERS) {
+      expectSameCustomers(await independent(directory, `${campaign}.${query}`), await expected(campaign, asOf, sql), `${campaign} ${layer}`);
     }
     const always: ActiveRun = { ...run, asOf, directory, campaigns: campaigns.map((c) => ({ ...c, inEffect: true })) };
     const pairs = goldenCustomers(asOf).flatMap((c) => CAMPAIGNS.map((campaign) => ({ c, campaign })));
-    const suitable = await inParallel(pairs, async ({ c, campaign }) => (await evidence(always, String(c.id), campaign)).suitable);
-    expect(pairs.filter(({ c, campaign }, i) => suitable[i] !== c.suitable.includes(campaign)).map(({ c, campaign }) => `${c.id} ${campaign} ${c.note}`)).toEqual([]);
+    const contactable = await inParallel(pairs, async ({ c, campaign }) => (await evidence(always, String(c.id), campaign)).contactable);
+    expect(pairs.filter(({ c, campaign }, i) => contactable[i] !== c.suitable.includes(campaign)).map(({ c, campaign }) => `${c.id} ${campaign} ${c.note}`)).toEqual([]);
   });
 });

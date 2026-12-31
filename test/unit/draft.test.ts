@@ -36,6 +36,8 @@ const GOOD = changed(() => {});
 describe('提示词', () => {
   const prompt = systemPrompt(semantics, rules);
 
+  test('整份提示词和存着的一样：本体里加的东西没有混进来。确实要改的，用 vitest -u 更新，再重跑起草回归', () => expect(prompt).toMatchFileSnapshot('../fixtures/draft-prompt.md'));
+
   test.each(EXAMPLES)('示例 %s 的输出就是已经发布的口径和活动事实', (name) => {
     const { problems, checked } = checkDraft(JSON.stringify(exampleOf(name)), docOf(name), base);
     expect(problems).toEqual([]);
@@ -49,7 +51,7 @@ describe('提示词', () => {
     const used = Object.values(sources).flatMap((text) => [...text.matchAll(/\b(?:path|link|is_a|class): (\w+)/g)].map((m) => m[1]!));
     for (const name of new Set([...used, ...semantics.campaigns.map((c) => c.class)])) expect(prompt).toContain(`- ${name} `);
     // 模型不知道有函数：策略和客群里的汇总照展开的写，它写的由程序换成引用
-    expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
+    expect(prompt).toContain('{"count":{"link":"hasContact","where":{"all":[{"path":"channel","op":"=","value":"phone"},{"path":"connected","op":"=","value":true},{"path":"daysSinceContact","op":"<","value":30}]},"op":">=","value":2}}');
     for (const { rule } of rules.functions) expect(prompt).not.toContain(rule.function);
   });
 
@@ -107,7 +109,7 @@ describe('检查', () => {
     const { checked } = checkDraft(changed((d) => { d.campaign.name = 'PensionDay'; }), NEW_DOC, base);
     expect(checked!.rule).toMatchObject({ rule: 'R-32', campaign: 'PensionDay', version: 1, source: { doc: NEW_DOC.path } });
     expect(checked!.facts).toMatchObject({ priority: null, exclusiveGroup: null, definedIn: 'rules/campaigns/pension_day.yaml' });
-    expect(Object.keys(checked!.files).sort()).toEqual(['PensionDay.evidence.rq', 'PensionDay.match.rq', 'campaign.ttl', 'pension_day.yaml']);
+    expect(Object.keys(checked!.files).sort()).toEqual(['PensionDay.evidence.rq', 'PensionDay.match.rq', 'PensionDay.suitable.rq', 'campaign.ttl', 'pension_day.yaml']);
     for (const taken of ['PensionWeek', 'WealthContactPolicy', 'Customer']) {
       expect(checkDraft(changed((d) => { d.campaign.name = taken; }), NEW_DOC, base).problems).toEqual([`campaign.name  本体里已经有 ${taken} 这个名字，换一个`]);
     }
