@@ -92,11 +92,9 @@ describe('value_from', () => {
       ...['LargeCertificate', 'NewCustomerDeposit', 'PayrollTimeDeposit', 'SeniorDepositCare', 'TimeDepositRenewal']
         .map((c) => `8 unless.any[0].value_from 活动 ${c} 没有写 minRiskLevel，这条策略对它生效，要用到`)],
     ['campaign 前后多了字', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaigns}', '13 unless.any[1].exists.where.all[0].value_from 要写成 campaign 或者 campaign.<属性>'],
-    ['和活动比，不能取反', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: "!=", value_from: campaign}', '13 unless.any[1].exists.where.all[0].op 和正在判断的活动比，只能用 ='],
-    ['指向活动的属性写了常量', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: PensionWeek}',
-      '13 unless.any[1].exists.where.all[0].value answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+    ['和活动比，不能取反', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: "!=", value_from: campaign}', '13 unless.any[1].exists.where.all[0].op 和活动比，只能用 ='],
     ['指向活动的属性和活动的事实比', CAMPAIGN_POLICY, 'value_from: campaign}', 'value_from: campaign.quota}',
-      '13 unless.any[1].exists.where.all[0].value_from answerAbout（答复的活动）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign'],
+      '13 unless.any[1].exists.where.all[0].value_from answerAbout（答复的活动）指向活动。和正在判断的那个活动比，写成 value_from: campaign；和指定的活动比，写成 value: <活动的英文名>'],
     ['不指向活动的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{path: age, op: "=", value_from: campaign}',
       '16 unless.any[2].value_from campaign 是正在判断的那个活动，只能和指向活动的属性比。要用它的一项事实，写成 campaign.<属性>'],
     ['指向产品的属性和活动比', CAMPAIGN_POLICY, '{path: age, op: "<", value: 18}', '{exists: {link: holds, where: {all: [{path: ofProduct, op: "=", value_from: campaign}]}}}',
@@ -104,6 +102,48 @@ describe('value_from', () => {
     ['活动口径里不能和活动比', INSTALLMENT, '    - {function: card_spend_total', '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value_from: campaign}]}}, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}\n    - {function: card_spend_total',
       '14 when.all[1].exists.where.all[0].value_from value_from 只能用在策略里'],
   ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+});
+
+/** 分期活动多写一条：答复过另一个活动。 */
+const ANSWERED = '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: LargeCertificate}]}}, quote: "最近 30 天的信用卡消费合计达到 5,000 元"}\n';
+const asked: Record<string, string> = { ...rules, [INSTALLMENT]: rules[INSTALLMENT]!.replace('    - {function: card_spend_total', (line) => ANSWERED + line) };
+
+describe('指向活动的属性和指定的活动比', () => {
+  test.each<Case>([
+    ['不是活动', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: PensionMonth}', '13 unless.any[1].exists.where.all[0].value 本体里没有活动 PensionMonth'],
+    ['写了中文名', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: 养老理财体验周}', '13 unless.any[1].exists.where.all[0].value 本体里没有活动 养老理财体验周'],
+    ['写了活动类', CAMPAIGN_POLICY, 'value_from: campaign}', 'value: WealthCampaign}', '13 unless.any[1].exists.where.all[0].value 本体里没有活动 WealthCampaign'],
+    ['不能取反', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: "!=", value: PensionWeek}', '13 unless.any[1].exists.where.all[0].op 和活动比，只能用 ='],
+    ['不能写几个', CAMPAIGN_POLICY, 'op: "=", value_from: campaign}', 'op: in, value: [PensionWeek, LargeCertificate]}', '13 unless.any[1].exists.where.all[0].op 和活动比，只能用 ='],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+
+  test('活动口径、客群、策略里都能写', () => {
+    const answered = '{exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: PensionWeek}]}}}';
+    expect(problemsOf(asked, '')).toEqual([]);
+    for (const file of [PAYROLL, CAMPAIGN_POLICY]) expect(problemsOf({ ...rules, [file]: rules[file]!.replace(/^ {4}- /m, (dash) => `${dash}${answered}\n${dash}`) }, file), file).toEqual([]);
+  });
+
+  test('指定的活动从本体里删了，说得出是哪一条在用它', () => {
+    const { [LARGE]: _, ...rest } = asked;
+    const without = { ...semantics, campaigns: semantics.campaigns.filter((c) => c.name !== 'LargeCertificate') };
+    expect(() => compileRules(parseRules(rest), without)).toThrow(`${INSTALLMENT}:14  when.all[1].exists.where.all[0].value  本体里没有活动 LargeCertificate`);
+  });
+});
+
+describe('不属于某客群', () => {
+  test.each<Case>([
+    ['没有这个客群', PENSION, 'is_a: NearMaturityTimeDepositCustomer', 'is_not_a: NearMaturity', '9 when.all[1].is_not_a 本体里没有类 NearMaturity'],
+    ['不是具名客群', PENSION, 'is_a: NearMaturityTimeDepositCustomer', 'is_not_a: Customer', '9 when.all[1].is_not_a Customer（客户）不是具名客群。限定产品要写 {path: ofProduct, is_a: …}'],
+    ['写在 where 里', INSTALLMENT, '{path: ofProduct, is_a: CreditCard}', '{is_not_a: PayrollCustomer}', '12 when.all[0].exists.where.all[0].is_not_a 客群只能用在客户这一层，不能放进 where'],
+    ['和 path 写在一起', INSTALLMENT, '{path: ofProduct, is_a: CreditCard}', '{path: ofProduct, is_not_a: CreditCard}', '12 when.all[0].exists.where.all[0] 出现未知的键(key): "path"'],
+  ])('%s', (_what, file, from, to, ...problems) => check(file, from, to, problems));
+
+  test('活动口径、客群、策略里都能写', () => {
+    expect(problemsOf({ ...rules, [PENSION]: rules[PENSION]!.replace('is_a: Near', 'is_not_a: Near') }, PENSION)).toEqual([]);
+    for (const file of ['rules/segments/affluent.yaml', CAMPAIGN_POLICY]) {
+      expect(problemsOf({ ...rules, [file]: rules[file]!.replace(/^ {4}- /m, (dash) => `${dash}{is_not_a: PayrollCustomer}\n${dash}`) }, file), file).toEqual([]);
+    }
+  });
 });
 
 describe('名单的排法、约好了可以放过的策略', () => {
@@ -157,15 +197,15 @@ describe('和本体、活动文档互相对照', () => {
   });
 });
 
-test('客群互相引用成环', () => {
+test.each(['is_a', 'is_not_a'])('客群互相引用成环，写 %s 的也算', (key) => {
   // 让代发客户引用临期定存客户，临期定存客户又引用代发客户
   const files = {
     ...rules,
-    [PAYROLL]: rules[PAYROLL]!.replace('  all:\n', '  all:\n    - {is_a: NearMaturityTimeDepositCustomer}\n'),
+    [PAYROLL]: rules[PAYROLL]!.replace('  all:\n', `  all:\n    - {${key}: NearMaturityTimeDepositCustomer}\n`),
     'rules/segments/near_maturity_time_deposit.yaml': rules['rules/segments/near_maturity_time_deposit.yaml']!.replace('  all:\n', '  all:\n    - {is_a: PayrollCustomer}\n'),
   };
   expect(problemsOf(files, '')).toEqual([
-    'rules/segments/payroll.yaml 6 when.all[0].is_a 客群引用成环：NearMaturityTimeDepositCustomer → PayrollCustomer → NearMaturityTimeDepositCustomer',
+    `rules/segments/payroll.yaml 6 when.all[0].${key} 客群引用成环：NearMaturityTimeDepositCustomer → PayrollCustomer → NearMaturityTimeDepositCustomer`,
   ]);
 });
 

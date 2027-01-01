@@ -78,9 +78,25 @@ compute:
 `,
 };
 
+/** 现有的客群没有写“不属于”，也没有指定过活动。 */
+const UNASKED = 'rules/segments/unasked.yaml';
+const UNASKED_CLASS = `
+:UnaskedCustomer a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "还没有答复体验周的客户"@zh ;
+    :definedIn "${UNASKED}" .
+`;
+const UNASKED_RULE = `segment: UnaskedCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - {is_not_a: PayrollCustomer}
+    - not_exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: PensionWeek}, {path: answer, op: in, value: [accepted, declined]}]}}
+`;
+
 beforeAll(async () => {
   ({ db, drop } = await temporaryDatabase('platform_test', { customers: 3_000, seed: 11, asOf: AS_OF }));
-  const files = { ...readTree('ontology', 'rules', 'functions', 'actions'), ...EXTRA };
+  const files: Record<string, string> = { ...readTree('ontology', 'rules', 'functions', 'actions'), ...EXTRA, [UNASKED]: UNASKED_RULE };
+  files['ontology/bank.ttl'] += UNASKED_CLASS;
   releaseId = (await createRelease(db, { createdBy: '经办人', reviewedBy: '复核人' }, stack, files)).id;
   await activate(db, releaseId, AS_OF, stack);
   before = await contentsOf(db);
@@ -120,6 +136,8 @@ const connected = (days: number) => contacts('count(*)', `t.channel = 'phone' AN
 const demand = holdings('coalesce(sum(h.amount), 0)', "p.product_class = 'DemandDeposit'");
 const lastContact = contacts(`min(${D} - t.contact_date)`, "t.channel IN ('phone', 'sms')");
 const latestMaturity = holdings(`max(h.maturity_date) - ${D}`, "h.maturity_date >= DATE '2027-01-01'");
+const inPayroll = `EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`;
+const inUnasked = `(NOT ${inPayroll} AND coalesce((SELECT f.outcome FROM feedback f WHERE f.customer_id = c.customer_id AND f.campaign = 'PensionWeek' AND f.outcome <> 'not_mentioned' ORDER BY f.feedback_id DESC LIMIT 1), '') NOT IN ('accepted', 'declined'))`;
 const dueOrLarge = (days: number) => holdings('count(*)', `(h.maturity_date BETWEEN ${D} AND ${D} + ${days} OR h.amount >= 100000)`);
 
 /** 同时试几位。一位要并着查两三次，再多，和别的集成测试加起来，数据库的 100 个连接就不够了。 */
@@ -164,12 +182,13 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
     InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
     Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 6,
     NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
-    PayrollCustomer: await counted(`customer c WHERE EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`),
+    PayrollCustomer: await counted(`customer c WHERE ${inPayroll}`),
     AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),
+    UnaskedCustomer: await counted(`customer c WHERE ${inUnasked}`),
     ...Object.fromEntries([...NAMED_ONLY.products, ...NAMED_ONLY.others].map((name) => [name, 0])),
   };
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
-  for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
+  for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer', 'UnaskedCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
   expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'platinum_card_count', 'recent_calls']);
 });
 
@@ -243,9 +262,8 @@ describe('门槛扫描', () => {
     const swept = (on: typeof run) => sweepOf(on, { ...compiled, campaigns: [{ ...dormant, eligibility, rule: { ...dormant.rule, when: { all: [{ path: 'age', op: '>', value: 0 }] } } }] }, affluent!, gateOf(affluent!.definition, semantics.vocabulary.enumValues)!);
     const { points } = await swept(run);
     const { suitability, contact } = ORACLE.DormantWakeup!;
-    const isPayroll = `EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`;
     for (const gate of [200_000, 500_000, 1_000_000]) {
-      const expected = await headcount(`(NOT coalesce(${assets(3)} >= ${gate}, false) OR ${isPayroll}) AND (${suitability}) AND (${contact})`);
+      const expected = await headcount(`(NOT coalesce(${assets(3)} >= ${gate}, false) OR ${inPayroll}) AND (${suitability}) AND (${contact})`);
       expect(points.find((p) => p.value === gate)!.contactable, String(gate)).toEqual([expected]);
     }
     const ended = await swept({ ...run, campaigns: run.campaigns.map((c) => ({ ...c, inEffect: false })) });
@@ -339,12 +357,11 @@ describe('试一位客户', () => {
   }, 120_000);
 
   test('在不在一个客群里，和手写 SQL 相同，逐条件的证据也对得上', async () => {
-    const PAYROLL = `EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`;
-    const { rows } = await db.query<{ id: string; payroll: boolean; affluent: boolean }>(`SELECT c.customer_id AS id, ${PAYROLL} AS payroll, coalesce(${assets(3)} >= 500000, false) AS affluent
+    const { rows } = await db.query<{ id: string; payroll: boolean; affluent: boolean; unasked: boolean }>(`SELECT c.customer_id AS id, ${inPayroll} AS payroll, coalesce(${assets(3)} >= 500000, false) AS affluent, ${inUnasked} AS unasked
       FROM customer c WHERE customer_id >= 900000000 OR customer_id % 40 = 0`);
-    for (const segment of ['payroll', 'affluent'] as const) expect(new Set(rows.map((r) => r[segment])).size, segment).toBe(2); // 在和不在的都有
-    await inParallel(rows, async ({ id, payroll, affluent }) => {
-      for (const [name, isIn] of [['PayrollCustomer', payroll], ['AffluentCustomer', affluent]] as const) {
+    for (const segment of ['payroll', 'affluent', 'unasked'] as const) expect(new Set(rows.map((r) => r[segment])).size, segment).toBe(2); // 在和不在的都有
+    await inParallel(rows, async ({ id, payroll, affluent, unasked }) => {
+      for (const [name, isIn] of [['PayrollCustomer', payroll], ['AffluentCustomer', affluent], ['UnaskedCustomer', unasked]] as const) {
         const { body } = await tryOn(`segments/${name}`, id);
         expect(body, `${id} ${name}`).toMatchObject({ kind: 'member', isMember: isIn });
         if (body.kind === 'member' && name === 'PayrollCustomer') expect(body.conditions[0]!.records.some((r) => r.counted), id).toBe(isIn);
@@ -366,6 +383,13 @@ describe('试一位客户', () => {
     expect((await tryOn('functions/demand_deposit_total', caller)).body).toEqual({
       kind: 'value', value: '0 元', records: [{ counted: false, cells: [{ text: '整存整取', met: false }, { text: '50,000 元', met: true }] }],
     });
+    // 答复说的是哪个活动，写活动的名称
+    const [{ id: refuser }] = (await db.query<{ id: string }>("SELECT min(customer_id) AS id FROM feedback WHERE campaign = 'PensionWeek' AND outcome = 'declined'")).rows as [{ id: string }];
+    const refused = (await tryOn('segments/UnaskedCustomer', refuser)).body;
+    expect(refused).toMatchObject({ kind: 'member', isMember: false, conditions: [
+      { text: '不属于代发工资客户（近 60 天内有代发工资入账）' },
+      { text: '没有对养老理财体验周的采纳或婉拒', status: 'not_met', records: [{ counted: true, cells: [{ text: '养老理财体验周', met: true }, { text: '婉拒', met: true }] }] },
+    ] });
     // 隔着产品看的，写产品名称
     const [{ id: holder }] = (await db.query<{ id: string }>("SELECT min(customer_id) AS id FROM holding JOIN product USING (product_id) WHERE product_name = '信用卡白金卡'")).rows as [{ id: string }];
     const cards = (await tryOn('functions/platinum_card_count', holder)).body;
@@ -455,10 +479,10 @@ describe('抽候选，和手写的本体比', () => {
       { params: { days_since_txn: days }, customers: await counted(`${spent('count(*)', days)} > 0`) }))));
   });
 
-  test('没有口径用到的四个函数，漏抽，写明原因', () => {
+  test('没有口径用到的四个函数、一个客群，漏抽，写明原因', () => {
     const { scores } = extraction.rules;
-    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 3], ['function', 7, 11]]);
-    expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual(['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到']));
+    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 4], ['function', 7, 11]]);
+    expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual([['UnaskedCustomer', '没有活动用到'], ...['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到'])]);
   });
 
   test('再抽一遍，写出来的两份文件逐字节相同', async () => {

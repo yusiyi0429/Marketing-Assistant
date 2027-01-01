@@ -80,7 +80,11 @@ export function renderer(asOf: string, among = '') {
       case 'class': return `${value(subject, node.property)} . ${variable(subject, node.property)} a :${node.class.name} .`;
       case 'about': return `${subject} :${node.property.name} :${node.campaign} .`;
       case 'member': return node.negated ? `FILTER NOT EXISTS { ${subject} a :${node.segment.name} }` : `${subject} a :${node.segment.name} .`;
-      case 'exists': return `FILTER ${existence(node, subject)}`;
+      case 'exists':
+        // 客群写成规则时自带一层去重，在这里展开也要套上。不套的话，旁边有平均资产时，PostgreSQL 会选到跑几分钟的执行计划。
+        // 直接写的 not_exists 不能也套：照规则圈人会从 2 秒变成 4 分钟（实施计划第 8.2 节）
+        if (node.negated && node.fromSegment) return `FILTER NOT EXISTS { SELECT DISTINCT ${subject} WHERE { ${among}${records(node, subject).pattern} } }`;
+        return `FILTER ${existence(node, subject)}`;
       case 'aggregate': {
         const { select, test } = aggregation(node, subject);
         return `${hasZero(node) || node.missing === 'pass' ? 'OPTIONAL ' : ''}{ ${select} } FILTER(${test})`;

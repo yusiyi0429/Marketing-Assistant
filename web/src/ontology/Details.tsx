@@ -163,7 +163,7 @@ function PolicyDetails({ ontology, term }: { ontology: Ontology; term: OntologyP
 }
 
 function CampaignDetails({ ontology, term }: { ontology: Ontology; term: OntologyCampaign }) {
-  const { rule, version, effective, conditions } = term;
+  const { rule, version, effective, conditions, usage } = term;
   const own = conditions.filter((c) => c.layer === 'eligibility');
   const policies = ontology.policies.filter((p) => p.campaigns.includes(term.name));
   return (
@@ -178,6 +178,7 @@ function CampaignDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
       ))}
       <Aliases names={[`${rule} 第 ${version} 版`, term.name]} />
       <Written definition={term.definition} />
+      {Object.values(usage).some((names) => names.length > 0) && <Uses ontology={ontology} usage={usage} />}
     </>
   );
 }

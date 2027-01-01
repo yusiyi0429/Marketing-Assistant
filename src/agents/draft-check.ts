@@ -158,10 +158,12 @@ function compileDraft({ campaign: c }: Draft, drafted: NonNullable<Draft['rule']
     campaign: facts.name, version: (released?.version ?? 0) + 1, effective: { from: c.validFrom, to: c.validTo }, subject: 'Customer',
     when: drafted.when, source: { doc: doc.path, section: drafted.section },
   };
-  // 只编译这一个活动：客群和策略用发布里的，别的活动有没有问题和它无关。编译的是模型的写法，报错才指得到它自己的输出
+  // 只编译这一个活动：客群和策略用发布里的，别的活动有没有问题和它无关。编译的是模型的写法，报错才指得到它自己的输出。
+  // 条件里可以指定别的活动，所以全部活动另外给，正在起草的放在最前面
   const campaign = { ...facts, priority: facts.priority ?? 0, policies: inheritedPolicies(cls, base) };
   const compiled = compileRules(
     { ...rules, campaigns: parseRules({ [definedIn]: ruleYaml(rule) }).campaigns }, { ...semantics, campaigns: [campaign] }, { [doc.path]: doc.text },
+    [campaign, ...semantics.campaigns],
   );
   const { campaigns, files } = generate(compiled, semantics.vocabulary.enumValues, base.asOf);
   return {

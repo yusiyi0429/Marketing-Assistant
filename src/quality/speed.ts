@@ -31,7 +31,7 @@ export async function slowCampaigns(client: Client, ontop: JavaService, { direct
         if (!timeout.aborted) throw e;
         const seconds = ((performance.now() - started) / 1_000).toFixed(1);
         await cancelQueries(client, ontop);
-        problems.push({ file: definedIn, line: null, at: 'when', message: `${label}（${name}）${way}跑了 ${seconds} 秒还没有跑完，最多 ${limit / 1_000} 秒。“没有某款产品”写成 not_exists 常会这样，改成函数，数出来等于 0` });
+        problems.push({ file: definedIn, line: null, at: 'when', message: `${label}（${name}）${way}跑了 ${seconds} 秒还没有跑完，最多 ${limit / 1_000} 秒。常见的两种：“没有某款产品”写成 not_exists，改成函数，数出来等于 0；两条“不属于某客群”配平均资产，把两个客群合成一个再排除` });
         break; // 已经存不了，另一条不用再等
       }
     }

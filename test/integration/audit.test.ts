@@ -255,6 +255,26 @@ describe('重放', () => {
     await activate(db, releaseId, AS_OF, stack);
   });
 
+  test('口径里指定了另一个活动的，对那个活动的答复改了，也照当时的重放', async () => {
+    const { rows: [saved] } = await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId]);
+    const renewal = 'rules/campaigns/time_deposit_renewal.yaml';
+    // 婉拒过体验周的才续存
+    const refused = '    - {exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: PensionWeek}, {path: answer, op: "=", value: declined}]}}, quote: "名下有定期存款即将到期的客户"}\n';
+    const files = { ...saved!.files, [renewal]: saved!.files[renewal]!.replace(/^source:/m, (line) => refused + line) };
+    await activate(db, (await createRelease(db, { createdBy: '经办人', reviewedBy: '复核人' }, stack, files)).id, AS_OF, stack);
+    const customer = '900000010'; // 两个活动都适合，今天有定期到期
+    const records = [await recommended(customer)];
+    await tools.submit(await call(customer), 'log_feedback', { campaign: 'PensionWeek', outcome: 'declined' });
+    records.push(await recommended(customer));
+    await tools.submit(await call(customer), 'schedule_contact', { date: '+3', reason: '再想想', campaign: 'PensionWeek' });
+    records.push(await recommended(customer));
+    expect(records.map((r) => r.items.map((i) => i.campaign))).toEqual([['PensionWeek'], ['TimeDepositRenewal'], ['PensionWeek']]);
+    expect(records[1]!.items[0]!.conditions).toContainEqual(expect.objectContaining({ text: '有对养老理财体验周的婉拒', status: 'met' }));
+    expect(await again(...records.map((r) => r.recommendation_id))).toMatchObject(
+      records.map((r) => ({ status: 'same', differences: [], replayed: { items: r.items, suppressed: r.suppressed } })));
+    await activate(db, releaseId, AS_OF, stack);
+  });
+
   test('同一个属性改过几次，倒回最早那次改之前的', async () => {
     const { recommendation_id: id } = await recommended(CALLER);
     const { id: session } = await call(CALLER);

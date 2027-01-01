@@ -41,7 +41,7 @@ export function* termsIn(node: Node): Generator<string> {
     case 'any': for (const item of node.items) yield* termsIn(item); break;
     case 'compare': yield* ofProperty(node.property); break;
     case 'class': yield* [node.property.name, node.property.range!, ...node.class.descendants]; break; // 说到定期存款，整存整取也算
-    case 'about': yield* [node.property.name, node.property.range!]; break;
+    case 'about': yield* [node.property.name, node.property.range!, ...(node.label === null ? [] : [node.campaign])]; break; // 正在判断的那一个不算谁用到了谁
     case 'member': yield node.segment.name; yield* termsIn(node.definition); break;
     case 'exists': yield* ofRecords(node); break;
     case 'aggregate': yield* ofRecords(node); if (node.property) yield* ofProperty(node.property);
@@ -57,7 +57,7 @@ function* sourcesOf(node: Node, called: Set<Node>): Generator<string> {
     case 'any': for (const item of node.items) yield* sourcesOf(item, called); break;
     case 'compare': yield ofProperty(node.property); break;
     case 'class': yield* [node.property.range!, ...node.class.descendants]; break;
-    case 'about': break; // 说的是正在判断的这个活动
+    case 'about': break; // 看的是对它答复过什么，它自己的定义改了，圈的人不变
     case 'member': yield node.segment.name; break;
     case 'exists': yield node.record.name; yield* sourcesOf(node.where, called); break;
     case 'aggregate': yield node.record.name; yield* sourcesOf(node.where, called); if (node.property) yield ofProperty(node.property);
@@ -260,7 +260,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         const { definedIn, class: cls, benefit } = semantics.campaigns.find((k) => k.name === c.campaign)!;
         return {
           name: c.campaign, label: c.label, comment: benefit, class: cls, rule: c.rule, version: c.version, effective: c.effective, definition: whole(files, definedIn),
-          conditions: c.conditions.map(({ layer, text, source, quote }) => ({ layer, text, source, quote })),
+          conditions: c.conditions.map(({ layer, text, source, quote }) => ({ layer, text, source, quote })), usage: usageOf(c.campaign),
         };
       })),
       actions: actions.map((a) => ({

@@ -72,7 +72,7 @@ export function extract(pool: Pool, stack = devStack): Promise<Extraction> {
     const fromRules = extractRules(rules);
     const compared = compareRules(fromRules, rules, semantics.vocabulary);
     const callers = new Map(view.functions.map(({ name, calls }) => [name, [...new Set(calls.map((c) => c.name))]]));
-    const counts = fromRules.flatMap((c) => countable(c).map(({ params, condition }) => ({ id: c.id, params, node: compileCondition(condition, semantics) })));
+    const counts = fromRules.flatMap((c) => countable(c).map(({ params, condition }) => ({ id: c.id, params, node: compileCondition(condition, semantics, rules.segments) })));
     const customers = await inParallel(counts, async ({ node }) => {
       const [row] = await select(run.endpoint, `SELECT (COUNT(DISTINCT ?c) AS ?n) WHERE { ?c a :Customer . ${renderer(run.asOf).clause(node, '?c')} }`);
       return Number(row!.n);

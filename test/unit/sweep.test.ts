@@ -33,7 +33,7 @@ describe('把一个客群当成人人都在，或者没有人在', () => {
     const vip = member('Vip', any(inRich, a));
     expect([assume(vip, 'Rich', true), assume(vip, 'Rich', false)]).toEqual([true, a]);
     const notVip = member('Vip', any(inRich, a), true);
-    expect([assume(notVip, 'Rich', true), assume(notVip, 'Rich', false)]).toEqual([false, { ...a, negated: true }]);
+    expect([assume(notVip, 'Rich', true), assume(notVip, 'Rich', false)]).toEqual([false, { ...a, negated: true, fromSegment: true }]);
   });
 
   test('套几层，每一种情形都和一位一位判断的相同', () => {

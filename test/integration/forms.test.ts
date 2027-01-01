@@ -47,6 +47,7 @@ const THIS = '{campaign}';
 const AGE = `date_part('year', age(${D}, c.birth_date))`;
 const classes = (...names: string[]) => `p.product_class IN (${names.map((n) => `'${n}'`).join(', ')})`;
 const TIME_DEPOSIT = classes('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit');
+const MATURING = `${TIME_DEPOSIT} AND h.maturity_date - ${D} BETWEEN 0 AND 30`;
 const PLATINUM = "p.product_name = '信用卡白金卡'";
 const holdings = (select: string, where = 'true') =>
   `(SELECT ${select} FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND ${where})`;
@@ -75,6 +76,7 @@ const capped = unless(tooManyCalls);
 
 const PAYROLL = '代发工资客户（近 60 天内有代发工资入账）';
 const AFFLUENT = '财富客户（近 3 个整月的月日均资产平均不低于 500,000 元）';
+const NEAR_MATURITY = '临期定存客户（持有 0 至 30 天内到期的定期存款）';
 const CONSERVATIVE = '保守客户（风险等级不高于 2 级）';
 const ACTIVE = `活跃保守客户（属于${CONSERVATIVE}，且（近 30 天内有信用卡消费，或近 30 天内电话触达不少于 2 次））`;
 const conservative = 'coalesce(c.risk_level <= 2, false)';
@@ -308,19 +310,77 @@ const FORMS: Form[] = [
   ]),
 ];
 
+// 不属于某客群、指定了活动的答复，写在活动口径里。随机组合按上面那张表的长短来挑，加在那里会把原来的 40 份全换掉，所以另放一张
+const notIn = (name: string): Condition => ({ is_not_a: name });
+const aboutNamed = (campaign: string) => is('answerAbout', '=', campaign);
+const answeredTo = (campaign: string, where: string) => answers(where, `f.campaign = '${campaign}'`);
+const accepted = is('answer', '=', 'accepted');
+const ACCEPTED = "a.outcome = 'accepted'";
+const maturing = `EXISTS ${holdings('1', MATURING)}`;
+const LATER: Form[] = [
+  [`不属于${PAYROLL}`, when(notIn('PayrollCustomer')), `NOT ${payroll}`],
+  [`年龄不低于 55 周岁；不属于${NEAR_MATURITY}`, when(is('age', '>=', 55), notIn('NearMaturityTimeDepositCustomer')), `${AGE} >= 55 AND NOT ${maturing}`],
+  ['有对养老理财体验周的采纳', when(exists('hasAnswer', aboutNamed('PensionWeek'), accepted)), answeredTo('PensionWeek', ACCEPTED)],
+  [
+    '有（（对养老理财体验周，且最后的答复为婉拒），或距答复天数低于 85 天）的最近答复',
+    when({ exists: { link: 'hasAnswer', where: any(all(aboutNamed('PensionWeek'), is('answer', '=', 'declined')), is('daysSinceAnswer', '<', 85)) } }),
+    `${answeredTo('PensionWeek', "a.outcome = 'declined'")} OR ${answers(`${D} - a.feedback_date < 85`, 'true')}`,
+  ],
+  ['对养老理财体验周的最近答复不少于 1 条', when({ count: { link: 'hasAnswer', where: all(aboutNamed('PensionWeek')), op: '>=', value: 1 } }), answeredTo('PensionWeek', 'true')],
+];
+/** 这几条另外配上频控。 */
+const LATER_CAPPED: Form[] = [
+  [`不属于${AFFLUENT}`, when(notIn('AffluentCustomer')), `NOT ${affluent}`],
+  [`不属于${AFFLUENT}，或风险等级不低于 4 级`, { when: any(notIn('AffluentCustomer'), is('riskLevel', '>=', 4)) }, `NOT ${affluent} OR c.risk_level >= 4`],
+  [`属于${PAYROLL}；不属于${AFFLUENT}`, when({ is_a: 'PayrollCustomer' }, notIn('AffluentCustomer')), `${payroll} AND NOT ${affluent}`],
+  [
+    `（不属于${PAYROLL}，且持有基金），或（不属于${AFFLUENT}，且年龄低于 30 周岁）`,
+    { when: any(all(notIn('PayrollCustomer'), exists('holds', product('Fund'))), all(notIn('AffluentCustomer'), is('age', '<', 30))) },
+    `(NOT ${payroll} AND EXISTS ${holdings('1', classes('Fund'))}) OR (NOT ${affluent} AND ${AGE} < 30)`,
+  ],
+  ['没有对养老理财体验周的采纳', when(notExists('hasAnswer', aboutNamed('PensionWeek'), accepted)), `NOT ${answeredTo('PensionWeek', ACCEPTED)}`],
+  [
+    '近 90 天内有对大额存单专享的采纳或婉拒，或风险等级不低于 5 级',
+    { when: any(exists('hasAnswer', aboutNamed('LargeCertificate'), ...answeredIn(90)), is('riskLevel', '>=', 5)) }, `${answeredTo('LargeCertificate', RECENT)} OR c.risk_level >= 5`,
+  ],
+  [
+    `有对养老理财体验周的采纳；没有对大额存单专享的采纳；不属于${AFFLUENT}`,
+    when(exists('hasAnswer', aboutNamed('PensionWeek'), accepted), notExists('hasAnswer', aboutNamed('LargeCertificate'), accepted), notIn('AffluentCustomer')),
+    `${answeredTo('PensionWeek', ACCEPTED)} AND NOT ${answeredTo('LargeCertificate', ACCEPTED)} AND NOT ${affluent}`,
+  ],
+];
+const LATER_FORMS: Form[] = [
+  ...LATER,
+  ...LATER_CAPPED.map(([readback, form, sql]): Form => [`${readback}；近 30 天内电话触达少于 2 次`, { ...form, ...capped }, `(${sql}) AND ${calls(30)} < 2`]),
+  // 策略也能写，取反以后是属于这个客群、没有这样答复过
+  [`属于${AFFLUENT}`, unless(notIn('AffluentCustomer')), affluent],
+  ['没有对养老理财体验周的婉拒', unless(exists('hasAnswer', aboutNamed('PensionWeek'), is('answer', '=', 'declined'))), `NOT ${answeredTo('PensionWeek', "a.outcome = 'declined'")}`],
+];
+
 /**
  * 一种一种对都对，拼在一起仍然可能圈错人（实施计划第 17 节第 18 条）。
  * 所以再从上面随机挑几种，拼成且、或，配上频控。种子固定，每次是同一批。
  */
-const PIECES = FORMS.flatMap(([, { when: group, unless: excluded }, sql]) => (group && !excluded ? [{ group, sql: `coalesce(${sql}, false)` }] : []));
-let state = 1;
-const piece = () => PIECES[(state = (state * 48_271) % 2_147_483_647) % PIECES.length]!;
-const MIXED = Array.from({ length: 40 }, (_, i): Form => {
-  const [a, b, c, d] = [piece(), piece(), piece(), piece()];
-  return i % 2 === 0
-    ? [`甲或（乙且丙），第 ${i} 份`, { when: any(a.group, all(b.group, c.group)), ...capped }, `(${a.sql} OR (${b.sql} AND ${c.sql})) AND ${calls(30)} < 2`]
-    : [`（甲或乙）且（丙或丁），第 ${i} 份`, { when: all(any(a.group, b.group), any(c.group, d.group)), ...capped }, `(${a.sql} OR ${b.sql}) AND (${c.sql} OR ${d.sql}) AND ${calls(30)} < 2`];
-});
+type Piece = { group: Group; sql: string };
+const piecesOf = (forms: Form[]): Piece[] => forms.flatMap(([, { when: group, unless: excluded }, sql]) => (group && !excluded ? [{ group, sql: `coalesce(${sql}, false)` }] : []));
+function picking(pieces: Piece[], seed: number): () => Piece {
+  let state = seed;
+  return () => pieces[(state = (state * 48_271) % 2_147_483_647) % pieces.length]!;
+}
+const mix = (i: number, [a, b, c, d]: [Piece, Piece, Piece, Piece]): Form => (i % 2 === 0
+  ? [`甲或（乙且丙），第 ${i} 份`, { when: any(a.group, all(b.group, c.group)), ...capped }, `(${a.sql} OR (${b.sql} AND ${c.sql})) AND ${calls(30)} < 2`]
+  : [`（甲或乙）且（丙或丁），第 ${i} 份`, { when: all(any(a.group, b.group), any(c.group, d.group)), ...capped }, `(${a.sql} OR ${b.sql}) AND (${c.sql} OR ${d.sql}) AND ${calls(30)} < 2`]);
+const PIECES = piecesOf(FORMS);
+const LATER_PIECES = piecesOf([...LATER, ...LATER_CAPPED]);
+const piece = picking(PIECES, 1);
+// 后 12 份至少有一样是后加的写法，轮着放在四个位置上
+const [later, either] = [picking(LATER_PIECES, 2), picking([...PIECES, ...LATER_PIECES], 3)];
+const MIXED = [
+  ...Array.from({ length: 40 }, (_, i) => mix(i, [piece(), piece(), piece(), piece()])),
+  ...Array.from({ length: 12 }, (_, i) => mix(40 + i, [0, 1, 2, 3].map((at) => (at === Math.floor(i / 2) % (i % 2 === 0 ? 3 : 4) ? later() : either())) as [Piece, Piece, Piece, Piece])),
+];
+/** 后加的排在最后，原来那些的编号不变。 */
+const ALL = [...FORMS, ...MIXED, ...LATER_FORMS];
 
 // ---------- 每条写法当成一个活动，一起编译、一起装进自己的 Ontop ----------
 
@@ -341,7 +401,7 @@ function compileForms(semantics: Semantics) {
     classTerms.set(name, { ...classTerms.get('PayrollCustomer')!, name, label, definedIn });
     files[definedIn] = stringify({ segment: name, version: 1, subject: 'Customer', when: group });
   }
-  const campaigns = [...FORMS, ...MIXED].map(([label, form], i): Campaign => {
+  const campaigns = ALL.map(([label, form], i): Campaign => {
     const policy: Policy = { name: `Policy${i}`, label, appliesTo: 'Campaign', definedIn: `rules/policies/form${i}.yaml` };
     // 只试策略的，活动口径写一条人人都满足的
     const group = form.when ?? all(is('daysSinceOpen', '>=', 0));
@@ -358,7 +418,7 @@ function compileForms(semantics: Semantics) {
   });
   return compileRules(parseRules(files), {
     ...semantics, campaigns, policies: campaigns.flatMap((c) => c.policies), vocabulary: { ...semantics.vocabulary, classes: classTerms },
-  });
+  }, undefined, semantics.campaigns);
 }
 
 const { ontop } = stackOn('-forms', { fuseki: 0, ontop: 38081, checker: 0, trial: 0 }, '');
@@ -420,7 +480,8 @@ async function reconcile(name: string, sql: string): Promise<[inside: number, ou
   return [inside.length, outside.length];
 }
 
-test.each(FORMS.map(([readback, form, sql], i) => ({ readback, form, sql, name: `Form${i}` })))(
+const formsFrom = (start: number, forms: Form[]) => forms.map(([readback, form, sql], i) => ({ readback, form, sql, name: `Form${start + i}` }));
+test.each([...formsFrom(0, FORMS), ...formsFrom(FORMS.length + MIXED.length, LATER_FORMS)])(
   '$readback', async ({ readback, form, sql, name }) => {
     const manifest = run.campaigns.find((c) => c.campaign === name)!;
     expect(manifest.conditions.filter((c) => form.when || c.layer === 'contact').map((c) => c.text).join('；')).toBe(readback);
@@ -429,6 +490,6 @@ test.each(FORMS.map(([readback, form, sql], i) => ({ readback, form, sql, name: 
   }, SLOW,
 );
 
-test.each(MIXED.map(([shape, , sql], i) => ({ shape, sql, name: `Form${FORMS.length + i}` })))('随机组合：$shape', async ({ sql, name }) => {
+test.each(formsFrom(FORMS.length, MIXED))('随机组合：$readback', async ({ sql, name }) => {
   await reconcile(name, sql);
 }, SLOW);

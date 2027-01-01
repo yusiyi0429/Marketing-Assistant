@@ -21,14 +21,14 @@ export type Compare = { kind: 'compare'; property: PropertyTerm } & Compared;
 /** 一批关联记录算成一个数：几条、合计、平均。 */
 export type Tallied = { fn: Aggregate; /** count 没有。 */ property: PropertyTerm | null } & Records;
 export type Aggregated = { kind: 'aggregate' } & Tallied & Compared;
-export type Exists = { kind: 'exists'; negated: boolean } & Records;
+export type Exists = { kind: 'exists'; negated: boolean; /** 从“不属于某客群”展开来的，写成 SPARQL 时和直接写的 not_exists 不同。 */ fromSegment?: true } & Records;
 
 export type Node =
   | { kind: 'all' | 'any'; items: Node[] }
   | Compare
   | { kind: 'class'; property: PropertyTerm; class: ClassTerm }
-  /** 记录说的是正在判断的那个活动，例如对它的答复。 */
-  | { kind: 'about'; property: PropertyTerm; campaign: string }
+  /** 记录说的是哪个活动，例如对它的答复。label 是口径里指定的那个活动的名称，空的就是正在判断的那一个。 */
+  | { kind: 'about'; property: PropertyTerm; campaign: string; label: string | null }
   | { kind: 'member'; negated: boolean; segment: ClassTerm; definition: Node }
   | Exists
   | Aggregated;
@@ -61,6 +61,7 @@ function invert(node: Node, keepMissing: boolean): Node {
       return { ...node, op: OPPOSITE[node.op], missing };
     }
     case 'exists':
+      return { ...node, negated: !node.negated, ...(keepMissing ? {} : { fromSegment: true as const }) };
     case 'member':
       return { ...node, negated: !node.negated };
     case 'class':

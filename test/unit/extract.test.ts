@@ -95,6 +95,14 @@ describe('从现有的口径抽', () => {
     expect(found.map((c) => [c.kind, rulesOf(c)])).toEqual([['function', ['P']]]);
   });
 
+  test('不属于某客群的照原样留着，不当成属于；指定的活动不是能换的数', () => {
+    const notPayroll: Condition = { is_not_a: 'PayrollCustomer' };
+    const often = (campaign: string) => ({ count: { link: 'hasAnswer', where: { all: [{ path: 'answerAbout', op: '=', value: campaign }] }, op: '>=', value: 1 } });
+    const written = { ...campaigns({ all: [notPayroll, often('PensionWeek')] }, { all: [notPayroll, often('LargeCertificate')] }), ...segment('PayrollCustomer', { all: [isOld] }) };
+    expect(segmentsIn(written).map((c) => [c.name, c.when, rulesOf(c)])).toEqual([['NotPayrollCustomer', notPayroll, ['R-1', 'R-2']]]);
+    expect(functionsIn(written).map((c) => [c.seen, rulesOf(c)])).toEqual([[[{}], ['R-1']], [[{}], ['R-2']]]);
+  });
+
   test('先读哪个文件，结果都一样', () => {
     expect(extracted(Object.fromEntries(Object.entries(files).reverse()))).toEqual(extracted(files));
   });
@@ -290,6 +298,12 @@ describe('口径能不能用', () => {
 
   test('一条条件单独编译，和写在口径里一样检查', () => {
     expect(compileCondition(holds('TimeDeposit'), semantics)).toMatchObject({ kind: 'exists', link: { name: 'holds' } });
+  });
+  test('引用客群、指定活动的，也编译得了', () => {
+    const { segments } = parseRules(files);
+    expect(compileCondition({ is_not_a: 'PayrollCustomer' }, semantics, segments)).toMatchObject({ kind: 'member', negated: true, segment: { name: 'PayrollCustomer' }, definition: { kind: 'all' } });
+    const answered: Condition = { exists: { link: 'hasAnswer', where: { all: [{ path: 'answerAbout', op: '=', value: 'PensionWeek' }] } } };
+    expect(compileCondition(answered, semantics)).toMatchObject({ kind: 'exists', where: { items: [{ kind: 'about', campaign: 'PensionWeek', label: '养老理财体验周' }] } });
   });
   test.each<[string, Condition, RegExp]>([
     ['名字不在本体里', { path: 'nothing', op: '=', value: 1 }, /nothing/],

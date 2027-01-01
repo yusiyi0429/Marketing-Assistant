@@ -3,7 +3,7 @@
 import { DATA_NS } from '../config.ts';
 import { termsIn } from '../platform/definitions.ts';
 import { compileRules, TYPES } from '../rules/compile.ts';
-import { RuleProblems, showPath } from '../rules/load.ts';
+import { RuleProblems, showPath, type RuleSet } from '../rules/load.ts';
 import type { Condition } from '../rules/schema.ts';
 import type { Node } from '../rules/tree.ts';
 import { boundNames, hasData, type TableBinding } from '../semantic/bindings.ts';
@@ -15,18 +15,19 @@ const CUSTOMER = 'Customer';
 /** 临时客群的名字，本体里不会有。 */
 const PROBE = '?';
 
-/** 把一条条件当成一个客群去编译。不通过的抛 RuleProblems。 */
-export function compileCondition(condition: Condition, semantics: Semantics): Node {
+/** 把一条条件当成一个客群去编译。条件里引用客群的，要给出现有客群的口径 defined。不通过的抛 RuleProblems。 */
+export function compileCondition(condition: Condition, semantics: Semantics, defined: RuleSet['segments'] = []): Node {
   const { vocabulary } = semantics;
   const named = (name: string): Term => ({ name, label: name, synonyms: [], comment: null, unit: null });
-  // 现有的客群都当成普通的类，不然编译器会要它们的口径文件
-  const classes = new Map([...vocabulary.classes].map(([name, c]): [string, ClassTerm] => [name, { ...c, definedIn: null }]));
+  // 没有给口径的客群当成普通的类，不然编译器会要它们的口径文件
+  const isDefined = (name: string) => defined.some((s) => s.rule.segment === name);
+  const classes = new Map([...vocabulary.classes].map(([name, c]): [string, ClassTerm] => [name, isDefined(name) ? c : { ...c, definedIn: null }]));
   classes.set(PROBE, { ...named(PROBE), ancestors: [PROBE, CUSTOMER], descendants: [PROBE], definedIn: PROBE, disclosure: null, dealsIn: [] });
   const { segments } = compileRules({
     functions: [], campaigns: [], policies: [],
-    segments: [{ file: PROBE, rule: { segment: PROBE, version: 1, subject: CUSTOMER, when: { all: [condition] } }, locate: (path) => ({ line: null, at: showPath(path) }) }],
-  }, { ...semantics, vocabulary: { ...vocabulary, classes }, campaigns: [], policies: [] });
-  return (segments[0]!.definition as Extract<Node, { items: Node[] }>).items[0]!;
+    segments: [...defined, { file: PROBE, rule: { segment: PROBE, version: 1, subject: CUSTOMER, when: { all: [condition] } }, locate: (path) => ({ line: null, at: showPath(path) }) }],
+  }, { ...semantics, vocabulary: { ...vocabulary, classes }, campaigns: [], policies: [] }, undefined, semantics.campaigns);
+  return (segments.at(-1)!.definition as Extract<Node, { items: Node[] }>).items[0]!;
 }
 
 /** 没有对上的候选都先并进一份副本。names 是候选的名字在副本里叫什么：对上的用本体的名字，和本体撞名的用 id。 */
