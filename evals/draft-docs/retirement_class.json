@@ -1,0 +1,56 @@
+{
+  "campaign": {
+    "name": "RetirementClass",
+    "class": "ServiceCampaign",
+    "label": "养老规划课堂",
+    "validFrom": "2027-01-11",
+    "validTo": "2027-04-30",
+    "minRiskLevel": null,
+    "benefit": "免费参加一场养老规划课堂，并领取一份养老支出测算表",
+    "mandatoryDisclosure": null,
+    "quotes": {
+      "minRiskLevel": null,
+      "benefit": "免费参加一场养老规划课堂，并领取一份养老支出测算表。",
+      "mandatoryDisclosure": null
+    }
+  },
+  "rule": {
+    "when": {
+      "all": [
+        {
+          "path": "age",
+          "op": ">=",
+          "value": 50,
+          "quote": "年满 50 周岁"
+        },
+        {
+          "is_not_a": "AffluentCustomer",
+          "quote": "还不是我行财富客户的客户"
+        },
+        {
+          "not_exists": {
+            "link": "hasAnswer",
+            "where": {
+              "all": [
+                {
+                  "path": "answerAbout",
+                  "op": "=",
+                  "value": "PensionWeek"
+                },
+                {
+                  "path": "answer",
+                  "op": "=",
+                  "value": "declined"
+                }
+              ]
+            }
+          },
+          "quote": "婉拒过“养老理财体验周”的客户，本期不再邀请"
+        }
+      ]
+    },
+    "section": "二、目标客群"
+  },
+  "missing_terms": [],
+  "golden_cases": []
+}

@@ -33,8 +33,8 @@
 }
 ```
 
-- `campaign.name`：活动的英文名，大驼峰，不和词汇表里的名字重复。
-- `campaign.class`：活动类，选最具体的一个。
+- `campaign.name`：活动的英文名，大驼峰。文档写的就是“已有的活动”里的某一个，用它的名字；是新活动，另起一个，不和词汇表里的名字重复。
+- `campaign.class`：活动类，看权益落在哪类产品上，不看请的是哪类客户。客户买、办、用某类产品时才享受得到的，选那一类里最具体的一个，不卖东西、只是办得更方便的也算。其余的都是服务类活动，例如只是听课、收资讯、做咨询，哪怕请的客户持有某类产品、讲的也是那类产品。
 - `campaign.label`：活动名称，照抄文档标题，去掉末尾的“活动方案”四个字。
 - `campaign.validFrom`、`campaign.validTo`：活动的起止日期，写成 YYYY-MM-DD，都含当天。
 - `campaign.minRiskLevel`：最低风险等级，整数。没有要求时写 null。
@@ -56,7 +56,9 @@
 |---|---|
 | `{"path": 属性, "op": 比较符, "value": 常量}` | 当前对象的一个属性和常量比较 |
 | `{"path": 属性, "is_a": 类}` | 属性指向的对象属于某个类，含它的下级类 |
+| `{"path": "answerAbout", "op": "=", "value": 活动}` | 答复的是指定的那一个活动。活动写“已有的活动”里的英文名；说的是文档自己这个活动，写你给它起的英文名 |
 | `{"is_a": 客群}` | 客户属于某个具名客群 |
+| `{"is_not_a": 客群}` | 客户不属于某个具名客群。缺数据、算不出来的客户也算不属于 |
 | `{"exists": {"link": 关联, "where": 一组条件}}` | 有满足条件的关联记录 |
 | `{"not_exists": {"link": 关联, "where": 一组条件}}` | 没有这样的关联记录 |
 | `{"count": {"link": 关联, "where": 一组条件, "op": 比较符, "value": 数}}` | 满足条件的关联记录有几条，没有时是 0 |
@@ -65,7 +67,8 @@
 
 - 比较符有 `=`、`!=`、`<`、`<=`、`>`、`>=`、`between`、`in`。`between` 配 `[小, 大]`，含两端；`in` 配列表。字符串和 true、false 只能用 `=`、`!=`、`in`。
 - 最外层的每一条都要带 `quote`：文档里支持这一条的原句，只抄和这一条有关的部分。`where` 里面不用写。
-- 文档说的正好是一个具名客群时，直接引用它，不要照着定义再写一遍。
+- 文档说的正好是一个具名客群时，直接引用它，不要照着定义再写一遍。相连的几条合起来正好是一个客群的，也只引用一次，`quote` 从第一条抄到最后一条。说的是不属于这个客群，用 `is_not_a`，不要把定义反过来写。天数、金额、年龄和定义差一点，就不是同一个客群，照文档自己写。
+- 客户对某个活动采纳、婉拒或约了时间，用 `hasAnswer`，`where` 里写明是哪个活动、什么答复，文档限了多久的再加 `daysSinceAnswer`。这是客户在通话里的答复，不等于真的参加、办理或购买过：文档说的是参加过、办理过某个活动的，不能用它代替，报缺词。
 - `path` 只走一步。`where` 里只写关联记录自己的条件，不能放聚合和客群，也不能再走回客户。
 - 客户的某个属性没有值时，用到它的条件按不满足算。
 - 金额以元为单位，10 万元写 100000。
@@ -104,7 +107,7 @@
 ### Answer 最近答复的属性
 
 - answer 最后的答复：取值是 accepted 采纳、callback 约时间、declined 婉拒
-- answerAbout 答复的活动：用 is_a 限定是哪种营销活动
+- answerAbout 答复的活动：用 is_a 限定是哪种营销活动，或者用 = 指定哪一个
 - answerDate 答复日期：YYYY-MM-DD 格式的日期。2026-12-30 之前记的反馈没有存日期，为空
 - daysSinceAnswer 距答复天数：整数，单位天
 
@@ -172,6 +175,29 @@
 - WealthCampaign 理财类活动
   - FundCampaign 基金类活动
   - PensionCampaign 养老类活动
+
+### 已有的活动
+
+- AffluentWealthInvite 财富客户专属理财
+- CardInstallment 账单分期优惠
+- CardReactivation 信用卡消费唤醒
+- DormantWakeup 睡眠客户唤醒
+- FirstCardOffer 首卡礼遇
+- FrequentSpenderCashback 高频消费返现
+- FundAutoInvest 基金定投启航
+- FundTopUp 基金加仓季
+- IdleCashToWealth 活期闲钱理财
+- LargeCertificate 大额存单专享
+- NewCustomerDeposit 新客存款礼
+- PayrollBenefits 代发客户权益包
+- PayrollTimeDeposit 代发客户定存加息
+- PensionAccountGift 个人养老金开户礼
+- PensionWeek 养老理财体验周
+- PlatinumUpgrade 白金卡升级
+- SeniorDepositCare 长辈存款关怀
+- TimeDepositRenewal 定期到期续存礼
+- WealthCheckup 财富体检
+- WealthMaturityRenewal 理财到期续接
 
 ## 已经生效的策略
 
@@ -248,8 +274,7 @@
   "rule": {
     "when": {
       "all": [
-        {"path": "age", "op": ">=", "value": 55, "quote": "年满 55 周岁"},
-        {"is_a": "NearMaturityTimeDepositCustomer", "quote": "名下定期存款将在 30 天内到期"}
+        {"is_a": "NearRetirementCustomer", "quote": "年满 55 周岁；\n2. 名下定期存款将在 30 天内到期"}
       ]
     },
     "section": "二、目标客群"

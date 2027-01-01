@@ -5,12 +5,13 @@ import type { Client } from 'pg';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { ActivityDoc, Base, Draft } from '../../src/agents/draft-check.ts';
 import { draftRule, loadBase, review } from '../../src/agents/draft.ts';
-import { BUILD_DIR, PROMPTS_DIR, ROOT } from '../../src/config.ts';
+import { BUILD_DIR, ROOT } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { previewDraft } from '../../src/engine/preview.ts';
 import { changedFiles } from '../../src/engine/release.ts';
 import { recordCall, spentToday, summarizeCalls } from '../../src/llm/calls.ts';
 import { scripted } from '../../src/llm/scripted.ts';
+import { pensionDraft } from '../fixtures.ts';
 import { contactableSql } from '../oracle.ts';
 
 const directory = join(BUILD_DIR, 'test-drafts');
@@ -28,7 +29,7 @@ afterAll(async () => {
 });
 
 function withAge(age: number, change: (draft: Draft) => void = () => {}): string {
-  const draft = JSON.parse(readFileSync(join(PROMPTS_DIR, 'draft/pension_week.json'), 'utf8')) as Draft;
+  const draft = pensionDraft();
   Object.assign((draft.rule!.when as { all: object[] }).all[0]!, { value: age });
   change(draft);
   return JSON.stringify(draft);

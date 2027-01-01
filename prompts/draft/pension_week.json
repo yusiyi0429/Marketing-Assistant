@@ -17,8 +17,7 @@
   "rule": {
     "when": {
       "all": [
-        {"path": "age", "op": ">=", "value": 55, "quote": "年满 55 周岁"},
-        {"is_a": "NearMaturityTimeDepositCustomer", "quote": "名下定期存款将在 30 天内到期"}
+        {"is_a": "NearRetirementCustomer", "quote": "年满 55 周岁；\n2. 名下定期存款将在 30 天内到期"}
       ]
     },
     "section": "二、目标客群"

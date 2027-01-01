@@ -33,7 +33,7 @@ const reporting = (phrase: string) => draft((d) => { d.missing_terms = [{ phrase
 
 test('全对的一份', () => {
   const s = score(run(attempt(draft())), RIGHT, exam());
-  expect(s).toMatchObject({ firstPass: true, passed: true, population: { added: 0, removed: 0 }, hidden: null, quotes: { total: 5, found: 5 }, wrongFacts: [], benefitCovered: true });
+  expect(s).toMatchObject({ firstPass: true, passed: true, population: { added: 0, removed: 0 }, hidden: null, quotes: { total: 4, found: 4 }, wrongFacts: [], benefitCovered: true });
   expect(casesOf([s]).every(allPassed)).toBe(true);
 });
 
@@ -42,10 +42,10 @@ test('引文按第一次的输出算，事实按最后一次的算，费用和�
   const last = draft((d) => { d.campaign.benefit = `${d.campaign.benefit}。咨询由网点理财经理提供`; });
   const s = score(run(attempt(first, ['一处问题']), attempt(last)), new Set(['2', '3', '4', '5']), exam());
   expect(s).toMatchObject({
-    firstPass: false, passed: true, population: { added: 2, removed: 1 }, quotes: { total: 5, found: 4 }, benefitCovered: true, costUsd: 0.002, ms: 2000,
+    firstPass: false, passed: true, population: { added: 2, removed: 1 }, quotes: { total: 4, found: 3 }, benefitCovered: true, costUsd: 0.002, ms: 2000,
     wrongFacts: [{ fact: 'benefit', draft: last.campaign.benefit, reference: facts.benefit }],
   });
-  expect(casesOf([s])[0]!.checks).toMatchObject({ 一次通过检查: [0, 1], 重试后通过检查: [1, 1], 人群和参考相同: [0, 1], '引文逐字命中（第一次输出）': [4, 5], '活动事实 benefit': [0, 1] });
+  expect(casesOf([s])[0]!.checks).toMatchObject({ 一次通过检查: [0, 1], 重试后通过检查: [1, 1], 人群和参考相同: [0, 1], '引文逐字命中（第一次输出）': [3, 4], '活动事实 benefit': [0, 1] });
 });
 
 test('有一次不知道单价，合计的费用就不知道', () => {
