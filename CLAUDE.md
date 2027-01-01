@@ -53,7 +53,7 @@
 - 动作是业务数据唯一的写入口。定义在 actions/，一个动作一个文件，写法见实施计划第 10.3 节；检查、提议、提交在 src/actions/
 - 主动联系的首页和名单在 src/outreach/：lists.ts 排名单，standing.ts 管规则管不到的约定、当天没接通几次和名额。推荐的先后在 src/engine/rank.ts
 - 客户来问在 src/inquiry/：fit.ts 判断一款产品能不能卖、合不合需要，products.ts 从库里取，shelf.ts 挂上正在做的活动。三样需要存在 app.session.needs，页面和助手填的是同一份
-- 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。客户来问的中间那一栏是 Inquiry.tsx、Needs.tsx、Products.tsx。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
+- 一次谈话的状态和请求都在 web/src/call.ts，首页和名单各自取自己的。主动联系分准备、通话、结束三步，在 Desk.tsx，底下的答复在 Dock.tsx，结束和下一位在 Next.tsx；客户来问是 Inquiry.tsx、Needs.tsx、Products.tsx。“打之前”和“客户可能会问”由 src/outreach/guide.ts 从活动文档拼，改了 campaign_docs/ 要更新它的快照。组件是 shadcn/ui 的 Luma 风格，源码在 web/src/ui/，加新的用 `pnpm dlx shadcn@latest add <组件>`；颜色、字体、动画在 web/src/index.css。页面的约定见实施计划第 12.4 节
 - 本体平台有四页：抽取、本体、函数和动作、发布。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。图由 layout.ts 摆，不手调
 - 采纳候选、改定义、写进文件在 src/extract/：review.ts 管处置，adopt.ts 拼出改完的文件，changes.ts 管在页面上改的定义（存在 app.change），edit-text.ts 只换一句里要改的地方，write.ts 核对过才写。发布的提交、复核、启用在 src/platform/releases.ts。管本体的人在 app.operator，和客户经理是两份名单
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
