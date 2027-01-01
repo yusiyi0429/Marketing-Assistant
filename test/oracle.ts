@@ -28,6 +28,23 @@ const nearMaturity = holds(`${TIME_DEPOSIT} AND ${maturesWithin(30)}`);
 const payroll = `${txn('count(*)', 'payroll', 60)} > 0`;
 const affluent = `(SELECT avg(a.avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id
   AND a.month >= ${monthStart} - INTERVAL '3 months' AND a.month < ${monthStart}) >= 500000`;
+const cardHolder = holds(cls('CreditCard'));
+const dormant = `${DAYS_OPEN} >= 365 AND NOT EXISTS (SELECT 1 FROM txn t WHERE t.customer_id = c.customer_id AND ${AS_OF} - t.txn_date < 180)`;
+/** 每个客群的人要满足什么，写法同上，客户表叫 c。有的用不到基准日，$1 要在别处出现一次。 */
+export const SEGMENTS: Record<string, string> = {
+  NearMaturityTimeDepositCustomer: nearMaturity,
+  PayrollCustomer: payroll,
+  AffluentCustomer: affluent,
+  CreditCardHolder: cardHolder,
+  HighFrequencySpender: `${cardHolder} AND ${txn('count(*)', 'card_spend', 30)} >= 5`,
+  FundCustomer: holds(cls('Fund')),
+  YoungCustomer: `${AGE} BETWEEN 25 AND 45`,
+  NewCustomer: `${DAYS_OPEN} < 90`,
+  WealthProductMaturityCustomer: holds(`${cls('WealthProduct')} AND ${maturesWithin(15)}`),
+  DormantCustomer: dormant,
+  SeniorCustomer: `${AGE} >= 60`,
+  NearRetirementCustomer: `${AGE} >= 55 AND ${nearMaturity}`,
+};
 
 // 类级策略，两层分开写：suitability 是适不适合，contact 是能不能主动联系。风险等级、测评日期为空时比较的结果是空，按不允许处理
 const adult = `${AGE} >= 18`;
@@ -68,10 +85,7 @@ const CAMPAIGNS: Record<string, Expected> = {
       AND a.month = ${monthStart} - INTERVAL '1 month' AND a.avg_aum >= 200000) AND ${phoneCalls(90)} = 0`,
     ...service,
   },
-  DormantWakeup: {
-    eligible: `${DAYS_OPEN} >= 365 AND NOT EXISTS (SELECT 1 FROM txn t WHERE t.customer_id = c.customer_id AND ${AS_OF} - t.txn_date < 180)`,
-    ...service,
-  },
+  DormantWakeup: { eligible: dormant, ...service },
 };
 export const ORACLE: Record<string, Expected> = Object.fromEntries(
   Object.entries(CAMPAIGNS).map(([campaign, sql]) => [campaign, { ...sql, contact: `${sql.contact} AND ${notJustAnswered(campaign)}` }]));

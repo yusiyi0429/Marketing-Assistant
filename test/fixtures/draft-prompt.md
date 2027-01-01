@@ -152,8 +152,17 @@
 ### 具名客群
 
 - AffluentCustomer 财富客户（也叫财富级客户）：定义是 {"all":[{"avg":{"link":"hasMonthlyAsset","path":"avgAum","where":{"all":[{"path":"monthsAgo","op":"between","value":[1,3]}]},"op":">=","value":500000}}]}。近 3 个整月的月日均资产，平均不低于 50 万元
+- CreditCardHolder 信用卡持卡客户：定义是 {"all":[{"exists":{"link":"holds","where":{"all":[{"path":"ofProduct","is_a":"CreditCard"}]}}}]}。持有本机构信用卡的客户
+- DormantCustomer 睡眠客户：定义是 {"all":[{"path":"daysSinceOpen","op":">=","value":365},{"not_exists":{"link":"hasTransaction","where":{"all":[{"path":"daysSinceTxn","op":"<","value":180}]}}}]}。开户满 365 天，近 180 天没有任何交易
+- FundCustomer 基金客户：定义是 {"all":[{"exists":{"link":"holds","where":{"all":[{"path":"ofProduct","is_a":"Fund"}]}}}]}。已经持有基金的客户
+- HighFrequencySpender 高频消费客户：定义是 {"all":[{"is_a":"CreditCardHolder"},{"count":{"link":"hasTransaction","where":{"all":[{"path":"kind","op":"=","value":"card_spend"},{"path":"daysSinceTxn","op":"<","value":30}]},"op":">=","value":5}}]}。持有信用卡，近 30 天信用卡消费不少于 5 笔
 - NearMaturityTimeDepositCustomer 临期定存客户（也叫定期存款即将到期的客户）：定义是 {"all":[{"exists":{"link":"holds","where":{"all":[{"path":"ofProduct","is_a":"TimeDeposit"},{"path":"daysToMaturity","op":"between","value":[0,30]}]}}}]}。持有 30 天内到期的定期存款
+- NearRetirementCustomer 临近退休客户：定义是 {"all":[{"path":"age","op":">=","value":55},{"is_a":"NearMaturityTimeDepositCustomer"}]}。年满 55 周岁，持有 30 天内到期的定期存款
+- NewCustomer 新客户：定义是 {"all":[{"path":"daysSinceOpen","op":"<","value":90}]}。开户不满 90 天
 - PayrollCustomer 代发工资客户（也叫代发客户）：定义是 {"all":[{"exists":{"link":"hasTransaction","where":{"all":[{"path":"kind","op":"=","value":"payroll"},{"path":"daysSinceTxn","op":"<","value":60}]}}}]}。近 60 天有代发工资入账
+- SeniorCustomer 长辈客户：定义是 {"all":[{"path":"age","op":">=","value":60}]}。60 周岁及以上
+- WealthProductMaturityCustomer 理财到期客户：定义是 {"all":[{"exists":{"link":"holds","where":{"all":[{"path":"ofProduct","is_a":"WealthProduct"},{"path":"daysToMaturity","op":"between","value":[0,15]}]}}}]}。持有 15 天内到期的理财产品
+- YoungCustomer 年轻客户：定义是 {"all":[{"path":"age","op":"between","value":[25,45]}]}。25至45周岁的年轻客户
 
 ### 活动类
 

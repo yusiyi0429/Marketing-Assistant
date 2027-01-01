@@ -1,0 +1,11 @@
+segment: DormantCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - {path: daysSinceOpen, op: ">=", value: 365}
+    - not_exists:
+        link: hasTransaction
+        where:
+          all:
+            - {path: daysSinceTxn, op: "<", value: 180}

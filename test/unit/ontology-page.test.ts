@@ -58,13 +58,13 @@ describe('关系图怎么摆', () => {
     return [{ name: relations[0]!.name, left, right: left + width, top: y, bottom: y + 18, wire, room }];
   });
 
-  /** 往后采纳了新的类：客群六个，只和客户有关系的记录两种，只和产品有关系的一种。 */
+  /** 往后采纳了新的类：客群 15 个，只和客户有关系的记录两种，只和产品有关系的一种。 */
   const like = (name: string, more: object) => ({ ...classes.find((c) => c.name === name)!, ...more });
   const relation = (name: string, more: object) => ({ ...ontology.relations.find((r) => r.name === name)!, ...more });
   const grown: Ontology = {
     ...ontology,
     classes: [
-      ...classes, ...['长辈客户', '高频消费客户', '活期闲钱客户'].map((label, i) => like('PayrollCustomer', { name: `Segment${i}`, label })),
+      ...classes, ...['高净值客户', '养老金客户', '活期闲钱客户'].map((label, i) => like('PayrollCustomer', { name: `Segment${i}`, label })),
       ...['投诉记录', '网点到访记录'].map((label, i) => like('Contact', { name: `Record${i}`, label, source: `表 record${i}` })), like('Contact', { name: 'Quote', label: '报价', source: '表 quote' }),
     ],
     relations: [
@@ -100,9 +100,9 @@ describe('关系图怎么摆', () => {
 
   test('接了数据的类一个不少，没接的一个不画。一列有正反两个说法的只画一条', () => {
     const { nodes, wires } = layoutOf(ontology, 1_032);
-    expect(connected).toHaveLength(29);
+    expect(connected).toHaveLength(38);
     expect(nodes.map((n) => n.name).sort()).toEqual([...connected].sort());
-    expect(nodes.map((n) => n.name)).not.toContain('YoungCustomer');
+    expect(nodes.map((n) => n.name)).not.toContain('DemandDepositCustomer');
     const drawn = wires.flatMap((w) => w.relations.map((r) => r.name));
     const told = ontology.relations.filter((r) => drawn.includes(r.name) || (r.inverse !== null && drawn.includes(r.inverse))).map((r) => r.name);
     // 两头都是营销活动的不画，在详情里看
@@ -111,12 +111,17 @@ describe('关系图怎么摆', () => {
   });
 
   test('客群挂在客户下面，记录在中间，产品和活动在右边，一级一级往里缩', () => {
+    const segments = [
+      'AffluentCustomer', 'CreditCardHolder', 'DormantCustomer', 'FundCustomer', 'HighFrequencySpender', 'NearMaturityTimeDepositCustomer', 'NearRetirementCustomer', 'NewCustomer', 'PayrollCustomer',
+      'SeniorCustomer', 'WealthProductMaturityCustomer', 'YoungCustomer',
+    ];
     const { nodes } = layoutOf(ontology, 1_032);
     const of = (name: string) => nodes.find((n) => n.name === name)!;
-    expect(ontology.classes.filter((c) => c.conditions.length > 0).map((c) => c.name).sort()).toEqual(['AffluentCustomer', 'NearMaturityTimeDepositCustomer', 'PayrollCustomer']);
-    expect(entriesOf(ontology).filter((e) => e.kind === '客群').map((e) => e.name).sort()).toEqual(['AffluentCustomer', 'NearMaturityTimeDepositCustomer', 'PayrollCustomer']);
+    expect(ontology.classes.filter((c) => c.conditions.length > 0).map((c) => c.name).sort()).toEqual(segments);
+    expect(entriesOf(ontology).filter((e) => e.kind === '客群').map((e) => e.name).sort()).toEqual(segments);
     expect(['Customer', 'PayrollCustomer', 'Holding', 'Product', 'Campaign'].map((name) => of(name).column)).toEqual([0, 0, 1, 2, 2]);
     expect(['Product', 'TimeDeposit', 'LumpSumDeposit'].map((name) => of(name).x - of('Product').x)).toEqual([0, 20, 40]);
+    expect(['Customer', 'CreditCardHolder', 'HighFrequencySpender'].map((name) => of(name).x)).toEqual([0, 20, 40]);
   });
 });
 
@@ -128,6 +133,11 @@ describe('影响：从哪里来，会动到哪里', () => {
     const { up, down } = reach(edges, 'AffluentCustomer');
     expect([...down].sort()).toEqual(['AffluentWealthInvite', 'PlatinumUpgrade']);
     expect([...up].sort()).toEqual(['MonthlyAsset', 'asset_monthly', 'average_assets', 'monthsAgo']);
+  });
+
+  test('高频消费客户引用了持卡客户，连得到它；还没有活动用，再往右是空的', () => {
+    const { up, down } = reach(edges, 'HighFrequencySpender');
+    expect([[...down], up.has('CreditCardHolder'), up.has('card_spend_count')]).toEqual([[], true, true]);
   });
 
   test('活动的人数还没有算好，图照样摆，只有活动在等', () => {

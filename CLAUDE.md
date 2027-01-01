@@ -57,7 +57,7 @@
 - 本体平台有四页：抽取、本体、函数和动作、发布。后端在 src/platform/，页面在 web/src/ontology/，约定见实施计划第 12.5 节。关系图由 layout.ts 摆，影响图由 impact.ts 摆，不手调
 - 采纳候选、改定义、写进文件在 src/extract/：review.ts 管处置，adopt.ts 拼出改完的文件，changes.ts 管在页面上改的定义（存在 app.change），edit-text.ts 只换一句里要改的地方，write.ts 核对过才写。存着待写的改动在 pending.ts。挪客群的门槛，认门槛在 src/platform/gate.ts，每个门槛的人数在 sweep.ts。发布的提交、复核、启用在 src/platform/releases.ts，每处改动动到谁在 moves.ts，拿不准的算动到人。管本体的人在 app.operator，和客户经理是两份名单
 - 抽候选在 src/extract/，约定见实施计划第 16 节的 M7。抽取（tables.ts、rules.ts）不能读手写的本体，只有对比（compare.ts）能读，不然漏抽和多抽就不作数了。文本列的取值只有像编码的才列出来，在 SQL 里判断，备注这样的自由文本不出库
-- test/oracle.ts 是 20 个活动口径的手写 SQL，独立于本体和规则，用来核对结果。改了活动口径要同步改它
+- test/oracle.ts 是 20 个活动口径和 12 个客群的手写 SQL，独立于本体和规则，用来核对结果。改了活动或客群的口径要同步改它
 
 ## 规矩
 

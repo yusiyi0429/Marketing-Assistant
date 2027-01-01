@@ -1,0 +1,10 @@
+segment: FundCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - exists:
+        link: holds
+        where:
+          all:
+            - {path: ofProduct, is_a: Fund}

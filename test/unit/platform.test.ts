@@ -120,17 +120,16 @@ describe('改了会动到谁', () => {
     expect(fromOf('demand_deposit_total')).toEqual(['DemandDeposit', 'Holding', 'Product']);
   });
 
-  test('策略连到管着的每个活动，活动不连到活动类；一直往右，没有写重的', () => {
+  test('策略连到管着的每个活动，活动不连到活动类；一直往右，只有客群引用客群的在同一列，没有写重的', () => {
     for (const { name, campaigns } of view.policies) expect(toOf(name), name).toEqual(campaigns.toSorted());
     for (const { name } of view.campaigns) expect(toOf(name), name).toEqual([]);
     const columns = [
       view.classes.filter((c) => c.conditions.length === 0), view.properties.filter((p) => p.derivedFrom !== null), view.functions, view.classes.filter((c) => c.conditions.length > 0), view.policies, view.campaigns,
     ].map((terms) => terms.map((t) => t.name));
     const columnOf = (name: string) => columns.findIndex((names) => names.includes(name));
-    for (const { from, to } of view.flow) {
-      expect(columnOf(from), `${from} → ${to}`).toBeGreaterThanOrEqual(0);
-      expect(columnOf(to), `${from} → ${to}`).toBeGreaterThan(columnOf(from));
-    }
+    for (const { from, to } of view.flow) expect(columnOf(from), `${from} → ${to}`).toBeGreaterThanOrEqual(0);
+    expect(view.flow.filter(({ from, to }) => columnOf(to) <= columnOf(from)).map((f) => [f.from, f.to]).sort()).toEqual([['CreditCardHolder', 'HighFrequencySpender'], ['NearMaturityTimeDepositCustomer', 'NearRetirementCustomer']]);
+    expect(columnOf('CreditCardHolder')).toBe(columnOf('NearRetirementCustomer'));
     expect(new Set(view.flow.map((f) => `${f.from} ${f.to}`)).size).toBe(view.flow.length);
   });
 
@@ -147,7 +146,10 @@ describe('门槛', () => {
   const LINE = '{function: average_assets, with: {months: 3}, op: ">=", value: 500000}';
 
   test('只有一条汇总和一个数比大小的客群才有', () => {
-    expect(view.classes.filter((c) => c.gate !== null).map((c) => [c.name, c.gate])).toEqual([['AffluentCustomer', { phrase: '近 3 个整月的月日均资产平均不低于', value: 500_000, scale: 10_000, unit: '万元' }]]);
+    expect(Object.fromEntries(view.classes.filter((c) => c.gate !== null).map((c) => [c.name, c.gate]))).toEqual({
+      AffluentCustomer: { phrase: '近 3 个整月的月日均资产平均不低于', value: 500_000, scale: 10_000, unit: '万元' },
+      HighFrequencySpender: { phrase: '近 30 天内信用卡消费不少于', value: 5, scale: 1, unit: '笔' },
+    });
   });
 
   test('一万以下说元，次数说次；别的条件照留', () => {
@@ -171,12 +173,12 @@ describe('用在哪里', () => {
   const written = (directory: string, words: string[]) =>
     Object.entries(files).filter(([file, text]) => file.startsWith(directory) && words.some((word) => new RegExp(`\\b${word}\\b`).test(text)));
   test.each<[string, string[], string[]]>([
-    ['Holding', ['holds', 'demand_deposit_total'], ['NearMaturityTimeDepositCustomer']],
+    ['Holding', ['holds', 'demand_deposit_total'], ['CreditCardHolder', 'FundCustomer', 'HighFrequencySpender', 'NearMaturityTimeDepositCustomer', 'NearRetirementCustomer', 'WealthProductMaturityCustomer']],
     ['Contact', ['hasContact', 'phone_contacts', 'connected_calls'], []],
-    ['Transaction', ['hasTransaction', 'card_spend_count', 'card_spend_total'], ['PayrollCustomer']],
+    ['Transaction', ['hasTransaction', 'card_spend_count', 'card_spend_total'], ['DormantCustomer', 'HighFrequencySpender', 'PayrollCustomer']],
     ['MonthlyAsset', ['hasMonthlyAsset', 'average_assets'], ['AffluentCustomer']],
-    ['CreditCard', ['CreditCard'], []],
-    ['LumpSumDeposit', ['LumpSumDeposit', 'TimeDeposit'], ['NearMaturityTimeDepositCustomer']], // 说到定期存款，整存整取也算
+    ['CreditCard', ['CreditCard'], ['CreditCardHolder', 'HighFrequencySpender']],
+    ['LumpSumDeposit', ['LumpSumDeposit', 'TimeDeposit'], ['NearMaturityTimeDepositCustomer', 'NearRetirementCustomer']], // 说到定期存款，整存整取也算
   ])('%s，函数和客群展开以后再算', (name, words, segments) => {
     const { usage } = named('classes', name);
     const nameIn = ([, text]: [string, string]) => /^(?:segment|policy|campaign): (\w+)$/m.exec(text)![1]!;
@@ -188,7 +190,7 @@ describe('用在哪里', () => {
   test('口径的条件里每一处引用函数的都在，回读和那一条条件一样。名单的排法不是条件，不算', () => {
     const inFiles = Object.entries(files).filter(([file]) => file.startsWith('rules/')).flatMap(([, text]) => [...text.matchAll(/^(?!order:).*\{function: (\w+)/gm)].map((m) => m[1]!));
     expect(sites.map((s) => s.function).sort()).toEqual(inFiles.sort());
-    expect(sites.length).toBe(11);
+    expect(sites.length).toBe(12);
     const conditions = { segment: (n: string) => named('classes', n).conditions, policy: (n: string) => named('policies', n).conditions, campaign: (n: string) => named('campaigns', n).conditions.map((c) => c.text) };
     for (const { kind, name, text } of sites) expect(conditions[kind](name), name).toContain(text);
     expect(named('functions', 'connected_calls')).toMatchObject({

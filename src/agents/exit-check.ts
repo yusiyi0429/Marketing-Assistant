@@ -8,6 +8,9 @@ type Offer = { label: string; benefit: string; disclosure: string | null };
 /** 要在回复里认出来的活动、产品类、每一款产品和内部的客群名，取自正在运行的发布和库里的产品目录。 */
 export type Names = { campaigns: Offer[]; products: { words: string[]; covers: string[]; disclosure: string | null }[]; goods: string[]; segments: string[] };
 
+/** 有口径文件，可是大白话的客群：“您是我们的新客户”念给客户不失礼，也听不出是怎么圈的。别的是内部的叫法，不能念。 */
+const PLAIN_SEGMENTS = ['NewCustomer', 'YoungCustomer', 'SeniorCustomer', 'FundCustomer', 'CreditCardHolder'];
+
 export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 'campaigns' | 'vocabulary'>, goods: string[]): Names {
   const wordsOf = (name: string) => { const { label, synonyms } = classes.get(name)!; return [label, ...synonyms]; };
   const under = (root: string) => [...classes.values()].filter((c) => c.name !== root && c.ancestors.includes(root));
@@ -16,8 +19,8 @@ export function namesOf({ campaigns, vocabulary: { classes } }: Pick<Semantics, 
     // 结果里有整存整取，回复就可以说定期存款；反过来不行
     products: under('Product').map((c) => ({ words: wordsOf(c.name), covers: c.descendants.flatMap(wordsOf), disclosure: c.disclosure })),
     goods,
-    // 有口径文件的才是客群，“新客户”“年轻客户”这样只有名称的类照样可以说。“定期存款即将到期的客户”是大白话，不是名字
-    segments: under('Customer').filter((c) => c.definedIn !== null).flatMap((c) => wordsOf(c.name)).filter((name) => !name.includes('的客户')),
+    // 有口径文件的才是客群，只有名称的类照样可以说。“定期存款即将到期的客户”是大白话，不是名字
+    segments: under('Customer').filter((c) => c.definedIn !== null && !PLAIN_SEGMENTS.includes(c.name)).flatMap((c) => wordsOf(c.name)).filter((name) => !name.includes('的客户')),
   };
 }
 

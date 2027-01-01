@@ -12,7 +12,7 @@ import { isUp, stackOn, stopJava, type JavaService } from '../../src/engine/proc
 import { activate, createRelease, currentRun } from '../../src/engine/release.ts';
 import { platform } from '../../src/platform/platform.ts';
 import { releaseRoutes } from '../../src/server/releases.ts';
-import { contactableSql, ORACLE } from '../oracle.ts';
+import { contactableSql, ORACLE, SEGMENTS } from '../oracle.ts';
 import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -84,11 +84,6 @@ function changedSql(campaign: string): string {
 const ASSETS = `(SELECT avg(avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id
   AND a.month >= date_trunc('month', $1::date) - INTERVAL '3 months' AND a.month < date_trunc('month', $1::date))`;
 const DEPOSITS = "(SELECT h.* FROM holding h JOIN product p USING (product_id) WHERE p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'))";
-const SEGMENTS: Record<string, string> = {
-  NearMaturityTimeDepositCustomer: `EXISTS (SELECT FROM ${DEPOSITS} h WHERE h.customer_id = c.customer_id AND h.maturity_date - $1::date BETWEEN 0 AND 30)`,
-  PayrollCustomer: "EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND $1::date - t.txn_date < 60)",
-  AffluentCustomer: `${ASSETS} >= 500000`,
-};
 async function customers(sql: string): Promise<Set<string>> {
   const { rows } = await db.query<{ id: string }>(`SELECT customer_id AS id FROM customer c WHERE $1::date IS NOT NULL AND ${sql}`, [AS_OF]);
   return new Set(rows.map((r) => r.id));
@@ -158,11 +153,14 @@ describe('从提交到回滚', () => {
     undo.reverse().forEach((back) => back());
   });
 
-  test('下级客群的定义没有引用上级，存不了', async () => {
-    const undo = change('ontology/bank.ttl', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :Customer', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :AffluentCustomer');
+  test.each([
+    ['本体里改了上级', 'ontology/bank.ttl', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :Customer', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :AffluentCustomer', 'payroll', 'AffluentCustomer'],
+    ['口径里去掉了上级', 'rules/segments/high_frequency_spender.yaml', '    - {is_a: CreditCardHolder}\n', '', 'high_frequency_spender', 'CreditCardHolder'],
+  ])('下级客群的定义没有引用上级，存不了：%s', async (_what, file, from, to, segment, above) => {
+    const undo = change(file, from, to);
     const { status, body } = await submit<RefusedFiles>();
     expect(status).toBe(409);
-    expect(body.problems).toEqual([{ file: 'rules/segments/payroll.yaml', line: null, at: 'when', message: expect.stringContaining('加一条 {is_a: AffluentCustomer}') }]);
+    expect(body.problems).toEqual([{ file: `rules/segments/${segment}.yaml`, line: null, at: 'when', message: expect.stringContaining(`加一条 {is_a: ${above}}`) }]);
     expect(await saved()).toEqual([first]);
     undo();
   });
@@ -213,7 +211,9 @@ describe('从提交到回滚', () => {
     expect(left).toBeGreaterThan(0);
     expect(body.segments!.toSorted((a, b) => (a.segment < b.segment ? -1 : 1))).toEqual([
       { segment: 'AffluentCustomer', label: '财富客户', before: affluent.before.size, after: affluent.after.size, added: 0, removed: left },
-      await same('NearMaturityTimeDepositCustomer', '临期定存客户'), await same('PayrollCustomer', '代发工资客户'),
+      await same('CreditCardHolder', '信用卡持卡客户'), await same('DormantCustomer', '睡眠客户'), await same('FundCustomer', '基金客户'), await same('HighFrequencySpender', '高频消费客户'),
+      await same('NearMaturityTimeDepositCustomer', '临期定存客户'), await same('NearRetirementCustomer', '临近退休客户'), await same('NewCustomer', '新客户'), await same('PayrollCustomer', '代发工资客户'),
+      await same('SeniorCustomer', '长辈客户'), await same('WealthProductMaturityCustomer', '理财到期客户'), await same('YoungCustomer', '年轻客户'),
     ]);
 
     // 说明不动到人；两处都碰着专属理财，两处都写

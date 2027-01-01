@@ -70,7 +70,12 @@ describe('下级客群', () => {
   const YOUNG = '{path: age, op: "<", value: 40}';
   const ADD = 'rules/segments/Young.yaml {is_a: AffluentCustomer}';
 
-  test('现有的客群没有上下级，都过', () => expect(problemsWith()).toEqual([]));
+  test('现有的客群都过。高频消费客户是持卡客户的下级，去掉引用的那一条就不过', () => {
+    expect(problemsWith()).toEqual([]);
+    const SPENDER = 'rules/segments/high_frequency_spender.yaml';
+    const loose = compileRules(parseRules({ ...rules, [SPENDER]: rules[SPENDER]!.replace('    - {is_a: CreditCardHolder}\n', '') }), semantics);
+    expect(looseSegments(loose).map((p) => [p.file, /\{is_a: \w+\}/.exec(p.message)![0]])).toEqual([[SPENDER, '{is_a: CreditCardHolder}']]);
+  });
 
   test.each<[string, string, string[]]>([
     ['没有引用', `{all: [${YOUNG}]}`, [ADD]],

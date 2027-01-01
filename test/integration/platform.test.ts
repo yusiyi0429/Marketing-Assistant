@@ -18,7 +18,7 @@ import { createApp } from '../../src/server/app.ts';
 import { openSession } from '../../src/session.ts';
 import { toolbox } from '../../src/tools/tools.ts';
 import { readTree } from '../fixtures.ts';
-import { contactableSql, ORACLE } from '../oracle.ts';
+import { contactableSql, ORACLE, SEGMENTS } from '../oracle.ts';
 import { inParallel, temporaryDatabase, NAMED_ONLY } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -174,6 +174,8 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
   expect([status, body.release, body.as_of]).toEqual([200, releaseId, AS_OF]);
   const counted = async (sql: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM ${sql}`)).rows[0]!.n);
   const held = (...classes: string[]) => counted(`holding JOIN product USING (product_id) WHERE product_class IN (${classes.map((c) => `'${c}'`).join()})`);
+  const segments: Record<string, number> = { UnaskedCustomer: await counted(`customer c WHERE ${inUnasked}`) };
+  for (const [name, sql] of Object.entries(SEGMENTS)) segments[name] = await headcount(sql);
   const expected = {
     Customer: await counted('customer'), Holding: await counted('holding'), Contact: await counted('contact'), Transaction: await counted('txn'),
     MonthlyAsset: await counted('asset_monthly'), Feedback: await counted('feedback'), Appointment: await counted('appointment'), Inquiry: await counted('inquiry'), Product: await counted('product'), Manager: await counted('manager'),
@@ -181,14 +183,10 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
     DemandDeposit: await held('DemandDeposit'), TimeDeposit: await held('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'), LumpSumDeposit: await held('LumpSumDeposit'),
     InstallmentDeposit: await held('InstallmentDeposit'), WealthProduct: await held('WealthProduct'), Fund: await held('Fund'), CreditCard: await held('CreditCard'),
     Campaign: 20, WealthCampaign: 7, PensionCampaign: 2, FundCampaign: 2, DepositCampaign: 5, CardCampaign: 5, ServiceCampaign: 3, Policy: 6,
-    NearMaturityTimeDepositCustomer: await counted(`customer c WHERE ${holdings('count(*)', `p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit') AND h.maturity_date - ${D} BETWEEN 0 AND 30`)} > 0`),
-    PayrollCustomer: await counted(`customer c WHERE ${inPayroll}`),
-    AffluentCustomer: await counted(`customer c WHERE ${assets(3)} >= 500000`),
-    UnaskedCustomer: await counted(`customer c WHERE ${inUnasked}`),
-    ...Object.fromEntries([...NAMED_ONLY.products, ...NAMED_ONLY.others].map((name) => [name, 0])),
+    ...segments, ...Object.fromEntries([...NAMED_ONLY.products, ...NAMED_ONLY.others].map((name) => [name, 0])),
   };
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
-  for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer', 'UnaskedCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
+  for (const [name, count] of Object.entries(segments)) expect(count, name).toBeGreaterThan(0);
   expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'platinum_card_count', 'recent_calls']);
 });
 
@@ -250,6 +248,16 @@ describe('门槛扫描', () => {
     expect(current.contactable.every((n) => n > 0)).toBe(true);
   });
 
+  test('还有别的条件的客群，别的条件照留：不持卡的刷得再多也不算。还没有活动用它，只有客群自己的人数', async () => {
+    const { status, body } = await request<Sweep>('/segments/HighFrequencySpender/sweep');
+    expect([status, body.label, body.value, body.unit, body.step, body.campaigns, body.quotes]).toEqual([200, '高频消费客户', 5, '笔', 1, [], []]);
+    expect(body.points.map((p) => p.value)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    for (const gate of [1, 5, 8]) {
+      const count = await headcount(SEGMENTS.HighFrequencySpender!.replace('>= 5', `>= ${gate}`));
+      expect(body.points.find((p) => p.value === gate), String(gate)).toEqual({ value: gate, count, contactable: [] });
+    }
+  });
+
   test('反过来用、写在“或”里的活动，也和手写 SQL 相同；不在生效期的一直是 0', async () => {
     const run = await activeRun(db, stack);
     const files = readTree('ontology', 'rules', 'functions', 'actions');
@@ -299,6 +307,8 @@ describe('函数的分布', () => {
     expect(await cutsOf('phone_contacts?days=31')).toEqual([]); // 参数不一样，那几个门槛说的不是这张图
     expect((await cutsOf('demand_deposit_total')).map((c) => [c.text, c.count])).toEqual([['活期闲钱理财', await reached(demand, '>= 100000')], ['大额存单专享', await reached(demand, '>= 200000')]]);
     expect((await cutsOf('average_assets?months=3')).map((c) => [c.text, c.count])).toEqual([['财富客户', await reached(assets(3), '>= 500000')]]);
+    // 活动和客群写了同样的门槛，画一条线，两个都写
+    expect(await cutsOf('card_spend_count?days=30')).toEqual([{ before: 5, side: 'below', text: '高频消费客户、高频消费返现', count: await reached(spent('count(*)', 30), '>= 5') }]);
   });
 
   test('怎么算的，一步一步说得清', async () => {
@@ -475,14 +485,18 @@ describe('抽候选，和手写的本体比', () => {
     expect(reachOf('R-21', 'R-22')).toEqual([{ params: {}, customers: noDeposit }]);
     expect(reachOf('R-14', 'R-19')).toEqual([{ params: {}, customers: await counted(`${heldOf('DemandDeposit')} > 0`) }]);
     expect(reachOf('CardContactPolicy', 'DepositContactPolicy', 'WealthContactPolicy')).toEqual([{ params: { days_since_contact: 30 }, customers: await counted(`${connected(30)} > 0`) }]);
-    expect(reachOf('R-26', 'R-28').toSorted((a, b) => a.customers - b.customers)).toEqual(await Promise.all([30, 90].map(async (days) => (
+    expect(reachOf('HighFrequencySpender', 'R-26', 'R-28').toSorted((a, b) => a.customers - b.customers)).toEqual(await Promise.all([30, 90].map(async (days) => (
       { params: { days_since_txn: days }, customers: await counted(`${spent('count(*)', days)} > 0`) }))));
   });
 
-  test('没有口径用到的四个函数、一个客群，漏抽，写明原因', () => {
+  test('没有口径用到的四个函数，不到两个活动写了同样条件的九个客群，漏抽，写明原因', () => {
     const { scores } = extraction.rules;
-    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 3, 4], ['function', 7, 11]]);
-    expect(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])).sort()).toEqual([['UnaskedCustomer', '没有活动用到'], ...['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到'])]);
+    expect(scores.map((s) => [s.kind, s.matched, s.reference])).toEqual([['segment', 4, 13], ['function', 7, 11]]);
+    expect(Object.fromEntries(scores.flatMap((s) => s.missed.map((m) => [m.name, m.reason])))).toEqual({
+      ...Object.fromEntries(['HighFrequencySpender', 'UnaskedCustomer'].map((name) => [name, '没有活动用到'])),
+      ...Object.fromEntries(['DormantCustomer', 'FundCustomer', 'NearRetirementCustomer', 'NewCustomer', 'SeniorCustomer', 'WealthProductMaturityCustomer', 'YoungCustomer'].map((name) => [name, '只有 1 个活动用到，两个以上才提'])),
+      ...Object.fromEntries(['due_or_large', 'last_contact', 'latest_maturity', 'recent_calls'].map((name) => [name, '没有口径用到'])),
+    });
   });
 
   test('再抽一遍，写出来的两份文件逐字节相同', async () => {

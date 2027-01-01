@@ -1,0 +1,6 @@
+segment: NewCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - {path: daysSinceOpen, op: "<", value: 90}

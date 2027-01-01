@@ -1,0 +1,7 @@
+segment: HighFrequencySpender
+version: 1
+subject: Customer
+when:
+  all:
+    - {is_a: CreditCardHolder}
+    - {function: card_spend_count, with: {days: 30}, op: ">=", value: 5}

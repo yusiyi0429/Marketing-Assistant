@@ -31,9 +31,9 @@ function problemsOf(files: Record<string, string>, file: string): string[] {
   }
 }
 
-test('现有的 20 个活动、3 个客群、6 条策略全部通过', () => {
+test('现有的 20 个活动、12 个客群、6 条策略全部通过', () => {
   const compiled = compileRules(parseRules(rules), semantics, docs);
-  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 3, 6]);
+  expect([compiled.campaigns.length, compiled.segments.length, semantics.policies.length]).toEqual([20, 12, 6]);
 });
 
 type Case = [what: string, file: string, from: string, to: string, ...problems: string[]];

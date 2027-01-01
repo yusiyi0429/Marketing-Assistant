@@ -27,8 +27,5 @@ export const NAMED_ONLY = {
     'BondFund', 'CashManagementProduct', 'CoBrandedCreditCard', 'FixedIncomePlusProduct', 'GoldCreditCard', 'HybridFund',
     'MoneyMarketFund', 'NegotiableCertificateOfDeposit', 'PensionTargetFund', 'PensionWealthProduct', 'PlatinumCreditCard', 'StandardCreditCard',
   ],
-  others: [
-    'BillInstallment', 'CardSpendingCredit', 'CreditCardHolder', 'DemandDepositCustomer', 'DormantCustomer', 'FundAIP', 'FundCustomer', 'HighFrequencySpender',
-    'InstantDiscount', 'NearRetirementCustomer', 'NewCustomer', 'PersonalPensionAccount', 'SeniorCustomer', 'WealthProductMaturityCustomer', 'YoungCustomer',
-  ],
+  others: ['BillInstallment', 'CardSpendingCredit', 'DemandDepositCustomer', 'FundAIP', 'InstantDiscount', 'PersonalPensionAccount'],
 };

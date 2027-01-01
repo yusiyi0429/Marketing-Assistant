@@ -35,13 +35,14 @@ describe('类闭包', () => {
     expect(vocabulary.classes.get('PensionCampaign')!.ancestors).toEqual(['Campaign', 'PensionCampaign', 'WealthCampaign']);
   });
 
-  test('三个具名客群各有口径文件', () => {
+  test('12 个具名客群各有口径文件。活期资金客户的门槛还没有定，只有名称', () => {
     const segments = [...vocabulary.classes.values()].filter((c) => c.definedIn !== null);
     expect(segments.map((c) => [c.name, c.label])).toEqual([
-      ['AffluentCustomer', '财富客户'],
-      ['NearMaturityTimeDepositCustomer', '临期定存客户'],
-      ['PayrollCustomer', '代发工资客户'],
+      ['AffluentCustomer', '财富客户'], ['CreditCardHolder', '信用卡持卡客户'], ['DormantCustomer', '睡眠客户'], ['FundCustomer', '基金客户'], ['HighFrequencySpender', '高频消费客户'],
+      ['NearMaturityTimeDepositCustomer', '临期定存客户'], ['NearRetirementCustomer', '临近退休客户'], ['NewCustomer', '新客户'], ['PayrollCustomer', '代发工资客户'],
+      ['SeniorCustomer', '长辈客户'], ['WealthProductMaturityCustomer', '理财到期客户'], ['YoungCustomer', '年轻客户'],
     ]);
+    expect(vocabulary.classes.get('DemandDepositCustomer')).toMatchObject({ label: '活期资金客户', definedIn: null });
   });
 });
 

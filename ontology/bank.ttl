@@ -34,37 +34,46 @@
 :Customer     a owl:Class ; rdfs:label "客户"@zh .
 # campaign_docs/pension_week.md：“面向临近退休、手里正好有一笔定期要到期的客户，须同时满足：”
 :NearRetirementCustomer a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "临近退休客户"@zh ;
-    rdfs:comment "年龄接近退休、手中有定期存款即将到期的客户"@zh .
+    rdfs:comment "年满 55 周岁，持有 30 天内到期的定期存款。"@zh ;
+    :definedIn "rules/segments/near_retirement.yaml" .
 # campaign_docs/card_installment.md：“近期刷卡金额较大的持卡客户：持有我行信用卡，并且最近 30 天的信用卡消费合计达到 5,000 元。”
 # campaign_docs/card_reactivation.md：“手里有我行信用卡，但最近 90 天一笔消费都没有的客户。”
 :CreditCardHolder       a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "信用卡持卡客户"@zh ;
-    rdfs:comment "持有本机构信用卡的客户"@zh .
+    rdfs:comment "持有本机构信用卡的客户"@zh ;
+    :definedIn "rules/segments/credit_card_holder.yaml" .
 # campaign_docs/frequent_spender_cashback.md：“本活动奖励用卡频率高的客户，不与金额挂钩。”
 :HighFrequencySpender   a owl:Class ; rdfs:subClassOf :CreditCardHolder ; rdfs:label "高频消费客户"@zh ;
-    rdfs:comment "近期信用卡消费笔数较多的持卡客户"@zh .
+    rdfs:comment "持有信用卡，近 30 天信用卡消费不少于 5 笔。"@zh ;
+    :definedIn "rules/segments/high_frequency_spender.yaml" .
 # campaign_docs/fund_top_up.md：“部分基金客户买入后就不再操作。”
 :FundCustomer           a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "基金客户"@zh ;
-    rdfs:comment "已经持有基金的客户"@zh .
+    rdfs:comment "已经持有基金的客户"@zh ;
+    :definedIn "rules/segments/fund_customer.yaml" .
 # campaign_docs/fund_auto_invest.md：“年轻客户收入稳定、投资年限长，适合从小额定投开始接触基金。”
 :YoungCustomer          a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "年轻客户"@zh ;
-    rdfs:comment "25至45周岁的年轻客户"@zh .
+    rdfs:comment "25至45周岁的年轻客户"@zh ;
+    :definedIn "rules/segments/young_customer.yaml" .
 # campaign_docs/new_customer_deposit.md：“开户不满 90 天的新客户，并且名下还没有定期存款。”
 :NewCustomer            a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "新客户"@zh ;
-    rdfs:comment "开户时间较短的新开户客户"@zh .
+    rdfs:comment "开户不满 90 天。"@zh ;
+    :definedIn "rules/segments/new_customer.yaml" .
 # campaign_docs/large_certificate.md：“活期资金充裕的客户：名下活期存款合计在 20 万元及以上。”
 # campaign_docs/idle_cash_to_wealth.md：“钱放在活期里、还没有接触过理财的客户，两条都要满足：”
 :DemandDepositCustomer  a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "活期资金客户"@zh ;
     rdfs:comment "活期账户中留有较多资金的客户"@zh .
 # campaign_docs/wealth_maturity_renewal.md：“手里的理财产品快要到期的客户：从今天算起 15 天之内（含第 15 天）有理财产品到期，就在范围内，金额不限。”
 :WealthProductMaturityCustomer a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "理财到期客户"@zh ;
-    rdfs:comment "持有的理财产品即将到期的客户"@zh .
+    rdfs:comment "持有 15 天内到期的理财产品。"@zh ;
+    :definedIn "rules/segments/wealth_product_maturity.yaml" .
 # campaign_docs/dormant_wakeup.md：“睡眠客户唤醒活动方案”
 :DormantCustomer               a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "睡眠客户"@zh ;
-    rdfs:comment "长期没有动账或交易的客户"@zh .
+    rdfs:comment "开户满 365 天，近 180 天没有任何交易。"@zh ;
+    :definedIn "rules/segments/dormant_customer.yaml" .
 # campaign_docs/senior_deposit_care.md：“60 周岁及以上的长辈客户；”
 # campaign_docs/time_deposit_renewal.md：“年长客户同时符合“养老理财体验周”条件的，两个活动只推荐一个。”
 :SeniorCustomer                a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "长辈客户"@zh ;
-    rdfs:comment "年龄较高的年长客户"@zh .
+    rdfs:comment "60 周岁及以上。"@zh ;
+    :definedIn "rules/segments/senior_customer.yaml" .
 :Manager      a owl:Class ; rdfs:label "客户经理"@zh ; :unit "位"@zh .
 :Holding      a owl:Class ; rdfs:label "持有记录"@zh ; :unit "笔"@zh ;
     rdfs:comment "客户持有某个产品的一条记录。类层次挂在产品上，不挂在持有记录上。"@zh .

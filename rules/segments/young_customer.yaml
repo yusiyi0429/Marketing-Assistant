@@ -1,0 +1,6 @@
+segment: YoungCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - {path: age, op: between, value: [25, 45]}
