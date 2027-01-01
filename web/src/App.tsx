@@ -14,8 +14,6 @@ import { campaignAt, SITES } from './places.ts';
 import { SignIn } from './SignIn.tsx';
 
 const NAME = SITES[0].name;
-/** 页头和下面的内容两边对齐。 */
-const EDGES = 'min-h-22 px-[clamp(1.25rem,3.4vw,3rem)] md:px-[clamp(1.25rem,3.4vw,3rem)]';
 /** 标题栏里怎么写。 */
 const PHASES = { ready: '准备', talking: '谈话中', ended: '已结束' } as const;
 /** 签入的工号存在这里，刷新页面不用再选。 */
@@ -43,7 +41,7 @@ export function App() {
   if (operator) return <Station operator={operator} onSignOut={signOut} />;
   return (
     <div className="flex min-h-dvh flex-col">
-      <Header name={NAME} className={EDGES} />
+      <Header name={NAME} />
       {(operators ?? trouble) !== null && <SignIn operators={operators ?? []} trouble={trouble} onPick={signIn} />}
     </div>
   );
@@ -82,7 +80,7 @@ function Station({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   const run = call?.cards ?? state;
   return (
     <div className={`flex min-h-dvh flex-col ${!call && campaign ? 'md:h-dvh' : ''}`}>
-      <Header name={NAME} className={EDGES} center={call ? <Island call={call} desk={desk} /> : <Dial desk={desk} />} narrow={call ? 'alone' : 'below'}
+      <Header name={NAME} center={call ? <Island call={call} desk={desk} /> : <Dial desk={desk} />} narrow={call ? 'alone' : 'below'}
         person={{ name: operator.name, note: run?.release ? `基准日 ${run.as_of} · 发布 ${run.release}` : null, onSignOut: call ? null : onSignOut }} />
       {call && phase === 'ended' && <Unregistered call={call} onRetry={(key) => void desk.retry(key)} />}
       {call ? call.search ? <Inquiry key={call.no} call={call} search={call.search} desk={desk} /> : <Desk key={call.no} call={call} desk={desk} />

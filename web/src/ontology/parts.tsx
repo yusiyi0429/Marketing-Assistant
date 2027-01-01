@@ -1,10 +1,9 @@
-// 本体页、函数和动作页共用的几块：一节的标题，出处，用在哪里，定义的原文，向服务取内容，等着、取不到、没有这一样时看见什么。
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { ChevronDown, FileText, Hand, Megaphone, Minus, Pencil, ShieldCheck, Sigma, Table2, Users, Workflow } from 'lucide-react';
-import type { Definition, Ontology, Usage } from '../../../src/api.ts';
+// 本体页、函数和动作页共用的几块：一节的标题，用在哪里，定义的原文，向服务取内容，等着、取不到、没有这一样时看见什么。
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeft, Hand, Megaphone, Minus, Pencil, ShieldCheck, Sigma, Users } from 'lucide-react';
+import type { Ontology, Usage } from '../../../src/api.ts';
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '#ui/collapsible';
 import { Empty, EmptyHeader, EmptyTitle } from '#ui/empty';
 import { Skeleton } from '#ui/skeleton';
 import { fetching } from '../http.ts';
@@ -18,8 +17,11 @@ export const timeOf = (at: string): string => new Date(at).toLocaleString('zh-CN
 export const FOCUS = 'outline-none focus-visible:ring-3 focus-visible:ring-ring/40';
 
 export const Part = ({ title, children }: { title: ReactNode; children: ReactNode }) => (
-  <section className="mt-7"><h2 className="text-xs font-medium text-muted-foreground">{title}</h2>{children}</section>
+  <section className="mt-6"><h2 className="text-[0.8125rem] leading-5 font-medium text-muted-foreground">{title}</h2>{children}</section>
 );
+
+/** 平铺的一栏最上面那一行小字，下面一道横线。 */
+export const RULED = 'h-9 border-b border-foreground text-[0.8125rem] leading-5 text-muted-foreground';
 
 /** 打开的那一样叫什么，右边放能对它做的事。 */
 export const Title = ({ action, children }: { action?: ReactNode; children: ReactNode }) => (
@@ -54,23 +56,8 @@ export const Code = ({ children }: { children: string }) => (
   </pre>
 );
 
-/** 数据从哪里来，点开是定义的原文。太长的在斜杠和点后面折行。 */
-export function Origin({ source, definition }: { source: string; definition: Definition | null }) {
-  const Icon = source.startsWith('由') ? Workflow : source.includes('/') ? FileText : Table2;
-  const line = <><Icon className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0">{source.split(/(?<=[/.])/).map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)}</span></>;
-  if (definition === null) return <p className="mt-5 flex items-center gap-2 rounded-3xl bg-muted/60 px-4 py-2.5 text-sm">{line}</p>;
-  return (
-    <Collapsible className="mt-5 rounded-3xl bg-muted/60 text-sm">
-      <CollapsibleTrigger className={`group/origin flex w-full items-center gap-2 rounded-3xl px-4 py-2.5 text-left ${FOCUS}`}>
-        {line}<span className="ml-auto shrink-0 text-xs text-muted-foreground">定义</span>
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform duration-300 ease-spring group-data-panel-open/origin:rotate-180" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0">
-        <div className="px-4 pt-1 pb-4"><p className="mb-2 text-xs text-muted-foreground">{definition.file}{definition.line > 1 && ` 第 ${definition.line} 行`}</p><Code>{definition.text}</Code></div>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
+/** 窄屏上从打开的一样回到列表。 */
+export const Back = ({ href }: { href: string }) => <Button variant="ghost" size="sm" className="mb-3 -ml-2.5" nativeButton={false} render={<a href={href} />}><ArrowLeft data-icon="inline-start" />全部</Button>;
 
 /** 去改这一条。 */
 export const Edit = ({ href, label = '修改' }: { href: string; label?: string }) => <Button variant="secondary" nativeButton={false} render={<a href={href} />}><Pencil data-icon="inline-start" />{label}</Button>;

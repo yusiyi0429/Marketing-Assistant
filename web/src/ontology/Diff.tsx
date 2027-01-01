@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import type { WritePlan } from '../../../src/api.ts';
 import { aligned, type Mark } from '../../../src/line-diff.ts';
+import { changedIn } from './edits.ts';
 
 const NEAR = 2;
 const SIGNS: Record<Mark, string> = { same: ' ', gone: '−', come: '+' };
@@ -16,7 +17,7 @@ const Lines = ({ children }: { children: ReactNode }) => <pre className="font-mo
 export const Hunks = ({ files }: { files: WritePlan['files'] }) => (
   <ul className="flex flex-col gap-3">
     {files.map(({ file, hunks }) => (
-      <li key={file} className="rounded-3xl bg-background px-5 py-4">
+      <li key={file} className="rounded-3xl bg-muted/60 px-5 py-4">
         <p className="text-xs text-muted-foreground wrap-anywhere">{file}</p>
         {hunks.map(({ line, removed, added }) => (
           <div key={line} className="mt-2.5">
@@ -29,6 +30,19 @@ export const Hunks = ({ files }: { files: WritePlan['files'] }) => (
   </ul>
 );
 
+/** 要写的几行，一行只划掉变了的那几个字。前后行数不一样的，照原样一行一行列。 */
+export const Edits = ({ files }: { files: WritePlan['files'] }) => (
+  <div className="flex flex-col gap-2.5 bg-card px-4 py-3.5 font-mono text-[0.8125rem] leading-5.5 wrap-anywhere">
+    {files.map(({ file, hunks }) => (
+      <div key={file}>
+        <p className="text-muted-foreground">{file}{hunks.length === 1 && ` 第 ${hunks[0]!.line} 行`}</p>
+        {hunks.map(({ line, removed, added }) => (removed.length === added.length
+          ? removed.map((text, i) => { const { head, gone, come, tail } = changedIn(text.trim(), added[i]!.trim()); return <p key={`${line}/${i}`}>{head}{gone && <><s className="text-muted-foreground">{gone}</s> </>}{come}{tail}</p>; })
+          : <Lines key={line}>{removed.map((text, i) => <Row key={`-${i}`} mark="gone" text={text} />)}{added.map((text, i) => <Row key={`+${i}`} mark="come" text={text} />)}</Lines>))}
+      </div>
+    ))}
+  </div>
+);
 /** 一处定义的前后对照。没有变的只留旁边两行。 */
 export function Diff({ before, after }: { before: string | null; after: string | null }) {
   const linesOf = (text: string | null) => (text === null ? [] : text.split('\n').map((line) => ({ text: line })));

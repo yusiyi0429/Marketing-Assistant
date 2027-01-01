@@ -1,20 +1,20 @@
 // 本体平台，见实施计划第 12.5 节，四页：抽取，本体，函数和动作，发布。中间两页看的是正在运行的发布，看不用签入，改要签入。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { LogOut } from 'lucide-react';
-import type { Ontology, Operator } from '../../../src/api.ts';
-import { Avatar, AvatarFallback } from '#ui/avatar';
+import type { Ontology, Operator, Todo } from '../../../src/api.ts';
 import { Button } from '#ui/button';
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '#ui/empty';
 import { Tabs, TabsList, TabsTrigger } from '#ui/tabs';
-import { Header } from '../Header.tsx';
+import { EDGES, Header } from '../Header.tsx';
 import { fetching, get } from '../http.ts';
 import { SignIn } from '../SignIn.tsx';
 import { ExtractionPage } from './Extraction.tsx';
 import { FunctionsPage } from './Functions.tsx';
-import { OntologyPage } from './Ontology.tsx';
+import { isStill, OntologyPage } from './Ontology.tsx';
 import { Pending } from './parts.tsx';
 import { NAME, PAGES, placeOf, type Page } from './places.ts';
 import { ReleasesPage } from './Releases.tsx';
+import { Search } from './Search.tsx';
+import { ThresholdPage } from './Threshold.tsx';
 
 /** 签入的工号存在这里，刷新页面不用再选。和客户经理的分开存，两边不是同一份名单。 */
 const SIGNED_IN = 'steward';
@@ -52,9 +52,12 @@ export function App() {
     addEventListener('scroll', keep, { passive: true });
     return () => removeEventListener('scroll', keep);
   }, []);
+  const shown = useRef('');
   useLayoutEffect(() => {
     last.current[place.page] = hash;
-    scrollTo(0, place.name === null ? offsets.current[place.page] : 0);
+    const screen = isStill(place) ? 'impact' : hash;
+    if (screen !== shown.current) scrollTo(0, place.name === null ? offsets.current[place.page] : 0);
+    shown.current = screen;
   }, [hash]);
   const [customer, setCustomer] = useState(''); // 试的那一位，两页来回看都还在
 
@@ -69,31 +72,44 @@ export function App() {
     setId(picked);
   };
 
+  const [todo, setTodo] = useState<Todo | null>(null);
+  const [changes, setChanges] = useState(0); // 处置、写文件、复核过几次，做完一次数就重新取
+  const onChanged = () => setChanges((n) => n + 1);
+  useEffect(() => {
+    let over = false;
+    const got = (now: Todo | null) => { if (!over) setTodo(now); };
+    void get<Todo>('/api/ontology/todo').then(got, () => got(null)); // 取不到就不写数
+    return () => { over = true; };
+  }, [place.page, visit, changes]);
+
+  /** 正在改的客群，只要挪一个数就能改的。 */
+  const gated = place.page === 'functions' && place.group === 'segments' && place.editing ? ontology?.classes.find((c) => c.name === place.name && c.gate && c.definition) : undefined;
   function page() {
     const needsName = place.page === 'extraction' || place.page === 'releases' || place.editing;
     if (needsName && operator === null) return (operators ?? absent) !== null && <SignIn operators={operators ?? []} none="没有这个人" trouble={absent} onPick={sign} />;
-    if (operator && (place.page === 'extraction' || place.page === 'releases')) {
-      // 启用、写进文件以后，别的页看的也是新的。换一位签入就从头来
-      return place.page === 'extraction' ? <ExtractionPage key={operator.id} operator={operator} name={place.name} /> : <ReleasesPage key={operator.id} operator={operator} name={place.name} onActivated={load} />;
-    }
-    if (ontology) return place.page === 'functions' ? <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} editor={place.editing ? operator : null} /> : <OntologyPage ontology={ontology} name={place.name} editor={place.editing ? operator : null} />;
-    if (trouble === null) return <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" />;
+    // 启用、写进文件以后，别的页看的也是新的。换一位签入就从头来
+    if (operator && place.page === 'extraction') return <ExtractionPage key={operator.id} operator={operator} name={place.name} onChanged={onChanged} />;
+    if (operator && place.page === 'releases') return <ReleasesPage key={operator.id} operator={operator} name={place.name} onChanged={onChanged} onActivated={load} />;
+    if (ontology && operator && gated) return <ThresholdPage key={gated.name} segment={gated} operator={operator} />;
+    if (ontology && place.page === 'functions') return <FunctionsPage ontology={ontology} place={place} trial={{ customer, onCustomer: setCustomer }} editor={place.editing ? operator : null} />;
+    if (ontology && place.page === 'ontology') return <OntologyPage ontology={ontology} place={place} editor={place.editing ? operator : null} />;
+    if (trouble === null) return <Pending className={`mx-auto w-full max-w-[96rem] flex-1 pb-8 ${EDGES}`} />;
     return <Empty><EmptyHeader><EmptyTitle>{trouble}</EmptyTitle></EmptyHeader><EmptyContent><Button onClick={load}>重试</Button></EmptyContent></Empty>;
   }
 
+  const isSplit = place.page === 'extraction' || (place.page === 'functions' && !gated); // 左右两栏各自滚动的，宽屏上正好一屏
   return (
-    <div className="flex min-h-dvh flex-col lg:h-dvh">
-      <Header name={NAME} narrow="below" center={
-        <Tabs value={place.page} onValueChange={(to: Page) => { location.hash = last.current[to]; }}>
-          <TabsList className="group-data-horizontal/tabs:h-10">{Object.entries(PAGES).map(([key, label]) => <TabsTrigger key={key} value={key} className="px-3 sm:px-5">{label}</TabsTrigger>)}</TabsList>
+    <div className={`flex min-h-dvh flex-col ${isSplit ? 'lg:h-dvh' : ''}`}>
+      <Header name={NAME} narrow="below" person={{ name: operator?.name ?? null, note: ontology && `基准日 ${ontology.as_of} · 发布 ${ontology.release}`, onSignOut: () => sign(null) }} center={
+        <Tabs value={place.page} onValueChange={(to: Page) => { location.hash = last.current[to]; }} className="items-center">
+          <TabsList variant="solid">
+            {(Object.entries(PAGES) as [Page, string][]).map(([key, label]) => (
+              <TabsTrigger key={key} value={key} className="px-2.75 text-[0.9375rem] md:px-4.5">{label}{(key === 'extraction' || key === 'releases') && todo !== null && todo[key] > 0 && <span className="text-[0.8125rem] font-normal opacity-72">{todo[key]}</span>}</TabsTrigger>
+            ))}
+          </TabsList>
         </Tabs>
       }>
-        {ontology && <p className="mr-1 text-xs text-muted-foreground max-md:hidden">基准日 {ontology.as_of} · 发布 {ontology.release}</p>}
-        {operator && (
-          <Button variant="ghost" className="gap-2 pl-1.5" aria-label={`${operator.name}，签出`} title="签出" onClick={() => sign(null)}>
-            <Avatar size="sm"><AvatarFallback className="bg-primary text-primary-foreground">{operator.name[0]}</AvatarFallback></Avatar><span className="max-lg:hidden">{operator.name}</span><LogOut data-icon="inline-end" />
-          </Button>
-        )}
+        {ontology && <Search ontology={ontology} />}
       </Header>
       {page()}
     </div>

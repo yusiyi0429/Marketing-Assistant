@@ -15,15 +15,20 @@ export const GROUPS: Record<Group, string> = { functions: '汇总', segments: '�
 export const PAGES = { extraction: '抽取', ontology: '本体', functions: '函数和动作', releases: '发布' } as const;
 export type Page = keyof typeof PAGES;
 
-/** 本体页上的 name 是类、属性、关系、策略、活动的名字，它们在一个命名空间里，不会重。抽取页上是候选的编号，发布页上是发布号。没有选的是空的。 */
+/**
+ * 本体页上的 name 是类、属性、关系、策略、活动的名字，它们在一个命名空间里，不会重。看影响时还有数据表和函数，也不会重。
+ * 抽取页上是候选的编号，发布页上是发布号。没有选的是空的。
+ */
 export type Place = { /** 正在改它。 */ editing?: true } & (
-  | { page: 'extraction' | 'ontology' | 'releases'; name: string | null }
+  | { page: 'extraction' | 'releases'; name: string | null }
+  | { page: 'ontology'; name: string | null; /** 看的是影响，不是关系。 */ impact?: true }
   | { page: 'functions'; group: Group | null; name: string | null; params: Record<string, number> });
 
 export function placeOf(hash: string): Place {
   const [path = '', query] = hash.replace(/^#?\/?/, '').split('?');
   const [first = '', name = '', last = ''] = path.split('/');
   if (first === 'extraction' || first === 'releases') return { page: first, name: decoded(name) };
+  if (first === 'impact') return { page: 'ontology', name: name || null, impact: true };
   if (!Object.hasOwn(GROUPS, first)) return { page: 'ontology', name: first || null, ...(name === 'edit' && { editing: true }) };
   const params = Object.fromEntries([...new URLSearchParams(query)].map(([key, value]) => [key, Number(value)]));
   return { page: 'functions', group: name === '' ? null : first as Group, name: name || null, params, ...(last === 'edit' && { editing: true }) };
@@ -39,10 +44,16 @@ function decoded(name: string): string | null {
 }
 
 export const termAt = (name: string): string => `#/${name}`;
+/** 改了它会动到哪里。 */
+export const impactAt = (name: string | null): string => (name === null ? '#/impact' : `#/impact/${name}`);
+/** 没接数据的清单，在地址里占名字的位置。 */
+export const UNCONNECTED = 'unconnected';
 export const candidateAt = (id: string): string => `#/extraction/${encodeURIComponent(id)}`;
 /** 写进文件之前先看的那一页，在地址里占候选编号的位置。候选的编号里都有冒号，撞不上。 */
 export const WRITING = 'writing';
-export const releaseAt = (id: number): string => `#/releases/${id}`;
+/** 还没有提交的改动，在地址里占发布号的位置。 */
+export const WORKING = 'working';
+export const releaseAt = (id: number | typeof WORKING): string => `#/releases/${id}`;
 export function itemAt(group: Group, name: string, params: Record<string, number> = {}): string {
   const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])).toString();
   return `#/${group}/${name}${query === '' ? '' : `?${query}`}`;

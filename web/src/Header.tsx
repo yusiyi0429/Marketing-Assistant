@@ -1,20 +1,22 @@
 // 两个入口共用的页头：左边是现在这个入口，点开换到另一个，中间和右边由各自的页面放。narrow 是窄屏上中间那块怎么放：alone 只留它，below 放到第二行。
 import { useState, type ReactNode } from 'react';
-import { Check, LogOut, Moon, Sun } from 'lucide-react';
-import { cn } from 'cn';
+import { Check, LogOut, Moon, Sun, UserRound } from 'lucide-react';
 import { Button } from '#ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '#ui/dropdown-menu';
 import { SITES } from './places.ts';
 
-/** 签入的这一位。note 是基准日和发布号；正在谈的不能签出，onSignOut 是空的。 */
-export type Person = { name: string; note: string | null; onSignOut: (() => void) | null };
+/** 签入的这一位，还没有签入的 name 是空的。note 是基准日和发布号；正在谈的不能签出，onSignOut 是空的。 */
+export type Person = { name: string | null; note: string | null; onSignOut: (() => void) | null };
 
-/** person 是客户经理的页面用的：右边只留姓名，别的都在点开的菜单里。没有 person 的，右边是 children 和换深浅色。 */
-export const Header = ({ name, center, narrow, person, className, children }: { name: string; center?: ReactNode; narrow?: 'alone' | 'below'; person?: Person; className?: string; children?: ReactNode }) => (
-  <header data-narrow={narrow} className={cn('group/header sticky top-0 z-20 mx-auto grid w-full max-w-[96rem] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 bg-linear-to-b from-background from-70% px-4 py-3 md:px-6 md:py-4', className)}>
+/** 页头和下面的内容两边对齐。 */
+export const EDGES = 'px-[clamp(1.25rem,3.4vw,3rem)]';
+
+/** 右边是 children 和姓名，别的都在姓名点开的菜单里。没有 person 的只能换深浅色。 */
+export const Header = ({ name, center, narrow, person, children }: { name: string; center?: ReactNode; narrow?: 'alone' | 'below'; person?: Person; children?: ReactNode }) => (
+  <header data-narrow={narrow} className={`group/header sticky top-0 z-20 mx-auto grid min-h-22 w-full max-w-[96rem] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 bg-linear-to-b from-background from-70% py-3 md:py-4 ${EDGES}`}>
     <Switcher name={name} />
     <div className="col-start-2 group-data-[narrow=alone]/header:max-sm:col-span-3 group-data-[narrow=alone]/header:max-sm:col-start-1 group-data-[narrow=below]/header:max-sm:col-span-3 group-data-[narrow=below]/header:max-sm:col-start-1 group-data-[narrow=below]/header:max-sm:row-start-2">{center}</div>
-    <div className="col-start-3 row-start-1 flex items-center justify-end gap-2 group-data-[narrow=alone]/header:max-sm:hidden">{person ? <PersonMenu person={person} /> : <>{children}<ThemeButton /></>}</div>
+    <div className="col-start-3 row-start-1 flex items-center justify-end gap-1 group-data-[narrow=alone]/header:max-sm:hidden">{children}{person ? <PersonMenu person={person} /> : <ThemeButton />}</div>
   </header>
 );
 
@@ -52,12 +54,13 @@ function PersonMenu({ person: { name, note, onSignOut } }: { person: Person }) {
   const { dark, flip } = useTheme();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="pill" className="border-0 px-4.5" />}>{name}</DropdownMenuTrigger>
+      {name === null ? <DropdownMenuTrigger render={<Button variant="ghost" size="icon-pill" aria-label="没有签入" />}><UserRound /></DropdownMenuTrigger>
+        : <DropdownMenuTrigger render={<Button variant="ghost" size="pill" className="border-0 px-4.5" />}>{name}</DropdownMenuTrigger>}
       <DropdownMenuContent align="end" className="w-auto min-w-52" sideOffset={8}>
         <DropdownMenuGroup>
           {note !== null && <DropdownMenuLabel>{note}</DropdownMenuLabel>}
           <DropdownMenuItem className="min-h-11" onClick={flip}>{dark ? <Sun /> : <Moon />}{dark ? '换成浅色' : '换成深色'}</DropdownMenuItem>
-          <DropdownMenuItem className="min-h-11" disabled={onSignOut === null} onClick={() => onSignOut?.()}><LogOut />签出</DropdownMenuItem>
+          {name !== null && <DropdownMenuItem className="min-h-11" disabled={onSignOut === null} onClick={() => onSignOut?.()}><LogOut />签出</DropdownMenuItem>}
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
