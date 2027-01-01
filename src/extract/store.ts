@@ -48,6 +48,14 @@ export async function storedCandidates(client: Client): Promise<Stored[]> {
   return rows;
 }
 
+/** 页面上还有几条没有处置。只算每个来源最近一次抽到的，和上面取的是同一批。 */
+export async function undecided(client: Client): Promise<number> {
+  const { rows } = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM app.candidate c
+     WHERE c.disposal IS NULL AND c.written_at IS NULL AND c.extracted_at = (SELECT max(l.extracted_at) FROM app.candidate l WHERE l.source = c.source)`);
+  return rows[0]!.n;
+}
+
 export async function decide(client: Client, id: string, disposal: Disposal | null, operatorId: string): Promise<void> {
   await client.query(
     `UPDATE app.candidate SET disposal = $2, decided_by = CASE WHEN $2::jsonb IS NOT NULL THEN $3 END, decided_at = CASE WHEN $2::jsonb IS NOT NULL THEN now() END

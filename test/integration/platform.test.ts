@@ -3,14 +3,20 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import type { Ontology, Spread, Trial } from '../../src/api.ts';
+import type { Ontology, Spread, Sweep, Todo, Trial } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
-import { activate, createRelease } from '../../src/engine/release.ts';
+import { activate, activeRun, createRelease, semanticsOf } from '../../src/engine/release.ts';
 import { extract, writeExtraction, type Extraction } from '../../src/extract/extract.ts';
+import { gateOf } from '../../src/platform/gate.ts';
+import { sweepOf } from '../../src/platform/sweep.ts';
+import { compileRules } from '../../src/rules/compile.ts';
+import { parseRules } from '../../src/rules/load.ts';
+import type { Node } from '../../src/rules/tree.ts';
 import { createApp } from '../../src/server/app.ts';
 import { readTree } from '../fixtures.ts';
+import { contactableSql, ORACLE } from '../oracle.ts';
 import { inParallel, temporaryDatabase, NAMED_ONLY } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -163,6 +169,84 @@ test('全部定义一次取齐，条数和业务表相同', async () => {
   expect(Object.fromEntries(body.classes.map((c) => [c.name, c.count]))).toEqual(expected);
   for (const name of ['NearMaturityTimeDepositCustomer', 'PayrollCustomer', 'AffluentCustomer'] as const) expect(expected[name], name).toBeGreaterThan(0);
   expect(body.functions.map((f) => f.name).sort()).toEqual(['average_assets', 'card_spend_count', 'card_spend_total', 'connected_calls', 'demand_deposit_total', 'due_or_large', 'last_contact', 'latest_maturity', 'phone_contacts', 'platinum_card_count', 'recent_calls']);
+});
+
+/** 照 test/oracle.ts 的写法数人，客户表叫 c，$1 是基准日。 */
+const headcount = async (sql: string) => Number((await db.query<{ n: string }>(`SELECT count(*) AS n FROM customer c WHERE $1::date IS NOT NULL AND ${sql}`, [AS_OF])).rows[0]!.n);
+
+test('接没接数据、看漏了几笔、能联系几位，和业务表相同', async () => {
+  const { body } = await request<Ontology>('');
+  expect(body.classes.filter((c) => !c.connected).map((c) => c.name).sort()).toEqual([...NAMED_ONLY.products, ...NAMED_ONLY.others].sort());
+  const held = async (name: string) => Number((await db.query<{ n: string }>("SELECT count(*) AS n FROM holding JOIN product USING (product_id) WHERE product_name LIKE $1 || '%'", [name])).rows[0]!.n);
+  const names = {
+    GoldCreditCard: '信用卡金卡', CoBrandedCreditCard: '信用卡联名卡', StandardCreditCard: '信用卡普卡', PlatinumCreditCard: '信用卡白金卡', MoneyMarketFund: '货币基金', PensionWealthProduct: '养老理财',
+    BondFund: '债券基金', NegotiableCertificateOfDeposit: '大额存单', PensionTargetFund: '养老目标基金', FixedIncomePlusProduct: '固收增强', HybridFund: '混合基金',
+  };
+  const missed = Object.fromEntries(body.classes.filter((c) => c.missed !== null).map((c) => [c.name, c.missed]));
+  expect(Object.keys(missed).sort()).toEqual(Object.keys(names).sort());
+  for (const [cls, name] of Object.entries(names)) expect(missed[cls], cls).toBe(await held(name));
+  expect(missed.GoldCreditCard).toBeGreaterThan(0);
+
+  for (const { name, contactable } of body.campaigns) expect(contactable, name).toBe(await headcount(contactableSql(name)));
+  // 没接数据的类不在图上
+  const shown = new Set([...body.tables.flatMap((t) => t.classes), ...body.flow.map((f) => f.from)]);
+  for (const name of [...NAMED_ONLY.products, ...NAMED_ONLY.others]) expect(shown).not.toContain(name);
+  expect(body.tables.find((t) => t.name === 'product')!.classes).toEqual(['Product', 'DemandDeposit', 'TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit', 'WealthProduct', 'Fund', 'CreditCard']);
+  // 自己有表，没有一条口径用到
+  expect(body.tables.find((t) => t.name === 'inquiry')!.classes).toEqual(['Inquiry']);
+});
+
+test('没有候选、没有别的发布时，页头上的数都是 0', async () => {
+  expect(await request<Todo>('/todo')).toEqual({ status: 200, body: { extraction: 0, releases: 0 } });
+});
+
+describe('门槛扫描', () => {
+  const atGate = (sql: string, gate: number) => sql.replaceAll('>= 500000', `>= ${gate}`);
+
+  test('每个门槛圈到几位、各活动能联系几位，和手写 SQL 相同；现在的门槛和引擎里的相同', async () => {
+    const { status, body } = await request<Sweep>('/segments/AffluentCustomer/sweep');
+    expect([status, body.segment, body.label, body.value, body.scale, body.unit, body.step]).toEqual([200, 'AffluentCustomer', '财富客户', 500_000, 10_000, '万元', 50_000]);
+    expect(body.campaigns).toEqual([{ name: 'AffluentWealthInvite', label: '财富客户专属理财' }, { name: 'PlatinumUpgrade', label: '白金卡升级' }]);
+    expect(body.quotes.map((q) => [q.campaign, q.text])).toEqual([['AffluentWealthInvite', '平均达到 50 万元及以上'], ['PlatinumUpgrade', '平均不低于 50 万元']]);
+    expect([body.points.length, body.points[0]!.value, body.points.at(-1)!.value]).toEqual([101, 200_000, 1_200_000]);
+    for (const gate of [200_000, 310_000, 500_000, 600_000, 850_000, 1_200_000]) {
+      const point = body.points.find((p) => p.value === gate)!;
+      expect(point, String(gate)).toEqual({
+        value: gate, count: await headcount(`${assets(3)} >= ${gate}`),
+        contactable: [await headcount(atGate(contactableSql('AffluentWealthInvite'), gate)), await headcount(atGate(contactableSql('PlatinumUpgrade'), gate))],
+      });
+    }
+    const { body: now } = await request<Ontology>('');
+    const current = body.points.find((p) => p.value === body.value)!;
+    expect(current.count).toBe(now.classes.find((c) => c.name === 'AffluentCustomer')!.count);
+    expect(current.contactable).toEqual(body.campaigns.map(({ name }) => now.campaigns.find((c) => c.name === name)!.contactable));
+    expect(current.contactable.every((n) => n > 0)).toBe(true);
+  });
+
+  test('反过来用、写在“或”里的活动，也和手写 SQL 相同；不在生效期的一直是 0', async () => {
+    const run = await activeRun(db, stack);
+    const files = readTree('ontology', 'rules', 'functions', 'actions');
+    const semantics = await semanticsOf(stack, files);
+    const compiled = compileRules(parseRules(files), semantics);
+    const [affluent, payroll] = ['AffluentCustomer', 'PayrollCustomer'].map((name) => compiled.segments.find((s) => s.segment.name === name)!);
+    const member = ({ segment, definition }: typeof affluent & {}, negated: boolean): Node => ({ kind: 'member', negated, segment, definition });
+    const dormant = compiled.campaigns.find((c) => c.campaign.name === 'DormantWakeup')!;
+    const eligibility: Node = { kind: 'all', items: [{ kind: 'any', items: [member(affluent!, true), member(payroll!, false)] }] };
+    const swept = (on: typeof run) => sweepOf(on, { ...compiled, campaigns: [{ ...dormant, eligibility, rule: { ...dormant.rule, when: { all: [{ path: 'age', op: '>', value: 0 }] } } }] }, affluent!, gateOf(affluent!.definition, semantics.vocabulary.enumValues)!);
+    const { points } = await swept(run);
+    const { suitability, contact } = ORACLE.DormantWakeup!;
+    const isPayroll = `EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND ${D} - t.txn_date < 60)`;
+    for (const gate of [200_000, 500_000, 1_000_000]) {
+      const expected = await headcount(`(NOT coalesce(${assets(3)} >= ${gate}, false) OR ${isPayroll}) AND (${suitability}) AND (${contact})`);
+      expect(points.find((p) => p.value === gate)!.contactable, String(gate)).toEqual([expected]);
+    }
+    const ended = await swept({ ...run, campaigns: run.campaigns.map((c) => ({ ...c, inEffect: false })) });
+    expect(new Set(ended.points.flatMap((p) => p.contactable))).toEqual(new Set([0]));
+  });
+
+  test('没有门槛的客群、不是客群的，404', async () => {
+    for (const name of ['PayrollCustomer', 'Customer', 'nothing']) expect((await request(`/segments/${name}/sweep`)).status, name).toBe(404);
+  });
 });
 
 describe('函数的分布', () => {

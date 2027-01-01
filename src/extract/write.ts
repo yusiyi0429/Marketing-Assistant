@@ -12,10 +12,10 @@ import { generate } from '../rules/generate.ts';
 import { parseRules, RuleProblems } from '../rules/load.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import { compose, type Choice, type Composed } from './adopt.ts';
-import { movesPeople, pendingOf, withChanges, type StoredChange } from './changes.ts';
 import { readTerm } from './edit-text.ts';
 import { hunksOf } from './hunks.ts';
 import { BANK, lineage, readStatements } from './ontology-text.ts';
+import { movesPeople, pendingOf, withChanges, type StoredChange } from './pending.ts';
 
 // ---------- 核对 ----------
 
@@ -40,9 +40,12 @@ const itemsIn = ({ vocabulary: { classes, properties, enumValues }, constraints,
 function edited(before: Semantics, files: Files, changes: StoredChange[]): Semantics {
   const after = structuredClone(before);
   const { classes, properties, enumValues } = after.vocabulary;
-  for (const { target } of changes) {
+  for (const { target, pieces } of changes) {
     const fields = readTerm(files, target);
-    if (fields === null) continue; // 函数和客群的原文不在本体里
+    if (fields === null) { // 函数和客群的原文不在本体里，挪门槛时只带上那个客群的说明
+      for (const { file, name } of pieces) if (file === BANK) classes.get(name!)!.comment = readTerm(files, name!)!.comment;
+      continue;
+    }
     const { label, synonyms, comment, unit, derivation, limits } = fields;
     const term = { label, synonyms, comment };
     for (const value of enumValues) if (value.name === target) Object.assign(value, term);
@@ -163,7 +166,7 @@ function chores(changed: string[], added: string[], affected: string[]): string[
   ];
 }
 
-const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const hashOf = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** 会读到的文件现在的样子。 */
 export const stateOf = (root: string): string => hashOf([workingFiles(root), workingDocs(root)]);
 

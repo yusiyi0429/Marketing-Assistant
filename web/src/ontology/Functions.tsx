@@ -5,6 +5,7 @@ import type { Ontology, OntologyAction, OntologyClass, OntologyFunction, Ontolog
 import { Badge } from '#ui/badge';
 import { Button } from '#ui/button';
 import { Card } from '#ui/card';
+import { EDGES } from '../Header.tsx';
 import { get } from '../http.ts';
 import { Editing } from './Editing.tsx';
 import { Code, count, Edit, fading, FOCUS, Missing, Part, Pending, Point, Points, Sheet, Tag, Trouble, useAnswer, Uses, useTitle } from './parts.tsx';
@@ -40,7 +41,7 @@ export function FunctionsPage({ ontology, place, trial, editor }: { ontology: On
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { if (picked) void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, [group, name]);
   return (
-    <main className="mx-auto grid w-full max-w-[96rem] flex-1 gap-6 px-4 pb-4 md:px-6 md:pb-6 lg:min-h-0 lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]">
+    <main className={`mx-auto grid w-full max-w-[96rem] flex-1 gap-6 pb-4 md:pb-6 lg:min-h-0 lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)] ${EDGES}`}>
       <nav ref={nav} aria-label="函数和动作" className={`-m-2 min-h-0 overflow-y-auto p-2 ${picked ? 'max-lg:hidden' : ''}`}>
         {groups.map((g) => {
           const Icon = ICONS[g];

@@ -2,7 +2,7 @@
 // 只看发布里的文件和语义层，不查业务数据。约定见实施计划第 12.5 节。
 import { parse } from 'yaml';
 import { compileActions, KINDS, type Action, type Value } from '../actions/compile.ts';
-import type { Definition, FunctionCall, Ontology, OntologyClass, Usage } from '../api.ts';
+import type { Definition, FunctionCall, Ontology, OntologyCampaign, OntologyClass, Usage } from '../api.ts';
 import { compileRules, type Compiled } from '../rules/compile.ts';
 import { callsIn } from '../rules/functions.ts';
 import { INFERRED, topLevel, type ManifestCampaign } from '../rules/generate.ts';
@@ -13,6 +13,7 @@ import type { Aggregated, Node, Records } from '../rules/tree.ts';
 import { columnOf } from '../semantic/bindings.ts';
 import type { Semantics } from '../semantic/semantics.ts';
 import type { ClassTerm, PropertyTerm } from '../semantic/vocabulary.ts';
+import { gateOf } from './gate.ts';
 
 type Files = Record<string, string>;
 
@@ -22,8 +23,8 @@ export type CallSite = FunctionCall & { function: string; node: Aggregated };
 export type Definitions = {
   compiled: Compiled;
   sites: CallSite[];
-  /** 条数要查业务数据，另外再填。 */
-  view: Omit<Ontology, 'release' | 'as_of' | 'classes'> & { classes: Omit<OntologyClass, 'count'>[] };
+  /** 条数、人数、接没接数据要查业务数据，另外再填。tables 和 flow 里没接数据的类也还在。 */
+  view: Omit<Ontology, 'release' | 'as_of' | 'classes' | 'campaigns'> & { classes: Omit<OntologyClass, 'count' | 'connected' | 'missed'>[]; campaigns: Omit<OntologyCampaign, 'contactable'>[] };
 };
 
 const TYPE_WORDS: Record<string, string> = { 'xsd:integer': '整数', 'xsd:decimal': '数字', 'xsd:date': '日期', 'xsd:time': '时间', 'xsd:dateTime': '日期和时间', 'xsd:boolean': '是或否', 'xsd:string': '文字' };
@@ -44,6 +45,22 @@ export function* termsIn(node: Node): Generator<string> {
     case 'member': yield node.segment.name; yield* termsIn(node.definition); break;
     case 'exists': yield* ofRecords(node); break;
     case 'aggregate': yield* ofRecords(node); if (node.property) yield* ofProperty(node.property);
+  }
+}
+
+/** 一条条件直接用到的类、换算和客群。called 里的几条原来是引用函数的，它们用到的是函数，不往里看。 */
+function* sourcesOf(node: Node, called: Set<Node>): Generator<string> {
+  const ofProperty = ({ name, domain, derived }: PropertyTerm) => (derived ? name : domain!);
+  if (called.has(node)) return;
+  switch (node.kind) {
+    case 'all':
+    case 'any': for (const item of node.items) yield* sourcesOf(item, called); break;
+    case 'compare': yield ofProperty(node.property); break;
+    case 'class': yield* [node.property.range!, ...node.class.descendants]; break;
+    case 'about': break; // 说的是正在判断的这个活动
+    case 'member': yield node.segment.name; break;
+    case 'exists': yield node.record.name; yield* sourcesOf(node.where, called); break;
+    case 'aggregate': yield node.record.name; yield* sourcesOf(node.where, called); if (node.property) yield ofProperty(node.property);
   }
 }
 
@@ -94,10 +111,11 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
       users.get(term)![kind].add(user);
     }
   }
-  for (const { rule, at } of compiled.functions) {
+  const computed = compiled.functions.map(({ rule, at }): { name: string; node: Aggregated } => {
     const least = Object.fromEntries(Object.entries(rule.params ?? {}).map(([param, { min }]) => [param, min]));
-    note(['Customer', ...termsIn({ kind: 'aggregate', ...at(least), op: '>=', value: 0, missing: 'fail' })], 'functions', rule.function);
-  }
+    return { name: rule.function, node: { kind: 'aggregate', ...at(least), op: '>=', value: 0, missing: 'fail' } };
+  });
+  for (const { name, node } of computed) note(['Customer', ...termsIn(node)], 'functions', name);
   for (const { segment, definition } of compiled.segments) note(['Customer', ...termsIn(definition)], 'segments', segment.name);
   for (const { campaign, eligibility } of compiled.campaigns) {
     note(['Customer', ...termsIn(eligibility), ...INFERRED, ...classes.get(campaign.class)!.ancestors], 'campaigns', campaign.name);
@@ -130,6 +148,21 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
     const node = nodeAt(root, path) as Aggregated;
     return { ...where, function: call.function, params: (call.with ?? {}) as Record<string, number>, text: say(node), node };
   }));
+
+  // ---------- 改了会动到谁，一步一步的 ----------
+
+  const flow = new Map<string, Ontology['flow'][number]>();
+  function link(sources: Iterable<string>, to: string): void {
+    for (const from of sources) flow.set(`${from} ${to}`, { from, to });
+  }
+  const called = new Set<Node>(sites.map((s) => s.node));
+  for (const { name, domain, derived } of properties.values()) if (derived) link([domain!], name);
+  for (const { name, node } of computed) link(sourcesOf(node, called), name);
+  for (const { segment, definition } of compiled.segments) link(sourcesOf(definition, called), segment.name);
+  for (const [name, admission] of admissions) link(sourcesOf(admission, called), name);
+  for (const { campaign, rule, eligibility } of compiled.campaigns) link([...sourcesOf(eligibility, called), ...(rule.order ? [rule.order.function] : [])], campaign.name);
+  for (const s of sites) link([s.function], s.name);
+  for (const { rule } of rules.policies) for (const campaign of usageOf(rule.applies_to).campaigns) link([rule.policy], campaign);
 
   // ---------- 出处 ----------
 
@@ -190,7 +223,7 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         return {
           ...common(c), parent: c.ancestors.find((a) => a !== c.name && classes.get(a)!.ancestors.length === c.ancestors.length - 1) ?? null,
           source: sourceOfClass(c), unit: unitOf(c),
-          conditions: definition ? topLevel(definition).map(say) : [],
+          conditions: definition ? topLevel(definition).map(say) : [], gate: definition ? gateOf(definition, enumValues) : null,
           ...(definition && { definition: whole(files, c.definedIn!) }),
         };
       })),
@@ -241,6 +274,9 @@ export function definitionsOf(files: Files, semantics: Semantics, campaigns: Man
         // 新增一条记录，读这类记录的都算；改一个属性，只算读这个属性的
         readers: { ...usageOf(...a.effects.flatMap((e) => (e.kind === 'create' ? [e.class] : e.set.map((s) => s.property)))), actions: [] },
       })),
+      // 具体类名取自一列的，下级都可能有
+      tables: bindings.map((b) => ({ name: b.table, classes: inOrder([...classes.values()].filter((c) => (b.classColumn === null ? c.name === b.class : c.ancestors.includes(b.class)))).map((c) => c.name) })),
+      flow: [...flow.values()],
     },
   };
 }

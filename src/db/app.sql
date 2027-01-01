@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS app.rule_release (
   reviewed_by  TEXT CHECK (reviewed_by <> created_by), -- 复核
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   against      INTEGER     REFERENCES app.rule_release, -- 在页面上提交时正在运行的发布，改动和人数都和它比。命令行存的是空的
-  counts       JSONB                                   -- 提交时算的人数变化，见 src/api.ts 的 CountChange
+  counts       JSONB                                   -- 提交时算的人数变化，见 src/platform/moves.ts 的 Counted；2027-01-01 以前是一个数组，只有活动的
 );
 
 -- 正在运行的发布和基准日。最多一行，切换期间锁着。

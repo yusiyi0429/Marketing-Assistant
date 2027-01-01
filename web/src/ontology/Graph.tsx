@@ -1,81 +1,78 @@
-// 本体图。位置由 layout.ts 算，这里只管画。点一个类或者一条关系就打开它。
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { cn } from 'cn';
-import type { Ontology } from '../../../src/api.ts';
-import { HEAD, layoutOf, NAMED } from './layout.ts';
-import { count, FOCUS } from './parts.tsx';
-import { SUBJECT, termAt } from './places.ts';
+// 关系图，三列：客户、记录、产品和活动，见 layout.ts。选中的是橙色，连着它的线变深变粗，说法从它那一头读。
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { Ontology, OntologyRelation } from '../../../src/api.ts';
+import type { Term } from './Details.tsx';
+import { layoutOf, PILL, type Point } from './layout.ts';
+import { count, FOCUS, RULED } from './parts.tsx';
+import { labelIn, termAt } from './places.ts';
 
-/** 图上点亮的：打开着的类，和打开着的关系。 */
-export type Lit = { cls: string | null; relation: string | null };
-
-const NODE = `absolute flex items-center transition-[box-shadow,scale,background-color] duration-300 ease-spring ${FOCUS}`;
-const PILL_LOOK = `${NODE} h-11 -translate-1/2 justify-center gap-2 rounded-full text-sm font-medium whitespace-nowrap hover:scale-104 active:scale-97`;
-const ON = 'ring-3 ring-brand';
-
-export function Graph({ ontology, lit, className }: { ontology: Ontology; lit: Lit; className: string }) {
+/** 图照放它的地方有多宽来摆。太窄的左右滚。 */
+export function useWidth(): [RefObject<HTMLDivElement | null>, number] {
   const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
-    const watch = new ResizeObserver(([entry]) => setSize({ width: Math.floor(entry!.contentRect.width), height: Math.floor(entry!.contentRect.height) }));
-    watch.observe(box.current!);
-    return () => watch.disconnect();
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry!.contentRect.width)));
+    setWidth(Math.floor(box.current!.getBoundingClientRect().width));
+    observer.observe(box.current!);
+    return () => observer.disconnect();
   }, []);
-  // 窄屏上图是藏着的，宽是 0
-  const layout = useMemo(() => (size.width === 0 ? null : layoutOf(ontology, size.width, size.height)), [ontology, size]);
+  return [box, width];
+}
 
-  const classOf = (name: string) => ontology.classes.find((c) => c.name === name)!;
-  const inverseOf = (relation: string) => ontology.relations.find((r) => r.name === relation)?.inverse ?? null;
-  // 打开的是下级时，上级的线也点亮。客群不算，它有自己的虚线
-  const upTo = (name: string | null): string[] => (name === null ? [] : [name, ...(classOf(name).parent === SUBJECT ? [] : upTo(classOf(name).parent))]);
-  const family = upTo(lit.cls);
-  const isLit = ({ relation, from, to }: { relation: string; from: string; to: string }) =>
-    (lit.relation === null ? family.includes(from) || family.includes(to) : relation === lit.relation || inverseOf(relation) === lit.relation);
+/** 横平竖直的线。深的后画，压在淡的上面。 */
+export const Lines = ({ width, height, lines }: { width: number; height: number; lines: { points: Point[]; isDark: boolean; isDashed?: boolean }[] }) => (
+  <svg aria-hidden width={width} height={height} className="pointer-events-none absolute top-0 left-0" fill="none" shapeRendering="crispEdges">
+    {lines.toSorted((a, b) => Number(a.isDark) - Number(b.isDark)).map(({ points, isDark, isDashed }) => {
+      const at = points.map((p) => `${p.x},${p.y}`).join(' ');
+      return <polyline key={at} points={at} className={isDark ? 'stroke-foreground' : 'stroke-rule'} strokeWidth={isDark ? 2 : 1} strokeDasharray={isDashed ? '4 3' : undefined} />;
+    })}
+  </svg>
+);
 
-  const node = (name: string, look: string, style: { left: number; top: number; width?: number }, children: ReactNode) => (
-    <a key={name} href={termAt(name)} aria-current={lit.cls === name ? 'true' : undefined} style={style} className={cn(look, lit.cls === name && `border-transparent ${ON}`)}>{children}</a>
-  );
-  const inside = (name: string) => <>{classOf(name).label}<span className="text-xs font-normal opacity-65">{count(classOf(name).count)}</span></>;
+/** 图上点亮哪一样：属性点亮它的类，策略和活动点亮它们归的那一类。 */
+export const litBy = (open: Term | null): string | null => {
+  switch (open?.kind) {
+    case undefined: return null;
+    case 'class': case 'relation': return open.term.name;
+    case 'property': return open.term.of;
+    case 'policy': return 'Policy';
+    case 'campaign': return open.term.class;
+  }
+};
 
+export function Graph({ ontology, lit, className }: { ontology: Ontology; lit: string | null; className: string }) {
+  const [box, width] = useWidth();
+  const layout = useMemo(() => layoutOf(ontology, width), [ontology, width]);
+  const relation = ontology.relations.find((r) => r.name === lit);
+  const isLit = (w: (typeof layout)['wires'][number]) => (relation ? w.relations.some((r) => r.name === lit || r.inverse === lit) : lit !== null && (w.from === lit || w.to === lit));
+  const near = new Set([...layout.wires.filter(isLit).flatMap((w) => [w.from, w.to]), ...(relation ? [relation.of, relation.to] : [])]);
+  /** 有正反两个说法的，从选中的那一头读。 */
+  const told = (r: OntologyRelation) => (r.inverse !== null && (lit === r.to || lit === r.inverse) ? r.inverse : r.name);
   return (
-    <div ref={box} className={`-m-2 overflow-y-auto p-2 ${className}`}>
-      {layout && (
-        <div role="group" aria-label="类和关系" className="relative animate-in duration-500 fade-in" style={{ height: layout.height }}>
-          <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" fill="none" strokeLinecap="round" aria-hidden>
-            {layout.members.paths.map((path, i) => (
-              <path key={path} d={path} strokeWidth={layout.segments[i]!.name === lit.cls ? 2 : 1.5} strokeDasharray="2 5" className={layout.segments[i]!.name === lit.cls ? 'stroke-foreground' : 'stroke-foreground/30'} />
-            ))}
-            {layout.lines.map((line) => <path key={line.relation} d={line.path} strokeWidth={isLit(line) ? 2 : 1.5} className={`transition-[stroke] duration-300 ${isLit(line) ? 'stroke-foreground' : 'stroke-foreground/25'}`} />)}
-          </svg>
-          {layout.segments.length > 0 && <span style={{ left: layout.members.at.x, top: layout.members.at.y }} className="absolute -translate-1/2 bg-background px-1.5 text-xs text-muted-foreground">客群</span>}
-          {layout.lines.map((line) => (
-            <a key={line.relation} href={termAt(line.relation)} style={{ left: line.at.x, top: line.at.y }} aria-current={line.relation === lit.relation ? 'true' : undefined}
-              className={`absolute -translate-1/2 rounded-full bg-background px-1.5 text-xs whitespace-nowrap transition-colors hover:text-foreground ${FOCUS} ${isLit(line) ? 'font-medium' : 'text-muted-foreground'} ${lit.relation !== null && isLit(line) ? `py-0.5 ${ON}` : ''}`}>
-              {line.label}
-            </a>
+    <div ref={box} className={`overflow-x-auto ${className}`}>
+      {width > 0 && (
+        <div className="relative" style={{ width: layout.width, height: layout.height }}>
+          {layout.columns.map(({ title, x, width }) => <h2 key={title} className={`absolute top-0 font-medium ${RULED}`} style={{ left: x, width }}>{title}</h2>)}
+          <Lines width={layout.width} height={layout.height} lines={layout.wires.map((w) => ({ points: w.points, isDark: isLit(w), isDashed: w.derived }))} />
+          {layout.wires.map((w) => w.at && (
+            <p key={`${w.from}/${w.to}/${w.derived}`} className={`absolute truncate text-[0.8125rem] leading-4.5 ${isLit(w) ? 'font-medium' : 'text-muted-foreground'}`}
+              style={{ top: w.at.y, maxWidth: w.at.width, left: w.at.x, translate: { left: 0, center: '-50%', right: '-100%' }[w.at.align] }}>
+              {w.derived && '由规则推出：'}{w.relations.map((r, i) => {
+                const name = told(r);
+                return <span key={r.name}>{i > 0 && '、'}<a href={termAt(name)} aria-current={name === lit ? 'true' : undefined} className={`rounded-full ${FOCUS} ${name === lit ? '-mx-2 bg-brand px-2 text-brand-foreground' : 'hover:text-foreground'}`}>{labelIn(ontology, name)}</a></span>;
+              })}
+            </p>
           ))}
-          {node(layout.subject.name, `${NODE} size-32 -translate-1/2 flex-col justify-center rounded-full bg-primary text-primary-foreground shadow-xl shadow-shade/20 hover:scale-103 active:scale-98`, { left: layout.subject.x, top: layout.subject.y },
-            <><span className="font-heading text-xl font-semibold">{classOf(layout.subject.name).label}</span><span className="text-xs opacity-65">{count(classOf(layout.subject.name).count)}</span></>)}
-          {layout.segments.map((p) => node(p.name, `${PILL_LOOK} border border-dashed border-foreground/30 bg-background`, { left: p.x, top: p.y, width: p.width }, inside(p.name)))}
-          {layout.records.map((p) => node(p.name, `${PILL_LOOK} bg-card shadow-md ring-1 shadow-shade/5 ring-foreground/5`, { left: p.x, top: p.y, width: p.width }, inside(p.name)))}
-          {layout.named.pills.length > 0 && <span style={{ left: layout.named.at.x, top: layout.named.at.y }} className="absolute -translate-1/2 text-xs whitespace-nowrap text-muted-foreground">{NAMED}</span>}
-          {layout.named.pills.map((p) => node(p.name, `${PILL_LOOK} bg-muted/60 text-muted-foreground hover:text-foreground`, { left: p.x, top: p.y, width: p.width }, classOf(p.name).label))}
-          {layout.trees.map((tree) => (
-            <div key={tree.name} style={{ left: tree.x, top: tree.y, width: tree.width, height: tree.height }} className="absolute rounded-4xl bg-card px-2 shadow-md ring-1 shadow-shade/5 ring-foreground/5">
-              <a href={termAt(tree.name)} aria-current={lit.cls === tree.name ? 'true' : undefined} style={{ height: HEAD - 8 }}
-                className={`mt-2 flex items-center justify-between rounded-full px-4 transition-colors hover:bg-muted/60 ${FOCUS} ${lit.cls === tree.name ? ON : ''}`}>
-                <span className="font-heading text-base font-semibold">{classOf(tree.name).label}</span>
-                <span className="text-xs text-muted-foreground">{classOf(tree.rows[0]!.name).unit}</span>
+          {layout.nodes.map(({ name, x, y, width, root }) => {
+            const c = ontology.classes.find((c) => c.name === name)!;
+            const look = name === lit ? 'border-brand bg-brand text-brand-foreground' : near.has(name) ? 'border-foreground bg-card' : root ? 'border-rule bg-background hover:border-foreground' : 'border-transparent hover:bg-muted/60';
+            return (
+              <a key={name} href={termAt(name)} aria-current={name === lit ? 'true' : undefined} style={{ left: x, top: y - PILL / 2, width, height: PILL }}
+                className={`absolute flex items-center gap-1.5 rounded-full border px-[11px] text-sm transition-colors ${FOCUS} ${look} ${root || near.has(name) || name === lit ? 'font-medium' : ''}`}>
+                <span className="min-w-0 flex-1 truncate">{c.label}</span><span className="text-[0.8125rem] font-normal whitespace-nowrap">{count(c.count)} {c.unit}</span>
               </a>
-              {tree.rows.map((row) => (
-                <a key={row.name} href={termAt(row.name)} aria-current={lit.cls === row.name ? 'true' : undefined} style={{ height: layout.rowHeight, paddingLeft: 16 + row.depth * 22 }}
-                  className={`flex items-center justify-between rounded-full pr-4 text-sm transition-colors hover:bg-muted/60 ${FOCUS} ${row.depth === 0 ? 'font-medium' : ''} ${lit.cls === row.name ? ON : ''}`}>
-                  <span className="flex items-center gap-2">{row.depth > 0 && <span className="-ml-3.5 h-px w-2.5 bg-foreground/25" />}{classOf(row.name).label}</span>
-                  <span className="text-xs font-normal text-muted-foreground">{count(classOf(row.name).count)}</span>
-                </a>
-              ))}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

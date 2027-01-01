@@ -98,6 +98,8 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
     // 本体平台，只读
     .get('/api/ontology', async (c) => c.json(await pages.ontology()))
     .get('/api/ontology/operators', async (c) => c.json(await pages.operators()))
+    .get('/api/ontology/todo', async (c) => c.json(await pages.todo()))
+    .get('/api/ontology/segments/:name/sweep', async (c) => c.json(await pages.sweep(c.req.param('name'))))
     .get('/api/ontology/functions/:name/spread', async (c) => c.json(await pages.functionSpread(c.req.param('name'), c.req.query())))
     .get('/api/ontology/derived/:name/spread', async (c) => c.json(await pages.derivedSpread(c.req.param('name'))))
     .post('/api/ontology/:kind{functions|derived|segments}/:name/trial', async (c) => {

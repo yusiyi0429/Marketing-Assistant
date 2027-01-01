@@ -10,6 +10,7 @@ import { Input } from '#ui/input';
 import { Kbd } from '#ui/kbd';
 import { Textarea } from '#ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '#ui/toggle-group';
+import { EDGES } from '../Header.tsx';
 import { get, post } from '../http.ts';
 import { useLatest } from '../latest.ts';
 import { useDoing } from './doing.ts';
@@ -31,8 +32,9 @@ const isWaiting = ({ ruling: r }: ReviewedCandidate) => (r.status === 'adopted' 
 
 type Page = { answer: Extracted; operator: Operator; put: (answer: Extracted) => void };
 
-export function ExtractionPage({ operator, name }: { operator: Operator; name: string | null }) {
-  const { answer, trouble, again, put } = useLatest<Extracted>('/api/extraction');
+export function ExtractionPage({ operator, name, onChanged }: { operator: Operator; name: string | null; onChanged: () => void }) {
+  const { answer, trouble, again, put: keep } = useLatest<Extracted>('/api/extraction');
+  const put = (now: Extracted) => { keep(now); onChanged(); };
   const nav = useRef<HTMLElement>(null);
   const { busy, refused, run } = useDoing();
   // 照左边从上到下的先后
@@ -43,7 +45,7 @@ export function ExtractionPage({ operator, name }: { operator: Operator; name: s
   useTitle(name === null ? '抽取' : name === WRITING ? '写进文件' : picked ? nameOf(picked) : null);
   useEffect(() => { void nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, [open]);
 
-  if (answer === null) return trouble === null ? <Pending className="mx-auto w-full max-w-[96rem] flex-1 px-4 pb-4 md:px-6 md:pb-6" /> : <div className="mx-auto px-6"><Trouble onRetry={again}>{trouble}</Trouble></div>;
+  if (answer === null) return trouble === null ? <Pending className={`mx-auto w-full max-w-[96rem] flex-1 pb-4 md:pb-6 ${EDGES}`} /> : <div className="mx-auto px-6"><Trouble onRetry={again}>{trouble}</Trouble></div>;
   const page: Page = { answer, operator, put };
   const refresh = () => void run('refresh', () => post<Extracted>('/api/extraction/refresh', { operator_id: operator.id }), put);
   if (all.length + answer.changes.length === 0 && name !== WRITING) return (
@@ -62,7 +64,7 @@ export function ExtractionPage({ operator, name }: { operator: Operator; name: s
     if (left) location.hash = candidateAt(left.id);
   };
   return (
-    <main className="mx-auto grid w-full max-w-[96rem] flex-1 gap-6 px-4 pb-4 md:px-6 md:pb-6 lg:min-h-0 lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]">
+    <main className={`mx-auto grid w-full max-w-[96rem] flex-1 gap-6 pb-4 md:pb-6 lg:min-h-0 lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)] ${EDGES}`}>
       <div className={`flex min-h-0 flex-col gap-3 ${name !== null ? 'max-lg:hidden' : ''}`}>
         <nav ref={nav} aria-label="候选" className="-m-2 min-h-0 flex-1 overflow-y-auto p-2">
           {groups.map(({ source, own }) => (
@@ -97,7 +99,7 @@ export function ExtractionPage({ operator, name }: { operator: Operator; name: s
       </div>
       <Card key={open} className={`block min-h-0 gap-0 overflow-y-auto py-0 shadow-xl shadow-shade/5 ${name === null ? 'max-lg:hidden' : ''}`}>
         <Button variant="ghost" size="sm" className="mt-5 ml-4 lg:hidden" nativeButton={false} render={<a href="#/extraction" />}><ArrowLeft data-icon="inline-start" />全部</Button>
-        {open === WRITING ? <Writing operator={operator} count={waiting} changes={answer.changes} onChanged={again} />
+        {open === WRITING ? <Writing operator={operator} count={waiting} changes={answer.changes} onChanged={() => { again(); onChanged(); }} />
           : picked ? <Candidate key={picked.ruling.status} c={picked} {...page} onDisposed={(now) => next(now, picked.id)} />
           : <Empty><EmptyHeader><EmptyTitle>没有这条候选</EmptyTitle></EmptyHeader></Empty>}
       </Card>

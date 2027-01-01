@@ -1,5 +1,5 @@
 // 改一条定义：类、属性、关系、取值填表，函数和客群的口径直接改原文，边改边检查。存下以后和候选一起写进文件。见实施计划第 12.5 节。
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, Undo2 } from 'lucide-react';
 import { DERIVATION_WORDS, type CheckedDefinition, type Editable, type NewDefinition, type Operator, type TermFields } from '../../../src/api.ts';
 import { Button } from '#ui/button';
@@ -13,8 +13,8 @@ import { Field, TermPicker } from './fields.tsx';
 import { Failed, Part, Pending, Point, Points, timeOf, Trouble, useTitle } from './parts.tsx';
 import { candidateAt, WRITING } from './places.ts';
 
-/** back 是改完回到哪里。 */
-export function Editing({ target, operator, back }: { target: string; operator: Operator; back: string }) {
+/** back 是改完回到哪里。action 放在“返回”那一行的右边。 */
+export function Editing({ target, operator, back, action }: { target: string; operator: Operator; back: string; action?: ReactNode }) {
   const path = `/api/changes/${encodeURIComponent(target)}`;
   const [opened, setOpened] = useState<Editable | null>(null);
   const { refused, run } = useDoing();
@@ -23,7 +23,7 @@ export function Editing({ target, operator, back }: { target: string; operator: 
   useTitle(opened && `改${opened.title}`);
   return (
     <div>
-      <Button variant="ghost" size="sm" className="-ml-2.5" nativeButton={false} render={<a href={back} />}><ArrowLeft data-icon="inline-start" />返回</Button>
+      <div className="flex items-center justify-between"><Button variant="ghost" size="sm" className="-ml-2.5" nativeButton={false} render={<a href={back} />}><ArrowLeft data-icon="inline-start" />返回</Button>{action}</div>
       {opened ? <Form key={opened.change?.at ?? 'none'} opened={opened} path={path} operator={operator} onSaved={(now) => { if (now) setOpened(now); else location.hash = back; }} />
         : refused ? <Trouble onRetry={load}>{refused.message}</Trouble> : <Pending className="mt-5 h-80" />}
     </div>
@@ -59,7 +59,7 @@ function Form({ opened, path, operator, onSaved }: { opened: Editable; path: str
       )}
       <fieldset disabled={readOnly !== null} className="min-w-0">
         {'fields' in draft ? <Fields fields={draft.fields} parents={parents} onChange={(fields) => setDraft({ fields })} />
-          : <Source text={draft.text} marked={new Map((isCurrent ? own : []).map((p) => [p.line, p.message]))} onChange={(text) => setDraft({ text })} />}
+          : 'text' in draft && <Source text={draft.text} marked={new Map((isCurrent ? own : []).map((p) => [p.line, p.message]))} onChange={(text) => setDraft({ text })} />}
       </fieldset>
       {own.length > 0 && <div className={waiting}><Failed>{own.map((p) => `${p.line === null ? '' : `第 ${p.line} 行  `}${p.message}`).join('\n')}</Failed></div>}
       {isTouched && own.length === 0 && answer !== null && answer.refused !== null && <p role="status" className={`mt-5 text-sm ${waiting}`}>{answer.refused}</p>}
@@ -72,13 +72,14 @@ function Form({ opened, path, operator, onSaved }: { opened: Editable; path: str
   );
 }
 
-/** 停下来才去检查。新的没到，留着旧的。检查不了的存不了，说出为什么。 */
-function useChecked(path: string, draft: NewDefinition) {
+/** 停下来才去检查，first 是头一次等多久。新的没到，留着旧的。检查不了的存不了，说出为什么。draft 是空的就不查。 */
+export function useChecked(path: string, draft: NewDefinition | null, first = 0) {
   const [checked, setChecked] = useState<{ of: NewDefinition; answer: CheckedDefinition } | null>(null);
   useEffect(() => {
+    if (draft === null) return;
     let over = false;
     const got = (answer: CheckedDefinition) => { if (!over) setChecked({ of: draft, answer }); };
-    const asked = setTimeout(() => void post<CheckedDefinition>(`${path}/check`, { definition: draft }).then(got, (e: Error) => got({ refused: e.message, files: [], problems: [] })), checked === null ? 0 : 350);
+    const asked = setTimeout(() => void post<CheckedDefinition>(`${path}/check`, { definition: draft }).then(got, (e: Error) => got({ refused: e.message, files: [], problems: [], token: '' })), checked === null ? first : 350);
     return () => { over = true; clearTimeout(asked); };
   }, [path, draft]);
   return checked;

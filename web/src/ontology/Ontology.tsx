@@ -1,78 +1,98 @@
-// 本体页：左边是图，右边是打开的那一样。窄的时候先看图，再窄就先看列表，打开了换成详情。
-import { useSyncExternalStore } from 'react';
-import { ArrowLeft } from 'lucide-react';
+// 本体页：看关系还是看影响。宽的时候左边是图，右边是打开的那一样；窄的时候先看图，再窄就先看列表，打开了换成详情。
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Ontology, OntologyClass, Operator } from '../../../src/api.ts';
 import { Button } from '#ui/button';
-import { Card } from '#ui/card';
-import { Details, termOf, type Term } from './Details.tsx';
+import { EDGES } from '../Header.tsx';
+import { Details, termOf, Unconnected } from './Details.tsx';
 import { Editing } from './Editing.tsx';
-import { Graph, type Lit } from './Graph.tsx';
-import { count, FOCUS, Missing, useTitle } from './parts.tsx';
-import { SUBJECT, termAt } from './places.ts';
-import { Search } from './Search.tsx';
+import { Graph, litBy } from './Graph.tsx';
+import { firstIn, Impact, isInImpact } from './Impact.tsx';
+import { sorted } from './layout.ts';
+import { Back, count, FOCUS, Missing, RULED, useTitle } from './parts.tsx';
+import { impactAt, SUBJECT, termAt, UNCONNECTED, type Place } from './places.ts';
 
-/** 放得下图和详情两栏。 */
-const TWO = matchMedia('(min-width: 80rem)');
-const onTwo = (listener: () => void) => {
-  TWO.addEventListener('change', listener);
-  return () => TWO.removeEventListener('change', listener);
-};
+type OntologyPlace = Extract<Place, { page: 'ontology' }>;
 
-/** 属性点亮它的类，活动点亮它归的那一类。 */
-function litBy(open: Term | null): Lit {
-  switch (open?.kind) {
-    case undefined: return { cls: null, relation: null };
-    case 'class': return { cls: open.term.name, relation: null };
-    case 'property': return { cls: open.term.of, relation: null };
-    case 'relation': return { cls: null, relation: open.term.name };
-    case 'policy': return { cls: 'Policy', relation: null };
-    case 'campaign': return { cls: open.term.class, relation: null };
-  }
+/** 放得下图和详情两栏。影响图有五列，要再宽一点才放得下，不够宽时详情贴在下面，见 Impact.tsx。 */
+const WIDE = '(min-width: 80rem)';
+const GRAPH = '(min-width: 64rem)';
+function useMedia(query: string): boolean {
+  return useSyncExternalStore((listener) => {
+    const media = matchMedia(query);
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }, () => matchMedia(query).matches);
 }
 
+/** 影响图上换一样看，图还在原处，滚到哪里不用动。别的换一样就从头看。 */
+export const isStill = (place: Place): boolean => place.page === 'ontology' && place.impact === true && matchMedia(GRAPH).matches;
+
 /** editor 是签入的人，正在改打开的这一样；只是看的是空的。 */
-export function OntologyPage({ ontology, name, editor }: { ontology: Ontology; name: string | null; editor: Operator | null }) {
-  const two = useSyncExternalStore(onTwo, () => TWO.matches);
+export function OntologyPage({ ontology, place: { name, impact }, editor }: { ontology: Ontology; place: OntologyPlace; editor: Operator | null }) {
+  const [wide, isGraph] = [useMedia(WIDE), useMedia(GRAPH)];
   const valued = ontology.properties.find((p) => p.values.some((v) => v.name === name)); // 取值没有自己的一页，看的是它的属性
-  const picked = termOf(ontology, valued?.name ?? name);
-  const open = picked ?? (two && name === null ? termOf(ontology, SUBJECT) : null); // 宽屏右边不空着，先放客户
-  useTitle(picked?.term.label ?? null);
+  const picked = impact ? null : termOf(ontology, valued?.name ?? name);
+  const open = picked ?? (wide && name === null ? termOf(ontology, SUBJECT) : null); // 宽屏右边不空着，先放客户
+  const isListing = name === UNCONNECTED;
+  const unconnected = ontology.classes.filter((c) => !c.connected);
+  const before = useRef<string | null>(null); // 收起没接数据的清单，回到原来看的那一样
+  useEffect(() => { if (!isListing && !impact) before.current = name; }, [name, impact]);
+  useTitle(impact ? '影响' : isListing ? '没接数据' : picked?.term.label ?? null);
+  // 来回换的时候，看着的那一样两边都有就带过去。属性和活动类没有自己的影响，带的是它的类
+  const shown = impact ? name ?? (isGraph ? firstIn(ontology) : null) : null;
+  const other = impact ? (termOf(ontology, shown) ? shown : null) : [open?.term.name ?? null, litBy(open)].find((x) => x !== null && isInImpact(ontology, x)) ?? null;
+  const detail = isListing ? <Unconnected ontology={ontology} /> : open ? <Details ontology={ontology} open={open} /> : <Missing ontology={ontology} name={name!} />;
   return (
-    <main className="mx-auto grid w-full max-w-[96rem] flex-1 gap-6 px-4 pb-4 md:px-6 md:pb-6 lg:min-h-0 xl:grid-cols-[minmax(0,1fr)_22rem] min-[1400px]:grid-cols-[minmax(0,1fr)_24rem]">
-      {(two || name === null) && (
-        <section className="relative flex min-h-0 min-w-0 flex-col">
-          <Search ontology={ontology} className="z-10 w-full lg:absolute lg:top-0 lg:left-0 lg:w-80" />
-          <Graph ontology={ontology} lit={litBy(open)} className="min-h-0 flex-1 max-lg:hidden" />
-          <Shelf ontology={ontology} className="lg:hidden" />
-        </section>
-      )}
-      {(two || name !== null) && (
-        <Card key={editor ? `${name}/edit` : open?.term.name ?? name} className="mx-auto block min-h-0 w-full max-w-3xl overflow-y-auto px-6 py-6 shadow-xl shadow-shade/5 md:px-7 md:py-7">
-          {!two && !editor && <Button variant="ghost" size="sm" className="mb-3 -ml-2" nativeButton={false} render={<a href="#/" />}><ArrowLeft data-icon="inline-start" />全部</Button>}
-          <div className="animate-in duration-300 fade-in slide-in-from-bottom-1">{editor && picked ? <Editing target={name!} operator={editor} back={termAt(picked.term.name)} /> : open ? <Details ontology={ontology} open={open} /> : <Missing ontology={ontology} name={name!} />}</div>
-        </Card>
+    <main className={`mx-auto flex w-full max-w-[96rem] flex-1 flex-col pb-8 ${EDGES}`}>
+      <div className="mb-3 flex items-center justify-between gap-1">
+        <nav aria-label="看关系还是看影响" className="flex gap-1"><View href={termAt((impact ? other : name) ?? '')} on={!impact}>关系</View><View href={impact ? impactAt(name) : impactAt(other)} on={impact === true}>影响</View></nav>
+        {!impact && unconnected.length > 0 && (
+          <Button variant="line" size="lg" className="border-dashed border-foreground font-normal aria-pressed:border-solid" aria-pressed={isListing} nativeButton={false} render={<a href={isListing ? termAt(before.current ?? '') : termAt(UNCONNECTED)} />}>没接数据 {unconnected.length}</Button>
+        )}
+      </div>
+      {impact ? <Impact ontology={ontology} name={name} isGraph={isGraph} /> : (
+        <div className={`grid flex-1 items-start gap-6 ${editor ? 'xl:grid-cols-[minmax(0,1fr)_24rem]' : 'xl:grid-cols-[minmax(0,1fr)_17rem] min-[86rem]:grid-cols-[minmax(0,1fr)_18rem]'}`}>
+          {(wide || name === null) && <><Graph ontology={ontology} lit={litBy(open)} className="top-22 max-lg:hidden xl:sticky" /><Shelf ontology={ontology} className="lg:hidden" /></>}
+          {(wide || name !== null) && (
+            <aside key={editor ? `${name}/edit` : open?.term.name ?? name} aria-label="选中的这一样" className="max-w-2xl min-w-0 max-xl:mx-auto max-xl:w-full">
+              {!wide && !editor && <Back href="#/" />}
+              <div className="animate-in duration-300 fade-in">{editor && picked ? <Editing target={name!} operator={editor} back={termAt(picked.term.name)} /> : detail}</div>
+            </aside>
+          )}
+        </div>
       )}
     </main>
   );
 }
 
-/** 窄屏不画图，类一组一组地列。 */
-function Shelf({ ontology: { classes }, className }: { ontology: Ontology; className: string }) {
-  const below = (c: OntologyClass, depth = 1): { c: OntologyClass; depth: number }[] => classes.filter((x) => x.parent === c.name).flatMap((x) => [{ c: x, depth }, ...below(x, depth + 1)]);
-  const roots = classes.filter((c) => c.parent === null).map((c) => [{ c, depth: 0 }, ...below(c)]);
-  const [grown, single] = [roots.filter((rows) => rows.length > 1), roots.filter((rows) => rows.length === 1).flat()];
+const View = ({ href, on, children }: { href: string; on: boolean; children: ReactNode }) => (
+  <Button variant="ghost" size="lg" aria-current={on ? 'true' : undefined} className={`px-4.5 text-[0.9375rem] ${on ? 'border-foreground' : 'text-muted-foreground'}`} nativeButton={false} render={<a href={href} />}>{children}</Button>
+);
+
+/** 窄屏不画图，照图上的三列一组一组地列。 */
+function Shelf({ ontology, className }: { ontology: Ontology; className: string }) {
+  const { uppers, records, trees, others, below } = sorted(ontology);
+  const top = (names: string[]) => names.map((name) => ({ name, depth: 0 }));
+  const groups = [
+    { title: '客户', rows: [...top([...uppers, SUBJECT]), ...below(SUBJECT)] }, { title: '记录', rows: top(records) },
+    ...trees.map((tree) => ({ title: of(ontology, tree).label, rows: [...top([tree]), ...below(tree)] })), { title: '别的', rows: top(others) },
+  ].filter((g) => g.rows.length > 0);
   return (
-    <div className={`mt-4 grid items-start gap-4 sm:grid-cols-2 ${className}`}>
-      {[grown[0]!, single, ...grown.slice(1)].map((rows) => (
-        <Card key={rows[0]!.c.name} className="gap-0 px-2 py-2 shadow-sm">
-          {rows.map(({ c, depth }) => (
-            <a key={c.name} href={termAt(c.name)} style={{ paddingLeft: 16 + Math.max(0, depth - 1) * 22 }}
-              className={`flex h-11 items-center justify-between rounded-full pr-4 text-sm transition-colors hover:bg-muted/60 ${FOCUS} ${depth === 0 && rows !== single ? 'font-heading text-base font-semibold' : 'font-medium'}`}>
-              {c.label}<span className="font-sans text-xs font-normal text-muted-foreground">{count(c.count)} {c.unit}</span>
-            </a>
-          ))}
-        </Card>
+    <div className={`grid items-start gap-x-6 gap-y-8 sm:grid-cols-2 ${className}`}>
+      {groups.map(({ title, rows }) => (
+        <section key={title}>
+          <h2 className={`font-medium ${RULED}`}>{title}</h2>
+          {rows.map(({ name, depth }) => {
+            const c = of(ontology, name);
+            return (
+              <a key={name} href={termAt(name)} style={{ paddingLeft: 20 * depth }} className={`flex h-11 items-center justify-between gap-3 border-b text-[0.9375rem] ${depth === 0 ? 'font-medium' : ''} ${FOCUS}`}>
+                {c.label}<span className="text-sm font-normal text-muted-foreground">{count(c.count)} {c.unit}</span>
+              </a>
+            );
+          })}
+        </section>
       ))}
     </div>
   );
 }
+const of = ({ classes }: Ontology, name: string): OntologyClass => classes.find((c) => c.name === name)!;

@@ -135,7 +135,7 @@ export const flawsOfFunction = (rule: FunctionRule): string[] => {
 };
 
 /** 换掉 YAML 里的一条，前后的字都不动。 */
-function replaceAt(text: string, path: Path, next: string): string {
+export function replaceAt(text: string, path: Path, next: string): string {
   const node = parseDocument(text).getIn(path, true);
   if (!isNode(node) || !node.range) throw new Error(`找不到 ${path.join('.')}`);
   const [start, end] = node.range;
