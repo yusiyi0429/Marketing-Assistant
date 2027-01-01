@@ -97,6 +97,7 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
 
     // 本体平台，只读
     .get('/api/ontology', async (c) => c.json(await pages.ontology()))
+    .get('/api/ontology/contactable', async (c) => c.json(await pages.contactable()))
     .get('/api/ontology/operators', async (c) => c.json(await pages.operators()))
     .get('/api/ontology/todo', async (c) => c.json(await pages.todo()))
     .get('/api/ontology/segments/:name/sweep', async (c) => c.json(await pages.sweep(c.req.param('name'))))

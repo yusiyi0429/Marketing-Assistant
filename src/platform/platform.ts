@@ -1,6 +1,6 @@
 // 本体平台的页面要的全部数据，接在一个库和一套进程上。只读，见实施计划第 12.5 节。
 import type { Client, Pool } from 'pg';
-import type { Ontology, OntologyClass, Operator, Spread, Sweep, Todo, Trial } from '../api.ts';
+import type { Contactable, Ontology, OntologyClass, Operator, Spread, Sweep, Todo, Trial } from '../api.ts';
 import { onRelease, type OnRelease } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
 import { releasedFiles, type ActiveRun } from '../engine/release.ts';
@@ -17,6 +17,7 @@ import { select, shorten } from '../sparql.ts';
 import { definitionsOf, type Definitions } from './definitions.ts';
 import { gateOf } from './gate.ts';
 import { summaries } from './releases.ts';
+import { remembered } from './remembered.ts';
 import { derivedSpread, functionSpread, type Use } from './spread.ts';
 import { sweepOf } from './sweep.ts';
 import { tryDerived, tryFunction, trySegment } from './trial.ts';
@@ -45,6 +46,12 @@ async function contactableIn({ campaigns, endpoint }: ActiveRun): Promise<Map<st
   const relation = relationIn(campaigns, 'contactableFor');
   return new Map(await inParallel(campaigns, async ({ campaign }) =>
     [campaign, Number((await select(endpoint, `SELECT (COUNT(DISTINCT ?c) AS ?n) WHERE { ?c :${relation} :${campaign} }`))[0]!.n)] as const));
+}
+
+/** 变了，能联系几位才要重新算。业务数据只有重新生成和提交动作会改，提交一次就多一条记录。 */
+async function stateOf(client: Client, { releaseId, asOf }: ActiveRun): Promise<string> {
+  const { rows } = await client.query<{ generated: string; actions: string }>('SELECT (SELECT generated_at::text FROM app.dataset_info) AS generated, (SELECT count(*) FROM app.action_log) AS actions');
+  return JSON.stringify([releaseId, asOf, rows[0]!.generated, rows[0]!.actions]);
 }
 
 /** 接了数据的类：自己有表，有规则，写在 campaigns.ttl 里，或者是数据里有的产品类。 */
@@ -79,6 +86,7 @@ function valuesOf({ function: name, params = {} }: FunctionRule, given: Params):
 export function platform(pool: Pool, stack = devStack) {
   const within = onRelease(pool, stack);
   let known: { releaseId: number; definitions: Definitions } | null = null;
+  const reached = remembered<Map<string, number>>();
 
   /** 定义在一个发布里不会变，换了发布才重新整理。 */
   const onDefinitions = <T>(work: (context: Context) => Promise<T>) => within(async (context) => {
@@ -103,18 +111,24 @@ export function platform(pool: Pool, stack = devStack) {
 
     ontology: (): Promise<Ontology> => onDefinitions(async (context) => {
       const { client, run, semantics, known: { view } } = context;
-      const counts = await countsOf(context); // 一组一组查，Ontop 的连接不够两组同时用
-      const contactable = await contactableIn(run);
+      const contactable = reached.known(await stateOf(client, run)); // 不在这里算，服务器上要三四秒，图不等它
+      const counts = await countsOf(context);
       const connected = await connectedIn(client, semantics);
       const missed = await missedIn(client, semantics, connected);
       const isUnconnected = (name: string) => semantics.vocabulary.classes.has(name) && !connected.has(name);
       return {
         release: run.releaseId, as_of: run.asOf, ...view,
         classes: view.classes.map((c): OntologyClass => ({ ...c, count: counts.get(c.name) ?? 0, connected: connected.has(c.name), missed: missed.get(c.name) ?? null })),
-        campaigns: view.campaigns.map((c) => ({ ...c, contactable: contactable.get(c.name)! })),
+        campaigns: view.campaigns.map((c) => ({ ...c, contactable: contactable?.get(c.name) ?? null })),
         tables: view.tables.map((t) => ({ ...t, classes: t.classes.filter((name) => connected.has(name)) })),
         flow: view.flow.filter((f) => !isUnconnected(f.from)),
       };
+    }),
+
+    /** 每个活动能联系几位。算过的存着，发布或者数据变了才重算。 */
+    contactable: (): Promise<Contactable> => within(async ({ client, run }) => {
+      const counts = await reached.ask(await stateOf(client, run), () => contactableIn(run));
+      return { release: run.releaseId, as_of: run.asOf, counts: Object.fromEntries(counts) };
     }),
 
     /** 页头上的数。每一页都要取，所以不编译，也不等正在切换的发布。 */

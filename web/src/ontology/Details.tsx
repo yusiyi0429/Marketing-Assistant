@@ -4,7 +4,7 @@ import { ArrowRight, ChevronDown, Pencil } from 'lucide-react';
 import type { Definition, Ontology, OntologyCampaign, OntologyClass, OntologyPolicy, OntologyProperty, OntologyRelation } from '../../../src/api.ts';
 import { Button } from '#ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '#ui/collapsible';
-import { Code, count, FOCUS, Part, Point, Points, RULED, Uses } from './parts.tsx';
+import { Code, count, Counting, FOCUS, Part, Point, Points, RULED, Uses } from './parts.tsx';
 import { editAt, itemAt, labelIn, termAt, type Group } from './places.ts';
 
 export type Term =
@@ -168,7 +168,7 @@ function CampaignDetails({ ontology, term }: { ontology: Ontology; term: Ontolog
   const policies = ontology.policies.filter((p) => p.campaigns.includes(term.name));
   return (
     <>
-      <Head title={term.label} says={term.comment} kind={<><Named ontology={ontology} name={term.class} />，{count(term.contactable)} 人能联系</>} />
+      <Head title={term.label} says={term.comment} kind={<><Named ontology={ontology} name={term.class} />，{term.contactable === null ? <Counting /> : count(term.contactable)} 人能联系</>} />
       <p className="mt-2 text-sm leading-5.5 text-muted-foreground">{effective.from} 至 {effective.to}</p>
       <Part title={own[0]?.source ?? '条件'}><Points>{own.map(({ text, quote }) => <Point key={text} text={text}>{quote && `原文：${quote}`}</Point>)}</Points></Part>
       {policies.map((p) => (

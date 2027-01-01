@@ -11,6 +11,9 @@ import { itemAt, labelIn, NAME, termAt } from './places.ts';
 
 export const count = (n: number): string => n.toLocaleString('en-US');
 
+/** 还没有算好的数先占着位置。用 span，段落里也放得下。 */
+export const Counting = () => <span aria-hidden className="inline-block h-2.5 w-9 animate-pulse rounded-full bg-current/15" />;
+
 export const timeOf = (at: string): string => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** 能点的都一样：键盘走到时有一圈。 */

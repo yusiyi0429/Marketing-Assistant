@@ -130,6 +130,14 @@ describe('影响：从哪里来，会动到哪里', () => {
     expect([...up].sort()).toEqual(['MonthlyAsset', 'asset_monthly', 'average_assets', 'monthsAgo']);
   });
 
+  test('活动的人数还没有算好，图照样摆，只有活动在等', () => {
+    const waiting = columnsOf({ ...ontology, campaigns: ontology.campaigns.map((c) => ({ ...c, contactable: null })) });
+    const items = waiting.flatMap((c) => c.groups.flatMap((g) => g.items));
+    expect(items.filter((i) => i.count === null).map((i) => i.name).sort()).toEqual(ontology.campaigns.map((c) => c.name).sort());
+    const places = (c: typeof columns) => boardOf(c, 1_200).nodes.map(({ name, x, y, width }) => ({ name, x, y, width }));
+    expect(places(waiting)).toEqual(places(columns));
+  });
+
   test('一直走到底，兜圈子也停得下来', () => {
     const loop = [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'b' }, { from: 'c', to: 'd' }, { from: 'x', to: 'd' }];
     expect(reach(loop, 'b')).toEqual({ up: new Set(['a', 'b', 'c']), down: new Set(['b', 'c', 'd']) });
