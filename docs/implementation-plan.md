@@ -179,7 +179,13 @@ docker compose --env-file .env.local up --build --wait
    docker run --rm -it caddy:2 caddy hash-password
    ```
 
-4. 起来：
+4. 起来。用发布好的镜像，主机上不用打：代码切到要用的标签，例如 `git checkout v1.1.0`，`.env.local` 里加一行 `VERSION=v1.1.0`，然后：
+
+   ```bash
+   docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml -f compose.release.yaml up --wait
+   ```
+
+   要用还没有发版的代码，就在主机上打：
 
    ```bash
    docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml up --build --wait
@@ -190,6 +196,8 @@ docker compose --env-file .env.local up --build --wait
 - **口令是整站一个**，页面、接口、`/healthz` 都要。知道口令的人能选任何一位客户经理、提交动作、启用发布。没有限制试错次数，靠口令够长。
 - **别的网站替人发来的请求**，Caddy 一律拦下：浏览器记住口令以后，这种请求也会带上它。
 - **费用上限**：按东八区的一天算，花过多少每次现查 `app.llm_call`，重启也接着算；正在跑的按最多的预留，所以到上限之前就会停。到了以后助手改用固定话术，写明用量到上限，别的功能照常。失败的调用不知道花了多少，没有算进去；在容器里执行 `scripts/chat.ts`、`scripts/draft.ts` 不受它管。
+- **发版**：推一个 `v1.1.0` 这样的标签，`.github/workflows/images.yml` 打好应用、Fuseki、Ontop 三个镜像，发到 `ghcr.io/yusiyi0429/`，标签就是版本号，只有 `linux/amd64`。三个都发出去了，再写 GitHub Release，正文里列出镜像。数据库和 Caddy 用官方的镜像，不另发。
+- **头一次发的镜像是私有的**，服务器拉不下来。要在 GitHub 上把三个包逐个改成公开，改了就改不回私有。
 - **不能在线上改本体**：抽取页和改定义在容器里本来就只能看。到本机改完，在主机上更新代码，重新执行第 4 步，再在容器里存成发布。
 - **没有备份**。反馈和动作记录只在 `pgdata` 这个卷里。
 
