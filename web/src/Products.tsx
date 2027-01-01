@@ -1,171 +1,202 @@
-// 合适的产品，照服务给的先后，不排名、不标推荐；后面收着没有列进来的和原因。点开一款，看必须照念的、正在做的活动，记客户怎么说。
-import { useEffect, useRef, type ReactNode } from 'react';
-import { ChevronDown, PackageOpen, RotateCw } from 'lucide-react';
-import { INQUIRY_ANSWERS, type FitProduct, type FoundProducts, type InquiryAnswer, type ProductCampaign, type UnfitProduct } from '../../src/api.ts';
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '#ui/accordion';
-import { Badge } from '#ui/badge';
+// 这笔钱能放到哪一天：一款一行画在时间轴上，赶得上的在上面，期限长的在前；没有期限的合成一行；不合适的在最下面，写着为什么。
+// 不排名、不标推荐。点产品名，看必须照念的、正在做的活动，记客户对活动怎么说。
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { RotateCw } from 'lucide-react';
+import { INQUIRY_ANSWERS, type FitProduct, type FoundProducts, type ProductCampaign, type UnfitProduct } from '../../src/api.ts';
+import { daysBetween } from '../../src/dates.ts';
 import { Button } from '#ui/button';
-import { Card } from '#ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '#ui/collapsible';
-import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '#ui/empty';
 import { Skeleton } from '#ui/skeleton';
-import { ToggleGroup, ToggleGroupItem } from '#ui/toggle-group';
-import { ANSWER_ICONS, Answers, Lost, Mark } from './Answers.tsx';
+import { Answers, Lost } from './Answers.tsx';
 import { campaignsOn, lostIn, type Call, type Desk, type Search } from './call.ts';
-import { dayOf, fullDayOf } from './format.ts';
-import { levelText, minimumText, termText } from './needs.ts';
-import { Speech } from './Speech.tsx';
+import { dayOf, nearDayOf } from './format.ts';
+import { levelText, productText } from './needs.ts';
+import { scaleOf, type Scale } from './scale.ts';
 
-export function Products({ call, search: { found, progress }, desk, picked, onPick }: { call: Call; search: Search; desk: Desk; picked: string | null; onPick: (product: string | null) => void }) {
+/** 不合适的先写几款。 */
+export const UNFIT_FIRST = 4;
+
+/** 宽的地方三栏：名字，时间轴，到期日和两个按钮。窄的地方时间轴排在下面，按钮不用横着滚就点得到。 */
+const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 @min-[52rem]:grid-cols-[13rem_minmax(0,1fr)_15.625rem]';
+const AXIS = 'relative col-span-2 min-w-0 @min-[52rem]:col-span-1 @min-[52rem]:col-start-2 @min-[52rem]:row-start-1';
+const SLIDE = 'absolute transition-[left,width] duration-320 ease-out';
+
+/** 时间轴上的几处：钱哪天能动用，哪天要用。没有说哪天要用的没有线。 */
+type Timeline = { asOf: string; scale: Scale; from: number; line: { at: number; day: string } | null };
+function timelineOf({ as_of: asOf, needs: { available_on: on, needed_by: by }, products }: FoundProducts): Timeline {
+  const days = (date: string) => daysBetween(asOf, date);
+  const scale = scaleOf(Math.max(0, ...products.flatMap((p) => (p.ends_on === null ? [] : [days(p.ends_on)]))), by === null ? null : days(by));
+  return { asOf, scale, from: scale.at(days(on)), line: by === null ? null : { at: scale.at(days(by)), day: nearDayOf(asOf, by) } };
+}
+/** 从钱能动用的那天，到到期那天。 */
+const spanTo = ({ asOf, scale, from }: Timeline, endsOn: string): CSSProperties => ({ left: `${from}%`, width: `${Math.max(0, scale.at(daysBetween(asOf, endsOn)) - from)}%` });
+
+export function Products({ call, search: { found, progress }, desk, picked, onPick, all }: {
+  call: Call; search: Search; desk: Desk; picked: string | null; onPick: (product: string | null) => void; /** 不合适的全写出来。 */ all: boolean;
+}) {
   const finding = progress === 'finding';
-  const box = useRef<HTMLDivElement>(null);
-  /** 按了就没有了的按钮，焦点留在这张卡上，不掉回页面开头。 */
+  const box = useRef<HTMLElement>(null);
+  /** 按了就没有了的按钮，焦点留在这里，不掉回页面开头。 */
   const stay = () => box.current!.focus({ preventScroll: true });
   return (
-    <Card className="flex-1 gap-0 py-0 shadow-xl shadow-shade/5 md:min-h-96">
-      {/* relative 是给只有读屏念的字定位用的，不然它们会把整页撑出滚动条 */}
-      <div ref={box} tabIndex={-1} role="group" aria-label="产品" aria-busy={finding} className="@container relative flex min-h-0 flex-1 flex-col outline-none md:overflow-y-auto">
-        {typeof progress === 'object' ? (
-          <p role="alert" className="flex flex-wrap items-center gap-3 p-6 text-sm text-destructive md:px-7">{progress.error}<Button variant="secondary" size="sm" onClick={() => { stay(); void desk.refind(); }}><RotateCw data-icon="inline-start" />重试</Button></p>
-        ) : found === null ? (
-          <div role="status" aria-label="正在找" className="flex flex-col gap-3 p-6">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-12 rounded-3xl" />)}</div>
-        ) : (
-          <div className={`flex flex-1 flex-col transition-opacity duration-300 ${finding ? 'opacity-50' : ''}`}>
-            <p role="status" className="sr-only">{finding ? '' : `${found.products.length} 款合适的产品`}</p>
-            {found.products.length === 0 ? <None found={found} onRelax={(need) => { stay(); void desk.fill({ [need]: null }); }} /> : <Fit call={call} desk={desk} products={found.products} picked={picked} onPick={onPick} />}
-            {found.unfit.length > 0 && <Unfit call={call} unfit={found.unfit} />}
-          </div>
-        )}
-      </div>
-    </Card>
+    <section ref={box} tabIndex={-1} aria-label="这笔钱能放到哪一天" aria-busy={finding} className="@container outline-none [&_button]:scroll-mt-28 [&_button]:scroll-mb-36">
+      {typeof progress === 'object' ? (
+        <p role="alert" className="flex flex-wrap items-center gap-3 border-t border-foreground py-4 text-sm text-destructive">{progress.error}<Button variant="line" size="pill" onClick={() => { stay(); void desk.refind(); }}><RotateCw data-icon="inline-start" />重试</Button></p>
+      ) : found === null ? (
+        <div role="status" aria-label="正在找" className="flex flex-col gap-3 border-t border-foreground pt-4">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 rounded-none" />)}</div>
+      ) : (
+        <div className={`transition-opacity duration-300 ${finding ? 'opacity-50' : ''}`}>
+          <p role="status" className="sr-only">{finding ? '' : `${found.products.length} 款合适的产品`}</p>
+          <Found call={call} desk={desk} found={found} picked={picked} onPick={onPick} all={all} onRelax={(need) => { stay(); void desk.fill({ [need]: null }); }} />
+        </div>
+      )}
+    </section>
   );
 }
 
-/** 点开的放完动画，整个看得见。比半个窗口还高的，从头看起。 */
-const reveal = (opened: Element | null) =>
-  opened?.scrollIntoView({ block: opened.clientHeight > innerHeight / 2 ? 'start' : 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-
-const COLUMNS = '@2xl:grid-cols-[minmax(0,1fr)_4.5rem_8.5rem_5.5rem_3.5rem_1rem]';
-/** 宽的地方一列一个，列名写在最上面；窄的地方排在名字下面，单看也看得懂。没有限制的（none）写得淡一些。 */
-const Figure = ({ name, none, before = '', after = '', children }: { name: string; none: boolean; before?: string; after?: string; children: ReactNode }) => (
-  <span className={`@2xl:text-right ${none ? 'text-muted-foreground' : ''}`}><span className="sr-only @2xl:not-sr-only @2xl:hidden">{name} </span>{before && <span className="@2xl:hidden">{before}</span>}{children}{after && <span className="@2xl:hidden">{after}</span>}</span>
-);
-
-function Fit({ call, desk, products, picked, onPick }: { call: Call; desk: Desk; products: FitProduct[]; picked: string | null; onPick: (product: string | null) => void }) {
+function Found({ call, desk, found, picked, onPick, all, onRelax }: { call: Call; desk: Desk; found: FoundProducts; picked: string | null; onPick: (product: string | null) => void; all: boolean; onRelax: (need: Relaxable) => void }) {
+  const { products, unfit } = found;
+  const [freeOpen, setFreeOpen] = useState(false);
+  const line = timelineOf(found);
+  const fixed = products.filter((p) => p.ends_on !== null).sort((a, b) => b.term_days! - a.term_days!);
+  const free = products.filter((p) => p.ends_on === null);
+  const row = (product: FitProduct) => <Product key={product.name} call={call} desk={desk} product={product} line={line} open={picked === product.name} onToggle={() => onPick(picked === product.name ? null : product.name)} />;
+  // 有日子可画的在前，照服务给的从早到晚
+  const missed = [...unfit.filter((p) => endOf(p) !== undefined), ...unfit.filter((p) => endOf(p) === undefined)];
   return (
     <>
-      <p className={`z-10 grid shrink-0 items-end gap-x-4 border-b border-border/70 bg-card px-5 pt-5 pb-2.5 text-xs text-muted-foreground md:sticky md:top-0 md:px-7 ${COLUMNS}`}>
-        <span>合适的产品 <b className="font-medium text-foreground">{products.length} 款</b></span>
-        {['期限', '到期日', '起购金额', '风险等级'].map((name) => <span key={name} aria-hidden="true" className="text-right @max-2xl:hidden">{name}</span>)}
-      </p>
-      <Accordion value={picked === null ? [] : [picked]} onValueChange={([opened]) => onPick((opened ?? null) as string | null)} className="shrink-0 overflow-visible rounded-none border-0 p-2">
-        {products.map((product) => <Product key={product.name} call={call} desk={desk} product={product} />)}
-      </Accordion>
+      <div className={`${COLUMNS} border-b border-foreground pb-2.5`}>
+        <h2 className="text-[0.8125rem] leading-5 font-medium text-muted-foreground @max-[52rem]:col-span-2 @min-[52rem]:pt-7">{line.line === null ? '合适的' : '赶得上的'} {products.length} 款</h2>
+        <div className={`${AXIS} h-12`}>
+          {line.line && <p className={`${SLIDE} top-0 bg-brand px-2.5 text-[0.8125rem] leading-6 font-medium whitespace-nowrap text-brand-foreground`} style={{ left: `${line.line.at}%`, translate: `-${line.line.at}%` }}>{line.line.day}要用</p>}
+          {line.scale.ticks.map(({ name, at }) => <span key={name} aria-hidden="true" className={`${SLIDE} top-7 text-[0.8125rem] leading-5 whitespace-nowrap text-muted-foreground`} style={{ left: `${at}%`, translate: `-${at === 0 || at === 100 ? at : 50}%` }}>{name}</span>)}
+        </div>
+      </div>
+      {products.length === 0 ? <None found={found} onRelax={onRelax} /> : (
+        <ul className="border-b border-foreground">
+          {fixed.map(row)}
+          {free.length > 0 && (
+            <li className={`${COLUMNS} items-center border-t first:border-t-0 @max-[52rem]:pt-1.5`}>
+              <span className="leading-6">随时能取</span>
+              <Axis line={line} className="@max-[52rem]:mt-1.5 @max-[52rem]:mb-3 @max-[52rem]:h-3 @min-[52rem]:h-13"><i className={`${SLIDE} right-0 top-1/2 -mt-1.5 h-3 bg-[repeating-linear-gradient(90deg,var(--foreground)_0_2px,transparent_2px_10px)]`} style={{ left: `${line.from}%` }} /></Axis>
+              <div className="col-start-2 row-start-1 @min-[52rem]:col-start-3"><Button variant="line" size="pill" className="px-4.5 font-normal" aria-expanded={freeOpen} onClick={() => setFreeOpen(!freeOpen)}>{kindsOf(free)}，{free.length} 款</Button></div>
+            </li>
+          )}
+          {freeOpen && free.map(row)}
+        </ul>
+      )}
+      {missed.length > 0 && <>
+        <div className={COLUMNS}>
+          <h2 className="pt-3.5 pb-0.5 text-[0.8125rem] leading-5 font-medium text-muted-foreground @max-[52rem]:col-span-2">这次不合适的 {missed.length} 款</h2>
+          <Axis line={line} className="@max-[52rem]:hidden" />
+        </div>
+        <ul>{missed.slice(0, all ? undefined : UNFIT_FIRST).map((p) => <Missed key={p.name} product={p} line={line} />)}</ul>
+      </>}
     </>
   );
 }
 
-function Product({ call, desk, product }: { call: Call; desk: Desk; product: FitProduct }) {
-  const { name, class: kind, ends_on: endsOn, term_days: term, min_amount: min, disclosure } = product;
-  const campaigns = campaignsOn(call, product);
-  const answer = call.inquiries[name];
-  return (
-    <AccordionItem value={name} className="scroll-mt-12 scroll-mb-2 rounded-3xl not-last:border-b-0 data-open:bg-muted/40 max-md:scroll-mt-20">
-      <AccordionTrigger className={`grid min-h-14 grid-cols-[minmax(0,1fr)_1rem] items-center gap-x-4 gap-y-1 rounded-3xl px-3 py-2.5 text-sm font-normal transition-colors hover:bg-muted/60 hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:ring-inset md:px-5 **:data-[slot=accordion-trigger-icon]:col-start-2 **:data-[slot=accordion-trigger-icon]:row-start-1 @2xl:**:data-[slot=accordion-trigger-icon]:col-start-6 ${COLUMNS}`}>
-        <span className="flex min-w-0 flex-col items-start gap-1">
-          <span className="flex items-center gap-2"><b className="text-base font-medium">{name}</b><Mark answer={answer} failed={lostIn(call, name) !== null} /></span>
-          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{kind}<span className="@2xl:hidden"><span className="sr-only">风险等级 </span>{levelText(product)}</span>{campaigns.map((c) => <CampaignBadge key={c.campaign} call={call} campaign={c} />)}</span>
-        </span>
-        <span className="col-span-2 flex flex-wrap gap-x-3 text-[0.8125rem] @2xl:contents @2xl:text-sm">
-          <Figure name="期限" none={term === null} before={term === null ? '期限' : ''}>{termText(product)}</Figure>
-          {endsOn === null ? <span className="@max-2xl:hidden" /> : <Figure name="到期日" none={false} after="到期">{fullDayOf(endsOn)}</Figure>}
-          <Figure name="起购金额" none={min === null} before={min === null ? '起购' : ''} after={min === null ? '' : '起购'}>{minimumText(product)}</Figure>
-          <span className="text-right @max-2xl:hidden"><Figure name="风险等级" none={product.risk_level === null}>{levelText(product)}</Figure></span>
-        </span>
-      </AccordionTrigger>
-      <AccordionContent className="flex flex-col gap-4 [&_p:not(:last-child)]:mb-0" onAnimationEnd={(e) => { if (e.target === e.currentTarget) reveal(e.currentTarget.closest('[data-slot=accordion-item][data-open]')); }}>
-        {disclosure !== null && <Speech text={disclosure} disclosures={[disclosure]} read={answer !== undefined} />}
-        <Said call={call} desk={desk} product={name} answer={answer} />
-        {campaigns.map((c) => <Campaign key={c.campaign} call={call} desk={desk} campaign={c} known={disclosure} />)}
-      </AccordionContent>
-    </AccordionItem>
-  );
-}
-
-const CampaignBadge = ({ call, campaign: { campaign, label } }: { call: Call; campaign: ProductCampaign }) => {
-  const outcome = call.answers[campaign]?.outcome;
-  const Icon = outcome && ANSWER_ICONS[outcome];
-  return <Badge variant={lostIn(call, campaign) ? 'destructive' : 'secondary'}>{Icon && <Icon data-icon="inline-start" />}{label}</Badge>;
-};
-
-/** 客户想不想买这一款。改了主意再点另一个。 */
-const Said = ({ call, desk, product, answer }: { call: Call; desk: Desk; product: string; answer: InquiryAnswer | undefined }) => (
-  <div className="flex flex-col gap-3">
-    <ToggleGroup variant="answer" size="xl" value={answer === undefined ? [] : [answer]} onValueChange={([picked]) => { if (picked !== undefined) void desk.inquire(product, picked as InquiryAnswer); }}
-      aria-label={`${product}，客户怎么说`} className="grid w-full grid-cols-2">
-      {(['wanted', 'thinking'] as const).map((key) => {
-        const Icon = ANSWER_ICONS[key];
-        return <ToggleGroupItem key={key} value={key} className="rounded-full"><Icon />{INQUIRY_ANSWERS[key]}</ToggleGroupItem>;
-      })}
-    </ToggleGroup>
-    <Lost call={call} desk={desk} of={product} />
+/** 一行里的时间轴。要用的那天一行接一行，连成一条线。旁边的字都写着，读屏不用念图。 */
+const Axis = ({ line: { line }, className = '', children }: { line: Timeline; className?: string; children?: ReactNode }) => (
+  <div aria-hidden="true" className={`${AXIS} self-stretch ${className}`}>
+    {children}
+    {line && <i className={`${SLIDE} top-0 -bottom-px -ml-px w-0.5 bg-brand`} style={{ left: `${line.at}%` }} />}
   </div>
 );
 
-/** 这一款正在做的活动。披露语和产品的一字不差时，上面已经有了，不用念两遍。 */
+/** 没有期限的是哪几种：活期不分级，基金分级。 */
+const kindsOf = (free: FitProduct[]) => [...(free.some((p) => p.risk_level === null) ? ['活期'] : []), ...(free.some((p) => p.risk_level !== null) ? ['基金'] : [])].join('和');
+
+function Product({ call, desk, product, line, open, onToggle }: { call: Call; desk: Desk; product: FitProduct; line: Timeline; open: boolean; onToggle: () => void }) {
+  const { name, ends_on: endsOn } = product;
+  const campaigns = campaignsOn(call, product);
+  const answer = call.inquiries[name];
+  const details = `about-${name}`;
+  return (
+    <li className={`${COLUMNS} items-center border-t first:border-t-0 @max-[52rem]:pt-1.5`}>
+      <button type="button" aria-expanded={open} aria-controls={details} onClick={onToggle} className={`group/name flex min-h-11 flex-col items-start justify-center py-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/40 ${endsOn === null ? '@min-[52rem]:pl-6' : ''}`}>
+        <span className="leading-6 decoration-rule underline-offset-4 group-hover/name:underline group-aria-expanded/name:underline">{name}{product.risk_level !== null && <span className="ml-3.25 inline-block text-[0.8125rem] leading-5 text-muted-foreground">{levelText(product)}</span>}</span>
+        {campaigns.map((c) => <span key={c.campaign} className={`text-[0.8125rem] leading-5 ${lostIn(call, c.campaign) ? 'text-destructive' : 'text-muted-foreground'}`}>{c.label}</span>)}
+      </button>
+      <Axis line={line} className="@max-[52rem]:row-start-3 @max-[52rem]:mb-3 @max-[52rem]:h-3 @min-[52rem]:min-h-13">{endsOn !== null && <i className={`${SLIDE} top-1/2 -mt-1.5 h-3 bg-foreground`} style={spanTo(line, endsOn)} />}</Axis>
+      <div className="items-center gap-2 @max-[52rem]:contents @min-[52rem]:flex">
+        <span className="flex-1 text-sm leading-5 break-keep @max-[52rem]:row-start-2 @max-[52rem]:pb-2">{endsOn === null ? '随时能取' : endsText(line.asOf, endsOn)}</span>
+        <div role="group" aria-label={`${name}，客户怎么说`} className="flex gap-2 @max-[52rem]:col-start-2 @max-[52rem]:row-start-1">
+          {(['wanted', 'thinking'] as const).map((key) => <Button key={key} variant="line" size="pill" className="px-4 text-sm font-normal" aria-pressed={answer === key} onClick={() => { if (answer !== key) void desk.inquire(name, key); }}>{INQUIRY_ANSWERS[key]}</Button>)}
+        </div>
+      </div>
+      {lostIn(call, name) && <>
+        <Axis line={line} className="@max-[52rem]:hidden @min-[52rem]:row-start-2" />
+        <div className="col-span-full pb-3 @min-[52rem]:col-span-1 @min-[52rem]:col-start-3 [&>p]:justify-start"><Lost call={call} desk={desk} of={name} /></div>
+      </>}
+      <div id={details} hidden={!open} className="col-span-full pb-5 @min-[52rem]:pl-58">{open && <About call={call} desk={desk} product={product} campaigns={campaigns} />}</div>
+    </li>
+  );
+}
+
+/** 哪天到期。写不下的只在年份后面换行。 */
+const endsText = (asOf: string, date: string) => `${nearDayOf(asOf, date).replace(/(?<!年) /g, '\xa0')}到期`;
+
+/** 新长出来的，整个看得见。比半个窗口还高的，从头看起。不返回 scrollIntoView 给的 Promise，React 会当成清理函数。 */
+function reveal(grown: Element) {
+  grown.scrollIntoView({ block: grown.clientHeight > innerHeight / 2 ? 'start' : 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
+/** 点开的一款：期限、起购、等级写全，必须照念的，正在做的活动。 */
+function About({ call, desk, product, campaigns }: { call: Call; desk: Desk; product: FitProduct; campaigns: ProductCampaign[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => reveal(box.current!), []);
+  return (
+    <div ref={box} className="flex max-w-2xl scroll-mt-28 scroll-mb-36 animate-in flex-col gap-4 duration-300 fade-in">
+      <p className="text-sm leading-5.5 text-muted-foreground">{product.class}，{productText(product)}</p>
+      {product.disclosure !== null && <Must text={product.disclosure} />}
+      {campaigns.map((c) => <Campaign key={c.campaign} call={call} desk={desk} campaign={c} known={product.disclosure} />)}
+    </div>
+  );
+}
+const Must = ({ text }: { text: string }) => <p className="leading-6"><span className="block text-[0.8125rem] leading-5 font-medium">必须照念</span>{text}</p>;
+
+/** 这一款正在做的活动。披露语和产品的一字不差时，上面已经有了，不用写两遍。 */
 function Campaign({ call, desk, campaign: { campaign, label, benefit, disclosure, valid_to: until }, known }: { call: Call; desk: Desk; campaign: ProductCampaign; known: string | null }) {
   const box = useRef<HTMLElement>(null);
   const outcome = call.answers[campaign]?.outcome;
-  // 婉拒的原因、约在哪天，是点了以后才在下面长出来的，要看得见。展开时已经有的不用管，展开自己会滚
+  // 婉拒的原因、约在哪天，是点了以后才在下面长出来的，要看得见。展开时已经有的不用管
   const seen = useRef(outcome);
   useEffect(() => {
-    if (seen.current !== outcome) reveal(box.current);
+    if (seen.current !== outcome) reveal(box.current!);
     seen.current = outcome;
   }, [outcome]);
   return (
-    <section ref={box} aria-label={label} className="flex flex-col gap-4 rounded-3xl bg-card p-4 shadow-sm md:p-5">
+    <section ref={box} aria-label={label} className="flex scroll-mt-28 scroll-mb-36 flex-col gap-4 border-t pt-4">
       <div>
-        <h4 className="flex flex-wrap items-baseline gap-x-3 font-medium">{label}<span className="text-xs font-normal text-muted-foreground">{dayOf(until)}截止</span></h4>
-        <p className="mt-1.5 text-base">{benefit}</p>
+        <h3 className="flex flex-wrap items-baseline gap-x-3.5 leading-6 font-medium">{label}<span className="text-[0.8125rem] font-normal text-muted-foreground">{dayOf(until)}截止</span></h3>
+        <p className="mt-1 leading-6">{benefit}</p>
       </div>
-      {disclosure !== null && disclosure !== known && <Speech text={disclosure} disclosures={[disclosure]} read={outcome !== undefined} />}
+      {disclosure !== null && disclosure !== known && <Must text={disclosure} />}
       <Answers call={call} desk={desk} campaign={campaign} label={label} />
     </section>
   );
 }
 
-/** 没有列进来的，原因全写上。 */
-const Unfit = ({ call, unfit }: { call: Call; unfit: UnfitProduct[] }) => (
-  <Collapsible data-slot="unfit" className="mt-auto shrink-0 scroll-mt-11 border-t border-border/70 px-2 py-2 max-md:scroll-mt-20">
-    <CollapsibleTrigger className="group/unfit flex min-h-12 w-full items-center justify-between gap-4 rounded-3xl px-3 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 focus-visible:ring-inset md:px-5">
-      <span>没有列进来的 <b className="font-medium text-foreground">{unfit.length} 款</b></span><ChevronDown aria-hidden="true" className="size-4 transition-transform duration-300 ease-spring group-aria-expanded/unfit:rotate-180" />
-    </CollapsibleTrigger>
-    <CollapsibleContent onTransitionEnd={(e) => { if (e.target === e.currentTarget) reveal(e.currentTarget.closest('[data-slot=unfit][data-open]')); }} className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-300 data-ending-style:h-0 data-starting-style:h-0">
-      <ul className="divide-y divide-border/70 px-3 pb-3 text-sm md:px-5">
-        {unfit.map(({ name, class: kind, reasons }) => (
-          <li key={name} className="grid gap-x-6 gap-y-1 py-3 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <span className="flex items-baseline gap-2"><span className="font-medium">{name}</span><span className="text-xs text-muted-foreground">{kind}</span><Mark answer={call.inquiries[name]} failed={lostIn(call, name) !== null} /></span>
-            <ul className="text-muted-foreground">{reasons.map((r) => <li key={r.bar}>{r.text}</li>)}</ul>
-          </li>
-        ))}
-      </ul>
-    </CollapsibleContent>
-  </Collapsible>
-);
+/** 赶不上用钱的，哪天到期。别的原因是空的。 */
+const endOf = ({ reasons }: UnfitProduct): string | undefined => reasons.find((r) => r.ends_on !== undefined)?.ends_on;
+/** 不合适的一款。赶不上的画出来写哪天到期，别的写原因。 */
+function Missed({ product, line }: { product: UnfitProduct; line: Timeline }) {
+  const end = endOf(product);
+  return (
+    <li className={`${COLUMNS} items-center text-muted-foreground @max-[52rem]:border-t @max-[52rem]:py-2 @min-[52rem]:min-h-8.5`}>
+      <span className="text-sm leading-5.5">{product.name}</span>
+      <Axis line={line} className={`@max-[52rem]:h-1.5 @max-[52rem]:mt-1.5 ${end === undefined ? '@max-[52rem]:hidden' : ''}`}>{end !== undefined && <i className={`${SLIDE} top-1/2 -mt-0.75 h-1.5 bg-rule`} style={spanTo(line, end)} />}</Axis>
+      <span className="col-start-2 row-start-1 text-[0.8125rem] leading-5 text-balance @max-[52rem]:max-w-52 @max-[52rem]:text-right @min-[52rem]:col-start-3">{product.reasons.map((r) => (r.ends_on === undefined ? r.text : endsText(line.asOf, r.ends_on))).join('，')}</span>
+    </li>
+  );
+}
 
 const RELAX = { amount: '不看金额', needed_in: '不看多久要用', fluctuation: '不看波动' } as const;
+type Relaxable = keyof typeof RELAX;
 /** 一款都没有。放宽哪一样会多出哪几款，点一下就不看那一样了。 */
-const None = ({ found: { relax }, onRelax }: { found: FoundProducts; onRelax: (need: keyof typeof RELAX) => void }) => (
-  <Empty className="px-5 py-10">
-    <EmptyHeader><EmptyMedia variant="icon" className="size-16 rounded-full [&_svg]:size-7"><PackageOpen /></EmptyMedia><EmptyTitle className="text-xl">没有合适的产品</EmptyTitle></EmptyHeader>
-    {relax.length > 0 && (
-      <EmptyContent className="max-w-lg gap-2">
-        {relax.map(({ need, adds }) => (
-          <Button key={need} variant="secondary" className="h-auto min-h-12 w-full flex-wrap justify-start gap-x-4 gap-y-0.5 rounded-3xl px-5 py-2.5 text-left text-pretty whitespace-normal sm:flex-nowrap" onClick={() => onRelax(need)}>
-            <span className="shrink-0">{RELAX[need]}</span><span className="font-normal text-muted-foreground">多出 {adds.length} 款：{adds.join('、')}</span>
-          </Button>
-        ))}
-      </EmptyContent>
-    )}
-  </Empty>
+const None = ({ found: { relax }, onRelax }: { found: FoundProducts; onRelax: (need: Relaxable) => void }) => (
+  <div className="flex flex-col items-start gap-2 border-b border-foreground py-5">
+    <p className="pb-1 font-heading text-xl">没有合适的产品</p>
+    {relax.map(({ need, adds }) => <Button key={need} variant="line" size="pill" className="h-auto min-h-11 max-w-full px-4.5 py-2 text-left font-normal whitespace-normal" onClick={() => onRelax(need)}>{RELAX[need]}，多出 {adds.length} 款：{adds.join('、')}</Button>)}
+  </div>
 );

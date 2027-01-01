@@ -54,7 +54,7 @@ function unmatched(product: Product, { amount, fluctuation }: Needs, dates: Date
       : fluctuation === 'none' ? when(true, 'fluctuation', `${level} 级，客户说${FLUCTUATIONS.none}`)
         : when(fluctuation === 'small' && level > SMALL_UP_TO, 'fluctuation', `${level} 级，超过客户能接受的${FLUCTUATIONS.small}波动`)),
     ...(amount !== null && minimum !== null ? when(amount < minimum, 'minimum', `${yuan(minimum)}起购，客户有 ${yuan(amount)}`) : []),
-    ...(dates.by !== null && ends !== null ? when(ends > dates.by, 'term', `${ends} 到期，赶不上 ${dates.by} 用钱`) : []),
+    ...(dates.by !== null && ends !== null && ends > dates.by ? [{ bar: 'term' as const, text: `${ends} 到期，赶不上 ${dates.by} 用钱`, ends_on: ends }] : []),
   ];
 }
 
@@ -69,8 +69,9 @@ function reasonsOf(product: Product, buyer: Buyer, needs: Needs, dates: Dates, a
     ...when(product.not_alongside !== null, 'not_alongside', `这次在讲${product.not_alongside}，不讲这类产品`),
   ];
   // 不能卖的不给内容：期限和起购金额不能从原因里漏出去，助手知道了就介绍得了
-  const vague: Partial<Record<Bar, string>> = refused.length === 0 ? {} : { minimum: '客户的钱不够起购', term: '赶不上客户用钱' };
-  return [...refused, ...unmatched(product, needs, dates).map((r) => ({ ...r, text: vague[r.bar] ?? r.text }))];
+  const vague: Partial<Record<Bar, string>> = { minimum: '客户的钱不够起购', term: '赶不上客户用钱' };
+  const mismatched = unmatched(product, needs, dates);
+  return refused.length === 0 ? mismatched : [...refused, ...mismatched.map(({ bar, text }) => ({ bar, text: vague[bar] ?? text }))];
 }
 
 const datesOf = ({ available_in: available, needed_in: needed }: Needs, asOf: string): Dates =>

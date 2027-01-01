@@ -1,10 +1,12 @@
-// 一次谈话的状态：开始、话术、三样需要和产品、追问、提交动作、没接通、结束。谈话里页面和服务说话只在这里。
+// 一次谈话的状态：准备、接通、话术、三样需要和产品、追问、提交动作、没接通、结束、下一位。谈话里页面和服务说话只在这里。
 import { useRef, useState } from 'react';
 import {
   DECLINE_REASONS, FIXED_REASONS, INQUIRY_ANSWERS, OUTCOMES,
-  type Customer, type DeclineReason, type DueAppointment, type FitProduct, type FoundProducts, type InquiryAnswer, type Needs, type Operator, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Reply,
+  type CallList, type Customer, type DeclineReason, type DueAppointment, type FitProduct, type FoundProducts, type Home, type InquiryAnswer, type Needs, type Operator, type Outcome, type Proposal, type RecommendedItem, type Recommendations, type Reply,
 } from '../../src/api.ts';
+import { aheadOf, entryOf, type Upcoming } from './ahead.ts';
 import { get, post, Refused } from './http.ts';
+import { campaignAt } from './places.ts';
 
 /** 助手写的一段话。两样都是空的，是还在等。 */
 export type Said = { reply: Reply | null; error: string | null };
@@ -41,8 +43,8 @@ export type Call = Marks & {
   customerId: string;
   entry: Entry;
   session: string;
-  /** 开始的时刻，performance.now()。 */
-  since: number;
+  /** 接通的时刻，performance.now()。主动联系的没有接通以前是空的，客户来问的一开始就有。 */
+  since: number | null;
   /** 结束的时刻。 */
   until: number | null;
   customer: Customer;
@@ -59,11 +61,28 @@ export type Call = Marks & {
   saved: Marks;
   /** 已经写下的下次联系。一位客户只有一个，后约的盖掉先约的。campaign 是约好谈的活动。 */
   booked: Booking & { campaign: string | undefined } | null;
+  /** 必须照念的话念过了的，按活动或者产品的名字放。只在画面上用，不存。 */
+  read: Record<string, true | undefined>;
   /** 点过、还没有存下来的。答复按活动或者产品放，别的按动作名放。reason 是空的还在存，写着原因的是存不下来。 */
   unsaved: Record<string, { attempt: Attempt; reason: string | null } | undefined>;
   /** 登记接通没有。没接通的当场登记，接通的结束时登记，客户来问的不登记。 */
   contact: { connected: boolean; progress: Progress } | null;
+  /** 接着可以联系的，没有取到的是空的。客户来问的不取。 */
+  ahead: Upcoming[];
 };
+
+/** 谈到哪一步：ready 在准备，还没有接通；talking 在谈；ended 结束了。 */
+export type Phase = 'ready' | 'talking' | 'ended';
+export const phaseOf = ({ since, until }: Call): Phase => (until !== null ? 'ended' : since === null ? 'ready' : 'talking');
+/** 客户的答复在页面上的叫法。库里的“约时间”这里叫“改天再聊”。 */
+export const CHOICES: Record<Outcome, string> = { ...OUTCOMES, callback: '改天再聊' };
+/** 客户对一个活动怎么说的。没有谈到的、撤销了的，记的是未提及，不算答复。 */
+export function answerIn({ answers }: Call, campaign: string): { outcome: Exclude<Outcome, 'not_mentioned'>; reason?: DeclineReason | undefined } | undefined {
+  const { outcome = 'not_mentioned', reason } = answers[campaign] ?? {};
+  return outcome === 'not_mentioned' ? undefined : { outcome, reason };
+}
+/** 主动联系时，这个活动有必须照念的话，还没有念过：采纳记不了。 */
+export const mustRead = ({ search, offered, read }: Call, campaign: string): boolean => search === null && !read[campaign] && offered.some((i) => i.campaign === campaign && i.disclosure !== null);
 
 const bookingOf = ({ date, time, reason, campaign }: Params): Call['booked'] => ({ date: date as string, time: (time ?? '') as string, reason: reason as string, campaign: (campaign || undefined) as string | undefined });
 
@@ -74,7 +93,7 @@ const reasonOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const scriptOf = (said: Said): Said => (said.reply !== null && said.reply.fixed !== null ? { reply: null, error: FIXED_REASONS[said.reply.fixed] } : said);
 
 /** 主动联系，还是客户来问。约好的看当初从哪种情况约的。 */
-const kindOf = (entry: Entry): DueAppointment['kind'] => (entry.from === 'list' ? 'outreach' : entry.from === 'typed' ? 'inquiry' : entry.due.kind);
+export const kindOf = (entry: Entry): DueAppointment['kind'] => (entry.from === 'list' ? 'outreach' : entry.from === 'typed' ? 'inquiry' : entry.due.kind);
 
 /** 这次提交改哪个记号。约时间选了活动的，也是对它的一次答复；不关活动的、谢绝营销没有。 */
 function markIn({ action, params }: Attempt): Mark | null {
@@ -91,7 +110,7 @@ export function lostIn({ unsaved }: Call, key: string): { answer: string; reason
   const mark = markIn(lost.attempt)!;
   if (mark.on === 'inquiries') return { answer: INQUIRY_ANSWERS[mark.to], reason: lost.reason };
   const { outcome, reason } = mark.to;
-  return { answer: `${OUTCOMES[outcome]}${reason ? `（${DECLINE_REASONS[reason]}）` : ''}`, reason: lost.reason };
+  return { answer: `${CHOICES[outcome]}${reason ? `（${DECLINE_REASONS[reason]}）` : ''}`, reason: lost.reason };
 }
 
 /** 这款产品上还能讲的活动。谢绝营销的一个都不讲，中途登记的也马上去掉。 */
@@ -112,10 +131,9 @@ export const unregisteredIn = (call: Call): { key: string; what: string; reason:
 
 const isSettled = ({ unsaved, contact }: Call) => Object.values(unsaved).every((u) => u === undefined) && errorIn(contact) === null;
 /** 离开这一页就丢了的：还在谈，还在存，或者没有登记成。 */
-const isAtRisk = (call: Call) => call.until === null || call.contact?.progress === 'saving' || !isSettled(call);
-/** 还能说没接通：主动联系，还没有结束，也没有记过客户说的任何话。 */
-export const canMiss = ({ search, until, answers, unsaved, booked, customer }: Call) => search === null && until === null && booked === null && !customer.opted_out
-  && [answers, unsaved].every((marks) => Object.values(marks).every((m) => m === undefined));
+const isAtRisk = (call: Call) => phaseOf(call) === 'talking' || call.contact?.progress === 'saving' || !isSettled(call);
+/** 还能说没接通：在准备，也没有正在登记。 */
+export const canMiss = (call: Call) => phaseOf(call) === 'ready' && typeof call.contact?.progress !== 'string';
 /** 谈完了的。没接通又登记好了的没有谈，不算。 */
 const isTalked = ({ until, contact }: Call) => until !== null && !(contact?.connected === false && contact.progress === 'saved');
 
@@ -147,6 +165,10 @@ export function useCall(operator: Operator) {
   };
   const update = (no: number, change: (c: Call) => Partial<Call>) => show(latest.current.map((c) => (c.no === no ? { ...c, ...change(c) } : c)));
   const callOf = (no: number) => latest.current.find((c) => c.no === no)!;
+  /** 准备的时候接通了。先前登记没接通没有成的，不用再补。 */
+  const connected = (c: Call): Partial<Call> => (phaseOf(c) === 'ready' ? { since: performance.now(), contact: null } : {});
+  /** 接着可以联系的，去掉打开页面以来谈过的。 */
+  const aheadIn = ({ ahead }: Call) => ahead.filter(({ who }) => latest.current.every((c) => c.customerId !== who.customer_id));
 
   /**
    * 提交一个动作。先显示出来再存，存不下来的留在 unsaved 里，返回原因。
@@ -162,7 +184,8 @@ export function useCall(operator: Operator) {
     // 后来又点了一次的，画面上看那一次
     const isLatest = (c: Call) => c.unsaved[key]?.attempt === attempt;
 
-    update(no, (c) => ({ ...settle(c, 'saving'), ...put(c, mark?.to), ...wait(c, { attempt, reason: null }) }));
+    // 记得下客户说的话，就是接通了
+    update(no, (c) => ({ ...connected(c), ...settle(c, 'saving'), ...put(c, mark?.to), ...wait(c, { attempt, reason: null }) }));
     const done = (saving.current.get(no) ?? Promise.resolve()).then(() => send(no, attempt)).then(() => {
       update(no, (c) => ({ ...settle(c, 'saved'), saved: { ...c.saved, ...put(c.saved, mark?.to) }, ...(isLatest(c) && wait(c, undefined)) }));
       if (action === 'schedule_contact') update(no, ({ unsaved }) => ({ booked: bookingOf(params), ...(unsaved.schedule_contact?.reason && { unsaved: { ...unsaved, schedule_contact: undefined } }) })); // 先前没有约成的不用再补，补了会盖掉这一次
@@ -252,18 +275,28 @@ export function useCall(operator: Operator) {
       const first = cards.items[0]?.campaign ?? '';
       const asks = kindOf(entry) === 'inquiry';
       show([{
-        no, customerId, entry, session, since, until: null, customer, cards, offered: cards.items, scripts: asks ? {} : { [first]: PENDING }, search: asks ? { needs: NOTHING, edits: 0, found: null, progress: 'finding' } : null,
-        asked: [], answers: {}, inquiries: {}, saved: { answers: {}, inquiries: {} }, booked: null, unsaved: {}, contact: null,
+        no, customerId, entry, session, since: asks ? since : null, until: null, customer, cards, offered: cards.items, scripts: asks ? {} : { [first]: PENDING }, search: asks ? { needs: NOTHING, edits: 0, found: null, progress: 'finding' } : null,
+        asked: [], answers: {}, inquiries: {}, saved: { answers: {}, inquiries: {} }, booked: null, read: {}, unsaved: {}, contact: null, ahead: [],
       }, ...latest.current]);
       setCurrent(no);
       if (asks) void find(no);
-      else void say(session).then((said) => update(no, ({ scripts }) => ({ scripts: { ...scripts, [first]: said } })));
+      else {
+        void say(session).then((said) => update(no, ({ scripts }) => ({ scripts: { ...scripts, [first]: said } })));
+        void lookAhead(no, customerId).catch(() => {}); // 取不到的不挡着谈，只是不写下一位
+      }
       return null;
     } catch (e) {
       return reasonOf(e);
     } finally {
       setConnecting(null);
     }
+  }
+
+  /** 谈完接着联系谁，看现在在哪一页。 */
+  async function lookAhead(no: number, customerId: string) {
+    const campaign = campaignAt(location.hash);
+    const ahead = aheadOf(await get<Home | CallList>(`/api/operators/${operator.id}/${campaign === null ? 'home' : `campaigns/${campaign}/customers`}`), customerId);
+    update(no, () => ({ ahead }));
   }
 
   /**
@@ -314,6 +347,8 @@ export function useCall(operator: Operator) {
     act({ action: 'log_feedback', params: { campaign, outcome, ...(reason && { decline_reason: reason }) } });
   /** 记客户想不想买一款产品。改了主意就再记一次。 */
   const inquire = (product: string, answer: InquiryAnswer) => act({ action: 'log_inquiry', params: { product, answer } });
+  /** 必须照念的话，念过了。 */
+  const markRead = (key: string) => update(call!.no, ({ read }) => ({ read: { ...read, [key]: true } }));
   /** 约下次联系。写了活动的，也是对它的一次答复。没有写成的返回原因。 */
   const book = ({ date, time, reason }: Booking, campaign: string | undefined) =>
     act({ action: 'schedule_contact', params: { date, ...(time && { time }), ...(campaign && { campaign }), reason } });
@@ -325,18 +360,34 @@ export function useCall(operator: Operator) {
     return act({ action, params, from: { reply, at } });
   }
   /** 没有存下来的一样，再存一次。 */
-  const retry = (key: string) => (key === 'log_contact' ? reach(call!.no, call!.contact!.connected) : act(call!.unsaved[key]!.attempt));
+  const retry = (key: string) => (key !== 'log_contact' ? act(call!.unsaved[key]!.attempt) : phaseOf(call!) === 'ready' ? miss() : reach(call!.no, call!.contact!.connected));
 
   /** 都存好了的就回到来的地方。还有存不下来的留在这一次，好补上。存得慢，客户经理可能已经关掉这一页，在和下一位谈了。 */
   const leave = (no: number) => { if (isSettled(callOf(no))) setCurrent((shown) => (shown === no ? null : shown)); };
 
-  /** 没接通：当场登记，活动都不记。 */
+  /** 接通了，从这时计时。 */
+  const connect = () => { if (canMiss(callOf(call!.no))) update(call!.no, connected); };
+
+  /** 准备好了又不打。当作没有这一次；点过没接通的留着，没有登记成的还能补。 */
+  function quit() {
+    const { no } = call!;
+    if (phaseOf(callOf(no)) !== 'ready') return;
+    if (callOf(no).contact === null) show(latest.current.filter((c) => c.no !== no));
+    else update(no, () => ({ until: performance.now() }));
+    setCurrent(null);
+  }
+
+  /** 没接通：当场登记，活动都不记。登记好了接着准备下一位，没有下一位、下一位谈不了的，回到来的地方。客户来问时约的没有准备这一步，也先回去，不替客户经理开始谈。 */
   async function miss() {
     const { no } = call!;
     if (!canMiss(callOf(no))) return;
-    update(no, () => ({ until: performance.now() }));
     await reach(no, false);
-    leave(no);
+    const { until, contact } = callOf(no);
+    if (until !== null || errorIn(contact) !== null) return; // 等的时候已经离开了，或者没有登记成
+    const [next] = aheadIn(callOf(no));
+    const refused = next && kindOf(entryOf(next)) === 'outreach' ? await start(next.who.customer_id, entryOf(next)) : undefined;
+    update(no, () => ({ until: performance.now() }));
+    if (refused !== null) leave(no);
   }
 
   /** 客户来问的，约了时间、又没有记过咨询的，补记一条约时间。记过还没有存下来的，等它补上。 */
@@ -346,10 +397,13 @@ export function useCall(operator: Operator) {
     if (asks !== null && booked !== null && !noted) await submit(no, { action: 'log_inquiry', params: { answer: 'callback' } });
   }
 
-  /** 结束。先等点过的都存完，存不下来的再存一次。主动联系的，还在推荐、没有记的记成未提及，最后登记接通；客户来问的没有说的不记，也不登记接通。 */
+  /**
+   * 结束。先等点过的都存完，存不下来的再存一次。主动联系的，还在推荐、没有记的记成未提及，最后登记接通，停在这一次；
+   * 客户来问的没有说的不记，也不登记接通，回到来的地方。
+   */
   async function end() {
     const { no } = call!;
-    if (callOf(no).until !== null) return;
+    if (phaseOf(callOf(no)) !== 'talking') return;
     update(no, () => ({ until: performance.now() }));
     await saving.current.get(no);
     await Promise.all(Object.values(callOf(no).unsaved).flatMap((u) => (u && u.reason !== null ? [submit(no, u.attempt)] : [])));
@@ -360,10 +414,10 @@ export function useCall(operator: Operator) {
       await reach(no, true);
     } else await noteCallback(no);
     await saving.current.get(no); // 等的时候又点过的、正在补记的，也等它存完
-    leave(no);
+    if (asks !== null) leave(no);
   }
 
-  /** talked 是谈过的，新的在前。atRisk 看的是每一次，没有登记成的也能先回去。open 换到第几次，空的是回到来的地方。 */
-  return { call, talked: calls.filter(isTalked), atRisk: calls.some(isAtRisk), connecting, start, open: setCurrent, write, fill, refind, ask, confirm, record, inquire, book, optOut, retry, miss, end };
+  /** talked 是谈过的，新的在前。atRisk 看的是每一次，没有登记成的也能先回去。ahead 是接着可以联系的。open 换到第几次，空的是回到来的地方。 */
+  return { call, talked: calls.filter(isTalked), atRisk: calls.some(isAtRisk), ahead: call === null ? [] : aheadIn(call), connecting, start, connect, quit, open: setCurrent, write, fill, refind, ask, confirm, record, inquire, markRead, book, optOut, retry, miss, end };
 }
 export type Desk = ReturnType<typeof useCall>;

@@ -1,92 +1,84 @@
-// 三样需要：多少钱，多久要用，能接受的波动。改一样就重新找，没有“查询”按钮。
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ShieldAlert, X } from 'lucide-react';
-import { FLUCTUATIONS, type Fluctuation, type Needs } from '../../src/api.ts';
+// 三样需要写成一句话：多少钱，多久后要用，能亏多少。点开哪一样，选项出现在下面一行；没有点开时那一行是钱从哪来。改一样就重新找，没有“查询”按钮。
+import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import type { Fluctuation, Needs } from '../../src/api.ts';
 import { Button } from '#ui/button';
-import { Card } from '#ui/card';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '#ui/input-group';
-import { Popover, PopoverContent, PopoverTrigger } from '#ui/popover';
-import { Toggle } from '#ui/toggle';
-import { ToggleGroup, ToggleGroupItem } from '#ui/toggle-group';
 import type { Call, Desk, Search } from './call.ts';
-import { dayOf, fullDayOf, weekdayOf, yuan } from './format.ts';
-import { amountFrom, amountText, availableIn, barredBy, maturingIn, partsOf, sourceOf, SPANS, SPAN_UNITS, spanOf, spanText, spanUntil, tidy, type SpanUnit } from './needs.ts';
+import { wan, weekdayOf } from './format.ts';
+import { amountFrom, amountText, availableIn, maturingIn, partsOf, sourceOf, SPANS, SPAN_UNITS, spanOf, spanText, spanUntil, tidy, type Maturing, type SpanUnit } from './needs.ts';
 
 /** 打字时停下来才去找，不是每敲一下都找一遍。 */
 const SETTLE_MS = 350;
+const RISKS: Record<Fluctuation, string> = { none: '不能亏', small: '能接受小幅波动', large: '能接受较大波动' };
+const UNSAID = { needed_in: '没说什么时候要用', fluctuation: '没说能亏多少' } as const;
+type Menu = keyof typeof UNSAID;
+type Picked = { at: number; before: number | null };
 
-export function NeedsBar({ call: { customer, cards }, search: { needs, found, progress }, desk }: { call: Call; search: Search; desk: Desk }) {
-  /** 点过名下的哪一笔。 */
-  const [picked, setPicked] = useState<number | null>(null);
-  const maturing = maturingIn(customer.holdings);
-  const source = sourceOf(maturing, needs, picked);
-  const barred = barredBy(customer);
+/** children 放在这句话的右边。 */
+export function NeedsBar({ call: { customer, cards }, search: { needs, found, progress }, desk, children }: { call: Call; search: Search; desk: Desk; children: ReactNode }) {
+  const [menu, setMenu] = useState<Menu | null>(null);
+  /** 点过名下的哪一笔，和点之前填的金额。 */
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const options = useRef<HTMLDivElement>(null);
+  const triggers = useRef<Partial<Record<Menu, HTMLButtonElement | null>>>({});
+  useEffect(() => { if (menu !== null) options.current!.querySelector<HTMLElement>('[aria-pressed=true]')!.focus(); }, [menu]);
   const fill = (part: Partial<Needs>) => void desk.fill(part);
-  /** 服务算好的日子。还在找的时候是上一次的，先不写。 */
-  const days = progress === 'found' ? found!.needs : null;
-  return (
-    <Card role="group" aria-label="客户的需要" className="shrink-0 gap-0 py-0 shadow-xl shadow-shade/5">
-      <div className="@container flex flex-col gap-5 p-5 md:px-7 md:py-6">
-        <Need name="多少钱" filled={needs.amount !== null || needs.available_in !== null} onClear={() => fill({ amount: null, available_in: null })}
-          note={days && days.available_in !== null && `${dayOf(days.available_on)}到手`}>
-          <div className="flex flex-wrap items-center gap-2">
-            <Amount amount={needs.amount} onFill={(amount) => fill({ amount })} />
-            {maturing.map((m) => (
-              <Toggle key={m.at} variant="answer" pressed={m === source} className="h-12 max-w-full gap-2.5 rounded-full px-4 text-left"
-                onPressedChange={(on) => {
-                  setPicked(on ? m.at : null);
-                  // 点错了再点一下就都去掉。改过金额的，金额留着，只去掉到手的日子
-                  fill(on ? { amount: m.amount, available_in: availableIn(m) } : { available_in: null, ...(needs.amount === m.amount && { amount: null }) });
-                }}>
-                <span className="min-w-0"><span className="block truncate">{m.name}</span><span className="block truncate text-xs font-normal opacity-65">{m.due_in === 0 ? '今天到期' : `${m.due_in} 天后到期`} · {yuan(m.amount)}</span></span>
-                {m === source && <X aria-hidden="true" className="animate-in opacity-65 duration-300 zoom-in-50" />}
-              </Toggle>
-            ))}
-            {/* 助手填的、和名下哪一笔都对不上的，也看得到、去得掉 */}
-            {needs.available_in !== null && source === null && (
-              <Toggle variant="answer" pressed className="h-12 gap-2.5 rounded-full px-4" onPressedChange={() => fill({ available_in: null })}>{spanText(needs.available_in)}后到手<X aria-hidden="true" className="opacity-65" /></Toggle>
-            )}
-          </div>
-        </Need>
-        <div className="flex flex-col gap-x-8 gap-y-5 @2xl:flex-row @2xl:justify-between">
-          <Need name="多久要用" filled={needs.needed_in !== null} onClear={() => fill({ needed_in: null })} note={days?.needed_by && `${fullDayOf(days.needed_by)}之前`}>
-            <SpanPicker span={needs.needed_in} until={days?.needed_by ?? null} asOf={cards.as_of} onFill={(needed_in) => fill({ needed_in })} />
-          </Need>
-          <Need name="能接受的波动" filled={needs.fluctuation !== null} onClear={() => fill({ fluctuation: null })}>
-            <Choices name="能接受的波动" choices={FLUCTUATIONS} value={needs.fluctuation} onPick={(fluctuation) => fill({ fluctuation: fluctuation as Fluctuation | null })} />
-          </Need>
-        </div>
-        {barred !== null && <p className="flex items-baseline gap-3 rounded-3xl bg-muted/60 px-4 py-3 text-sm"><ShieldAlert aria-hidden="true" className="size-4 shrink-0 translate-y-0.5 text-destructive" />{barred}</p>}
-      </div>
-    </Card>
-  );
-}
-
-/** 一样需要：名字，算出来的日子，填了的可以清掉。 */
-function Need({ name, note, filled, onClear, children }: { name: string; note?: string | false | null | undefined; filled: boolean; onClear: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const clear = () => {
-    onClear();
-    box.current!.querySelector<HTMLElement>('input, [aria-pressed]')!.focus(); // 清掉以后这个按钮就没有了，焦点留在这一样上
+  /** 选好就收起来，焦点回到这句话里的那一样。 */
+  const close = () => {
+    triggers.current[menu!]!.focus();
+    setMenu(null);
   };
+  const pick = (part: Partial<Needs>) => {
+    fill(part);
+    close();
+  };
+  const blank = (which: Menu, text: string) => (
+    <button type="button" ref={(el) => { triggers.current[which] = el; }} aria-expanded={menu === which} onClick={() => setMenu(menu === which ? null : which)}
+      className={`${BLANK} cursor-pointer px-6 ${which === 'needed_in' && needs.needed_in !== null ? 'border-2 border-brand bg-brand-soft' : 'border-foreground'}`}>{text}</button>
+  );
   return (
-    <div role="group" aria-label={name} className="min-w-0">
-      <p className="mb-2 flex h-6 items-center gap-2 px-1 text-sm text-muted-foreground">
-        {name}{note && <span className="animate-in font-medium text-foreground duration-300 fade-in">{note}</span>}
-        {filled && <Button variant="ghost" size="icon-xs" className="-ml-1 animate-in text-muted-foreground duration-300 fade-in" aria-label={`清掉${name}`} title="清掉" onClick={clear}><X /></Button>}
-      </p>
-      <div ref={box}>{children}</div>
+    <div role="group" aria-label="客户的需要" className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+        <div className="flex min-w-0 flex-[999_1_40rem] flex-wrap items-center gap-x-3 gap-y-2 font-heading text-[clamp(1.5rem,6.4vw,2rem)] leading-15">
+          <span className="flex items-center gap-3"><Amount amount={needs.amount} onFill={(amount) => fill({ amount })} onFocus={() => setMenu(null)} />元，</span>
+          <span className="flex items-center gap-3">{blank('needed_in', needs.needed_in === null ? UNSAID.needed_in : spanText(needs.needed_in))}{needs.needed_in === null ? '，' : '后要用，'}</span>
+          {blank('fluctuation', needs.fluctuation === null ? UNSAID.fluctuation : RISKS[needs.fluctuation])}
+        </div>
+        {children}
+      </div>
+      <div ref={options} role="group" aria-label={menu === null ? '钱从哪来' : menu === 'needed_in' ? '多久后要用' : '能亏多少'} onKeyDown={(e: KeyboardEvent) => { if (e.key === 'Escape' && menu !== null) close(); }} className="flex min-h-11 flex-wrap items-center gap-2">
+        {menu === null && <Source needs={needs} maturing={maturingIn(customer.holdings)} picked={picked} onPick={(to, part) => { setPicked(to); fill(part); }} />}
+        {menu === 'needed_in' && <Spans span={needs.needed_in} until={progress === 'found' ? found!.needs.needed_by : null} asOf={cards.as_of} onPick={(needed_in) => pick({ needed_in })} onFill={(needed_in) => fill({ needed_in })} onDone={close} />}
+        {menu === 'fluctuation' && <>
+          {Object.entries(RISKS).map(([key, name]) => <Option key={key} aria-pressed={needs.fluctuation === key} onClick={() => pick({ fluctuation: key as Fluctuation })}>{name}</Option>)}
+          <Option aria-pressed={needs.fluctuation === null} onClick={() => pick({ fluctuation: null })}>{UNSAID.fluctuation}</Option>
+        </>}
+      </div>
     </div>
   );
 }
 
-/** 一排里选一个，再点一下就去掉。 */
-const Choices = ({ name, choices, value, onPick, children }: { name: string; choices: Record<string, string>; value: string | null; onPick: (value: string | null) => void; children?: ReactNode }) => (
-  <ToggleGroup variant="answer" value={value === null ? [] : [value]} onValueChange={([picked]) => onPick((picked ?? null) as string | null)} aria-label={name} className="flex-wrap gap-1.5">
-    {Object.entries(choices).map(([key, label]) => <ToggleGroupItem key={key} value={key} className="rounded-full">{label}</ToggleGroupItem>)}
-    {children}
-  </ToggleGroup>
-);
+/** 句子里能改的一处。 */
+const BLANK = 'h-15 max-w-full rounded-full border text-[clamp(1.375rem,6vw,1.875rem)] leading-10 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30';
+const Option = (props: ComponentProps<typeof Button>) => <Button variant="line" size="pill" className="h-auto min-h-11 max-w-full px-4.5 py-2 text-left font-normal whitespace-normal" {...props} />;
+
+/** 钱从哪来：现在就有，或者等名下的哪一笔到期。 */
+function Source({ needs, maturing, picked, onPick }: { needs: Needs; maturing: Maturing[]; picked: Picked | null; onPick: (picked: Picked | null, part: Partial<Needs>) => void }) {
+  const source = sourceOf(maturing, needs, picked?.at ?? null);
+  /** 金额是点了那一笔才带过来的，换回去就还原。改过的留着。 */
+  const before = picked !== null && source?.at === picked.at && needs.amount === source.amount ? picked.before : needs.amount;
+  const now = () => onPick(null, { available_in: null, amount: before });
+  return (
+    <>
+      <Option aria-pressed={needs.available_in === null && source === null} onClick={now}>钱现在就有</Option>
+      {maturing.map((m) => (
+        <Option key={m.at} aria-pressed={m === source} onClick={() => onPick({ at: m.at, before }, { amount: m.amount, available_in: availableIn(m) })}>{m.due_in === 0 ? `${m.name}今天到期，有 ${wan(m.amount)}` : `等${m.name}到期，${m.due_in} 天后有 ${wan(m.amount)}`}</Option>
+      ))}
+      {/* 助手填的、和名下哪一笔都对不上的，也看得到、去得掉 */}
+      {needs.available_in !== null && source === null && <Option aria-pressed onClick={now}>{spanText(needs.available_in)}后才有</Option>}
+    </>
+  );
+}
 
 /** 停下来才算填好，走开的时候马上算。返回正在打的字，没有在打的是空的。 */
 function useTyping(settle: (text: string) => void): { typing: string | null; type: (text: string) => void; leave: () => void } {
@@ -114,41 +106,40 @@ function useTyping(settle: (text: string) => void): { typing: string | null; typ
   };
 }
 
-function Amount({ amount, onFill }: { amount: number | null; onFill: (amount: number | null) => void }) {
+function Amount({ amount, onFill, onFocus }: { amount: number | null; onFill: (amount: number | null) => void; onFocus: () => void }) {
   // 认不出来的先不找，走开就退回上一次的
   const { typing, type, leave } = useTyping((text) => {
     const read = amountFrom(text);
     if ((read !== null || text.trim() === '') && read !== amount) onFill(read);
   });
   const text = typing ?? (amount === null ? '' : amountText(amount));
+  const unread = typing !== null && typing.trim() !== '' && amountFrom(typing) === null;
   return (
-    <form className="w-44 max-md:w-full" onSubmit={(e) => { e.preventDefault(); leave(); }}>
-      <InputGroup className="h-12 rounded-full">
-        <InputGroupInput aria-label="金额" placeholder="不限" value={text} onChange={(e) => type(e.target.value)} onBlur={leave} maxLength={20} autoComplete="off"
-          aria-invalid={typing !== null && typing.trim() !== '' && amountFrom(typing) === null} className="h-full pl-5 font-heading text-xl font-semibold placeholder:font-normal placeholder:text-muted-foreground/50 md:text-xl" />
-        {text !== '' && <InputGroupAddon align="inline-end" className="pr-5 text-base">元</InputGroupAddon>}
-      </InputGroup>
+    <form className="relative min-w-33" onSubmit={(e) => { e.preventDefault(); leave(); }}>
+      {/* 垫在下面量宽度的，打得长就跟着变宽 */}
+      <span aria-hidden="true" className={`${BLANK} invisible block px-5 whitespace-pre`}>{text || '多少'}</span>
+      <input aria-label="多少钱" placeholder="多少" value={text} onChange={(e) => type(e.target.value)} onFocus={(e) => { onFocus(); e.target.select(); }} onBlur={leave} maxLength={20} autoComplete="off" aria-invalid={unread}
+        className={`${BLANK} absolute inset-0 w-full bg-transparent px-3 pb-1.25 text-center placeholder:text-muted-foreground ${unread ? 'border-destructive' : text === '' ? 'border-dashed border-rule' : 'border-foreground'}`} />
     </form>
   );
 }
 
-/** 最常说的几种直接点；别的数、说的是哪天的，点开“其他”填。 */
-function SpanPicker({ span, until, asOf, onFill }: { span: string | null; until: string | null; asOf: string; onFill: (span: string | null) => void }) {
-  const common = span !== null && tidy(span) in SPANS;
-  const other = span !== null && !common;
+/** 最常说的几种直接点；别的数、说的是哪天的，点“其他”填。 */
+function Spans({ span, until, asOf, onPick, onFill, onDone }: { span: string | null; until: string | null; asOf: string; onPick: (span: string | null) => void; onFill: (span: string) => void; onDone: () => void }) {
+  const common = span !== null && tidy(span) in SPANS ? tidy(span) : null;
+  const [other, setOther] = useState(span !== null && common === null);
   return (
-    <Choices name="多久要用" choices={SPANS} value={span === null ? null : common ? tidy(span) : 'other'} onPick={(picked) => { if (picked !== 'other' && !(picked === null && other)) onFill(picked); }}>
-      <Popover>
-        <PopoverTrigger render={<ToggleGroupItem value="other" className="rounded-full" />}>{other ? spanText(span) : '其他'}</PopoverTrigger>
-        <PopoverContent align="end" sideOffset={10} aria-label="多久要用" className="w-80 max-w-[calc(100vw-2rem)] gap-2.5 rounded-[2rem] p-3 shadow-xl">
-          <OtherSpan span={span} until={until} asOf={asOf} onFill={onFill} />
-        </PopoverContent>
-      </Popover>
-    </Choices>
+    <>
+      {Object.entries(SPANS).map(([key, name]) => <Option key={key} aria-pressed={!other && common === key} onClick={() => onPick(key)}>{name}</Option>)}
+      <Option aria-pressed={other} aria-expanded={other} onClick={() => setOther(!other)}>其他</Option>
+      {other && <OtherSpan span={span} until={until} asOf={asOf} onFill={onFill} onDone={onDone} />}
+      <Option aria-pressed={!other && span === null} onClick={() => onPick(null)}>{UNSAID.needed_in}</Option>
+    </>
   );
 }
 
-function OtherSpan({ span, until, asOf, onFill }: { span: string | null; until: string | null; asOf: string; onFill: (span: string) => void }) {
+const FIELD = 'h-11 w-auto rounded-full border-rule bg-card dark:bg-card';
+function OtherSpan({ span, until, asOf, onFill, onDone }: { span: string | null; until: string | null; asOf: string; onFill: (span: string) => void; onDone: () => void }) {
   const [unit, setUnit] = useState<SpanUnit>(span === null ? 'd' : partsOf(span).unit);
   /** 在日期里打到一半的。换了数字的不留着，写服务算好的那一天。 */
   const [date, setDate] = useState<string | null>(null);
@@ -163,13 +154,11 @@ function OtherSpan({ span, until, asOf, onFill }: { span: string | null; until: 
   const shown = date ?? until ?? '';
   return (
     <>
-      <form className="grid grid-cols-[minmax(0,1fr)_auto] gap-2.5" onSubmit={(e) => { e.preventDefault(); leave(); }}>
-        <InputGroup className="h-11 rounded-full"><InputGroupInput aria-label="多久" inputMode="numeric" autoComplete="off" value={n} onChange={(e) => type(e.target.value.replace(/\D/g, '').slice(0, 4))} onBlur={leave} aria-invalid={!!typing && spanOf(Number(typing), unit) === null} className="h-full pl-4 text-base md:text-base" /></InputGroup>
-        <ToggleGroup variant="answer" size="lg" value={[unit]} onValueChange={([picked]) => { if (picked) { setUnit(picked as SpanUnit); count(n, picked as SpanUnit); } }} aria-label="单位" className="gap-1">
-          {Object.entries(SPAN_UNITS).map(([key, name]) => <ToggleGroupItem key={key} value={key} className="rounded-full px-3.5">{name}</ToggleGroupItem>)}
-        </ToggleGroup>
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); leave(); onDone(); }}>
+        <InputGroup className={FIELD}><InputGroupInput autoFocus aria-label="多久" inputMode="numeric" autoComplete="off" value={n} onChange={(e) => type(e.target.value.replace(/\D/g, '').slice(0, 4))} onBlur={leave} aria-invalid={!!typing && spanOf(Number(typing), unit) === null} className="h-full w-18 px-4 text-center text-base md:text-base" /></InputGroup>
+        {Object.entries(SPAN_UNITS).map(([key, name]) => <Option key={key} aria-pressed={unit === key} onClick={() => { setUnit(key as SpanUnit); count(n, key as SpanUnit); }}>{name}</Option>)}
       </form>
-      <InputGroup className="h-11 rounded-full">
+      <InputGroup className={FIELD}>
         <InputGroupInput type="date" aria-label="哪天要用" value={shown} min={asOf} max="9999-12-31" className="h-full pl-4"
           onChange={(e) => {
             setDate(e.target.value);

@@ -1,157 +1,219 @@
-// 首页，签入以后先看这里：左边是约好今天联系的人，右边是手上的活动。
+// 首页，签入以后先看这里：左边是今天先联系的人，约好的在前，再是钱快到期的；右边按活动看。
 import { useState, type ReactNode } from 'react';
-import { BellOff, CalendarCheck, CalendarClock, ChevronRight, Megaphone, Phone } from 'lucide-react';
-import { INQUIRY_ANSWERS, OUTCOMES, type DueAppointment, type Health, type Home as Content, type Operator } from '../../src/api.ts';
-import { Badge } from '#ui/badge';
-import { Card } from '#ui/card';
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '#ui/empty';
-import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '#ui/item';
+import { Phone } from 'lucide-react';
+import { INQUIRY_ANSWERS, type DueAppointment, type DueSoon, type Health, type Home as Content, type Maturing, type Operator } from '../../src/api.ts';
+import { Button } from '#ui/button';
 import { Skeleton } from '#ui/skeleton';
-import { ANSWER_ICONS } from './Answers.tsx';
-import { lostIn, unregisteredIn, type Call, type Desk } from './call.ts';
-import { clock, dayOf, rounded, weekdayOf, whenOf } from './format.ts';
+import { CHOICES, lostIn, unregisteredIn, type Call, type Desk, type Entry } from './call.ts';
+import { clock, dayOf, wan, weekdayOf, whenOf } from './format.ts';
 import { troubleIn } from './http.ts';
 import { useLatest } from './latest.ts';
+import { Maturity } from './Maturity.tsx';
 import { listAt } from './places.ts';
+
+/** 先显示几位、几个，别的点开看。 */
+const DUE_SOON_FIRST = 4;
+const CAMPAIGNS_FIRST = 6;
+
+/** 今天要联系的一位。约好的和钱快到期的画成一样的。 */
+type Person = {
+  id: string;
+  age: number;
+  /** 什么时候：过了 3 天，10:30，14 天后。 */
+  when: string;
+  /** 过期的写原来约在哪天。 */
+  since: string | null;
+  /** 为什么联系。 */
+  about: string;
+  /** 写在事由下面的。 */
+  notes: string[];
+  /** 放大的那一位才写的。 */
+  facts: string[];
+  maturing: Maturing | null;
+  booked: boolean;
+  entry: Entry;
+};
+const inDays = (days: number) => (days === 0 ? '今天' : `${days} 天后`);
+
+function fromAppointment(due: DueAppointment): Person {
+  const { customer_id: id, age, date, time, days_over: over, reason, campaign, kind, demand, maturing } = due;
+  const source = [...(campaign ? [campaign.label] : []), ...(kind === 'inquiry' ? ['客户来问'] : [])];
+  const cash = demand > 0 ? [`活期 ${wan(demand)}`] : [];
+  return {
+    id, age, maturing, about: reason, booked: true, entry: { from: 'appointment', due },
+    when: over > 0 ? `过了 ${over} 天` : time ?? '今天',
+    since: over > 0 ? [over < 7 ? weekdayOf(date) : dayOf(date), ...(time === null ? [] : [time])].join(' ') : null,
+    notes: [...source, ...(maturing === null ? cash : [])],
+    facts: [...cash, ...(maturing === null ? [] : [`${maturing.name} ${wan(maturing.amount)}，${inDays(maturing.due_in)}到期`]), ...source],
+  };
+}
+const fromDueSoon = ({ customer_id: id, age, maturing, campaign, campaigns }: DueSoon): Person => ({
+  id, age, maturing, about: `${maturing.name}到期，能谈 ${campaigns} 个活动`, booked: false, entry: { from: 'list', campaign },
+  when: inDays(maturing.due_in), since: null, notes: [], facts: [wan(maturing.amount)],
+});
 
 export function Home({ operator, state, desk }: { operator: Operator; state: Health | null | undefined; desk: Desk }) {
   const { answer: home, trouble, waiting, again } = useLatest<Content>(`/api/operators/${operator.id}/home`);
   const problem = trouble ?? (state === undefined ? null : troubleOf(state));
+  const count = home && home.appointments.length + home.due_soon.customers.length;
   return (
-    <main aria-busy={waiting} className="mx-auto w-full max-w-[80rem] flex-1 px-4 pt-4 pb-12 md:px-6 md:pt-8">
-      {problem !== null && <p role="alert" className="mb-6 text-sm text-destructive">{problem}</p>}
-      <h1 className="mb-6 min-h-10 font-heading text-3xl font-semibold md:mb-8 md:text-4xl">{home && <span className="animate-in duration-500 fade-in">{dayOf(home.as_of)}<span className="ml-3 text-muted-foreground">{weekdayOf(home.as_of)}</span></span>}</h1>
-      <div className="grid items-start gap-x-7 gap-y-9 md:grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[25rem_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-9">
-          <Section title="约好今天联系">
-            {home ? <Appointments appointments={home.appointments} desk={desk} onRefused={again} /> : trouble === null && <Rows count={3} />}
-          </Section>
-          {desk.talked.length > 0 && <Section title="谈过的"><Talked talked={desk.talked} onOpen={desk.open} /></Section>}
+    <main aria-busy={waiting} className="mx-auto flex w-full max-w-[96rem] flex-1 flex-col gap-5 px-[clamp(1.25rem,3.4vw,3rem)] pb-8">
+      {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+      <div className="flex min-h-17 flex-wrap items-baseline gap-x-6 gap-y-1 pt-3">
+        {home && <>
+          <h1 className="flex-[1_1_26rem] animate-in font-heading text-[clamp(1.875rem,7.6vw,2.5rem)] leading-[1.4] tracking-[-0.01em] duration-500 fade-in">{count === 0 ? '今天没有要先联系的客户' : `今天先联系 ${count} 位`}</h1>
+          <p className="text-[0.9375rem] leading-6 text-muted-foreground">{whenOf({ date: home.as_of })}</p>
+        </>}
+      </div>
+      <div className="flex flex-wrap items-start gap-x-18 gap-y-12">
+        <div className="flex max-w-full min-w-0 flex-[999_1_45rem] flex-col gap-5.5">
+          {home ? <People home={home} desk={desk} onRefused={again} /> : trouble === null && <Rows count={6} />}
+          {desk.talked.length > 0 && <Talked talked={desk.talked} onOpen={desk.open} />}
         </div>
-        <Section title="手上的活动">
-          {home ? <Campaigns campaigns={home.campaigns} /> : trouble === null && <Rows count={8} />}
-        </Section>
+        <section aria-label="活动" className="min-w-0 flex-[1_1_18.5rem]">
+          {home ? <Campaigns campaigns={home.campaigns} /> : trouble === null && <Rows count={6} />}
+        </section>
       </div>
     </main>
   );
 }
 
-const Section = ({ title, children }: { title: string; children: ReactNode }) => (
-  <section aria-label={title} className="min-w-0"><h2 className="mb-3 px-5 text-sm font-medium text-muted-foreground">{title}</h2>{children}</section>
-);
-const Rows = ({ count }: { count: number }) => (
-  <Card role="status" aria-label="正在取" className="gap-3 p-5">{Array.from({ length: count }, (_, i) => <Skeleton key={i} className="h-11 rounded-3xl" />)}</Card>
-);
-const Nothing = ({ icon: Icon, children }: { icon: typeof Phone; children: string }) => (
-  <Card className="py-4"><Empty className="py-10"><EmptyHeader><EmptyMedia variant="icon" className="size-14 rounded-full [&_svg]:size-6"><Icon /></EmptyMedia><EmptyTitle className="text-base text-muted-foreground">{children}</EmptyTitle></EmptyHeader></Empty></Card>
-);
-
-/** 过期的写过了几天和原来约的日子，今天的写几点。 */
-const When = ({ due: { days_over: over, date, time } }: { due: DueAppointment }) => (over > 0
-  ? <><b className="font-medium text-destructive">过了 {over} 天</b><span className="text-muted-foreground">{whenOf({ date, time })}</span></>
-  : <b className="font-medium">{time ?? '今天'}</b>);
+const Rows = ({ count }: { count: number }) => <div role="status" aria-label="正在取" className="flex flex-col gap-3 pt-7">{Array.from({ length: count }, (_, i) => <Skeleton key={i} className="h-11 rounded-none" />)}</div>;
+const More = ({ open, label, onToggle }: { open: boolean; label: string; onToggle: () => void }) => <Button variant="line" size="pill" className="mt-3.5 font-normal" aria-expanded={open} onClick={onToggle}>{open ? '收起' : label}</Button>;
 
 /** 点哪一位就和哪一位谈。谈不了的，原因写在这一位下面；已经不在里面的，写在最上面。 */
-function Appointments({ appointments, desk: { connecting, start }, onRefused }: { appointments: DueAppointment[]; desk: Desk; onRefused: () => void }) {
-  const [refused, setRefused] = useState<{ customer: string; reason: string } | null>(null);
-  const contact = async (due: DueAppointment) => {
+function People({ home: { appointments, due_soon: { total, customers } }, desk: { connecting, start }, onRefused }: { home: Content; desk: Desk; onRefused: () => void }) {
+  const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
+  const [all, setAll] = useState(false);
+  const contact = async ({ id, entry }: Person) => {
     setRefused(null);
-    const reason = await start(due.customer_id, { from: 'appointment', due });
+    const reason = await start(id, entry);
     if (reason === null) return;
-    setRefused({ customer: due.customer_id, reason });
+    setRefused({ id, reason });
     onRefused();
   };
-  const gone = refused !== null && appointments.every((a) => a.customer_id !== refused.customer);
+  const booked = appointments.map(fromAppointment);
+  const soon = customers.map(fromDueSoon);
+  const first = booked[0] ?? soon[0];
+  const rest = booked.length > 0 ? soon : soon.slice(1);
+  const actions = (person: Person) => ({ person, ringing: connecting === person.id, refused: refused?.id === person.id ? refused.reason : null, onContact: () => void contact(person) });
+  const gone = refused !== null && [...booked, ...soon].every((p) => p.id !== refused.id);
   return (
     <>
-      {gone && <p role="alert" className="mb-3 rounded-3xl bg-card px-5 py-3 text-sm text-destructive shadow-sm">{refused.customer}：{refused.reason}</p>}
-      {appointments.length === 0 ? <Nothing icon={CalendarCheck}>今天没有约好的客户</Nothing> : (
-        <Card className="gap-0 py-2">
-          <ul>
-            {appointments.map((due, i) => (
-              <li key={due.customer_id}>
-                <Item render={<button type="button" />} onClick={() => void contact(due)} aria-label={`联系 ${due.customer_id}`} aria-describedby={`due-${due.customer_id}`} className="group/due flex-nowrap items-start rounded-3xl px-5 text-left hover:bg-muted/60">
-                  <ItemMedia className={`size-10 rounded-full transition-colors ${i === 0 ? 'bg-brand text-brand-foreground shadow-md shadow-brand/30' : 'bg-muted group-hover/due:bg-primary group-hover/due:text-primary-foreground'}`}><Phone className={`size-4.5 ${connecting === due.customer_id ? 'animate-ring' : ''}`} /></ItemMedia>
-                  <ItemContent id={`due-${due.customer_id}`} className="min-w-0 gap-1.5">
-                    <span className="flex flex-wrap items-baseline gap-x-3"><ItemTitle className="text-base">{due.customer_id}</ItemTitle><span className="ml-auto flex items-baseline gap-2 text-xs"><When due={due} /></span></span>
-                    <ItemDescription className="text-foreground">{due.reason}</ItemDescription>
-                    {(due.campaign || due.kind === 'inquiry') && <span className="flex flex-wrap gap-1.5">{due.campaign && <Badge variant="secondary">{due.campaign.label}</Badge>}{due.kind === 'inquiry' && <Badge variant="outline">客户来问</Badge>}</span>}
-                  </ItemContent>
-                </Item>
-                {refused?.customer === due.customer_id && <p role="alert" className="px-5 pb-3 pl-19 text-sm text-destructive">{refused.reason}</p>}
-              </li>
-            ))}
-          </ul>
-        </Card>
+      {gone && <p role="alert" className="text-sm text-destructive">{refused.id}：{refused.reason}</p>}
+      {booked.length > 0 && (
+        <section aria-label="约好的客户" className="@container">
+          <h2 className="pb-2 text-[0.8125rem] leading-5 font-medium text-muted-foreground">约好的 {booked.length} 位</h2>
+          <First {...actions(first!)} />
+          {booked.length > 1 && <ul>{booked.slice(1).map((p) => <Row key={p.id} {...actions(p)} />)}</ul>}
+        </section>
+      )}
+      {soon.length > 0 && (
+        <section aria-label="没约过的客户" className="@container">
+          <div className="flex items-baseline gap-6 pb-2 text-[0.8125rem] leading-5 text-muted-foreground">
+            <h2 className="flex-1 font-medium">没约过，钱快到期的 {total} 位{total > soon.length && `，先联系 ${soon.length} 位`}</h2>
+            {rest.length > 0 && <p aria-hidden="true" className="hidden w-49 gap-3.5 @min-[52rem]:mr-17 @min-[52rem]:flex"><span className="flex flex-1 justify-between"><span>今天</span><span>30 天</span></span><span className="w-13 text-right">到期</span></p>}
+          </div>
+          {booked.length === 0 && <First {...actions(first!)} />}
+          {rest.length > 0 && <ul className={`border-b ${booked.length > 0 ? 'border-t border-t-foreground' : ''}`}>{rest.slice(0, all ? undefined : DUE_SOON_FIRST).map((p) => <Row key={p.id} {...actions(p)} />)}</ul>}
+          {rest.length > DUE_SOON_FIRST && <More open={all} label={`另外 ${rest.length - DUE_SOON_FIRST} 位`} onToggle={() => setAll(!all)} />}
+        </section>
       )}
     </>
   );
 }
 
-const COLUMNS = '@2xl:grid-cols-[minmax(0,1fr)_6.5rem_6rem_5rem_6rem_1rem]';
-/** 宽的地方一列一个数，列名写在最上面；窄的地方数挨着自己的名字，排在活动名下面。 */
-const Figure = ({ name, className = '', children }: { name: string; className?: string; children: ReactNode }) => (
-  <span className={`@2xl:text-right ${className}`}><span className="@2xl:sr-only">{name} </span>{children}</span>
+type Actions = { person: Person; ringing: boolean; refused: string | null; onContact: () => void };
+const Refusal = ({ children }: { children: string }) => <p role="alert" className="col-span-full basis-full text-sm text-destructive">{children}</p>;
+
+/** 现在就该联系的这一位。 */
+const First = ({ person: { id, age, when, since, about, facts }, ringing, refused, onContact }: Actions) => (
+  <div className="flex flex-wrap items-center gap-x-6 gap-y-4 border-t border-foreground pt-6 pb-6.5">
+    <p className="w-21 text-[0.9375rem] leading-6 font-medium">{when}{since !== null && <span className="block text-[0.8125rem] leading-5 font-normal text-muted-foreground">{since}</span>}</p>
+    <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-1.5">
+      <h3 className="font-heading text-[1.6875rem] leading-9.5 tracking-[-0.005em] text-balance">{about}</h3>
+      <p className="flex flex-wrap gap-x-3.5 text-sm leading-5.5 text-muted-foreground"><b className="font-medium text-foreground">{id}</b>{[`${age} 岁`, ...facts].map((fact) => <span key={fact}>{fact}</span>)}</p>
+    </div>
+    <Button variant="brand" aria-label={`联系 ${id}`} className="h-14 gap-2.5 rounded-full border-0 px-7.5 text-[1.0625rem] shadow-none hover:shadow-none" onClick={onContact}><Phone strokeWidth={1.6} className={`size-4.5 ${ringing ? 'animate-ring' : ''}`} />联系</Button>
+    {refused !== null && <Refusal>{refused}</Refusal>}
+  </div>
 );
 
+/** 一行一位。窄的地方时间在左、按钮在右，别的在中间从上往下排。 */
+const Row = ({ person: { id, age, when, since, about, notes, maturing, booked }, ringing, refused, onContact }: Actions) => (
+  <li className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t py-2 @min-[52rem]:flex @min-[52rem]:flex-wrap @min-[52rem]:gap-x-6 @min-[52rem]:gap-y-2">
+    <p className={`self-start pt-2.5 text-[0.9375rem] leading-6 @min-[52rem]:w-21 @min-[52rem]:self-center @min-[52rem]:pt-0 ${booked ? 'font-medium' : ''}`}>{when}{since !== null && <span className="block text-[0.8125rem] leading-5 font-normal text-muted-foreground">{since}</span>}</p>
+    <p className="min-w-0 leading-6 @min-[52rem]:flex-[1_1_16.25rem]">{about}{notes.length > 0 && <span className="flex flex-wrap gap-x-3.5 text-[0.8125rem] leading-5 text-muted-foreground">{notes.map((note) => <span key={note}>{note}</span>)}</span>}</p>
+    <p className="col-start-2 text-sm leading-5.5 @min-[52rem]:w-33"><b className="font-medium">{id}</b><span className="ml-3.5 text-muted-foreground">{age} 岁</span></p>
+    <p className="col-start-2 flex items-center gap-3.5 @min-[52rem]:w-49">{maturing && <><Maturity maturing={maturing} /><span aria-hidden="true" className="flex w-13 justify-end text-sm leading-5.5 whitespace-nowrap">{wan(maturing.amount)}</span></>}</p>
+    <Button variant="line" size="icon-pill" className="col-start-3 row-span-3 row-start-1" aria-label={`联系 ${id}`} onClick={onContact}><Phone strokeWidth={1.6} className={ringing ? 'animate-ring' : ''} /></Button>
+    {refused !== null && <Refusal>{refused}</Refusal>}
+  </li>
+);
+
+const HEAD = 'border-b border-foreground pb-2 text-[0.8125rem] leading-5 font-medium text-muted-foreground';
 /** 点开一个活动，看名下还能联系的客户。快截止的在前。 */
-const Campaigns = ({ campaigns }: { campaigns: Content['campaigns'] }) => (campaigns.length === 0 ? <Nothing icon={Megaphone}>手上没有活动</Nothing> : (
-  <Card className="@container gap-0 py-2">
-    <p aria-hidden="true" className={`hidden gap-x-4 px-5 pt-2 pb-1.5 text-right text-xs text-muted-foreground @2xl:grid ${COLUMNS}`}><span className="col-start-2">还剩</span><span>剩余名额</span><span>已联系</span><span>还能联系</span></p>
-    <ul>
-      {campaigns.map(({ campaign, label, days_left: days, quota_left: quota, contacted, contactable }) => (
-        <li key={campaign}>
-          <a href={listAt(campaign)} className={`group/campaign grid min-h-14 grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-x-4 rounded-3xl px-5 py-2.5 text-sm outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40 ${COLUMNS}`}>
-            <b className="truncate text-base font-medium">{label}</b>
-            <span className="col-span-full row-start-2 flex flex-wrap gap-x-4 text-muted-foreground @2xl:contents">
-              <Figure name="还剩" className={days <= 7 ? 'font-medium text-foreground' : 'text-muted-foreground'}>{days === 0 ? '今天' : `${days} 天`}</Figure>
-              <Figure name="剩余名额" className="text-muted-foreground">{quota === null ? '不限' : rounded(quota)}</Figure>
-              <Figure name="已联系" className="text-muted-foreground">{contacted}</Figure>
-            </span>
-            <span className={`text-right font-heading text-xl font-semibold @max-2xl:col-start-2 @max-2xl:row-start-1 ${contactable === 0 ? 'text-muted-foreground' : ''}`}><span className="sr-only">还能联系 </span>{contactable}<span className="sr-only"> 位</span></span>
-            <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform duration-300 ease-spring group-hover/campaign:translate-x-1" />
-          </a>
-        </li>
-      ))}
-    </ul>
-  </Card>
-));
+function Campaigns({ campaigns }: { campaigns: Content['campaigns'] }) {
+  const [all, setAll] = useState(false);
+  if (campaigns.length === 0) return <><h2 className={HEAD}>按活动看</h2><p className="py-3 text-[0.9375rem] text-muted-foreground">手上没有活动</p></>;
+  return (
+    <>
+      <table className="w-full border-separate border-spacing-0">
+        <thead><tr><th scope="col" className={`text-left ${HEAD}`}>按活动看</th><th scope="col" className={`w-1/5 text-right ${HEAD}`}>还剩</th><th scope="col" className={`w-[22%] text-right ${HEAD}`}>能联系</th></tr></thead>
+        <tbody className="*:*:border-b *:*:transition-colors *:hover:*:bg-muted/60">
+          {campaigns.slice(0, all ? undefined : CAMPAIGNS_FIRST).map(({ campaign, label, days_left: days, contactable }) => (
+            <tr key={campaign} className="relative">
+              <th scope="row" className="text-left font-normal"><a href={listAt(campaign)} className="flex min-h-11.5 items-center text-[0.9375rem] leading-6 outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/40">{label}</a></th>
+              <td className={`text-right text-[0.8125rem] leading-5 ${days <= 7 ? 'font-medium' : 'text-muted-foreground'}`}>{days === 0 ? '今天' : `${days} 天`}</td>
+              <td className={`text-right text-[0.9375rem] leading-6 ${contactable === 0 ? 'text-muted-foreground' : ''}`}>{contactable} 位</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {campaigns.length > CAMPAIGNS_FIRST && <More open={all} label={`另外 ${campaigns.length - CAMPAIGNS_FIRST} 个`} onToggle={() => setAll(!all)} />}
+    </>
+  );
+}
 
 const timeOf = (at: number) => new Date(performance.timeOrigin + at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
 /** 打开页面以来谈过的。点开能看，能改答复，也能补上没有存下来的。 */
 const Talked = ({ talked, onOpen }: { talked: Call[]; onOpen: (no: number) => void }) => (
-  <Card className="gap-0 py-2">
-    {talked.map((call) => (
-      <Item key={call.no} render={<button type="button" />} onClick={() => onOpen(call.no)} className="items-start rounded-3xl px-5 text-left hover:bg-muted/60">
-        <ItemContent className="flex-none"><ItemTitle className="text-base">{call.customerId}</ItemTitle><ItemDescription>{timeOf(call.until!)} · {clock(Math.floor((call.until! - call.since) / 1000))}</ItemDescription></ItemContent>
-        <span className="ml-auto flex max-w-[60%] flex-wrap justify-end gap-1.5"><Results call={call} /></span>
-      </Item>
-    ))}
-  </Card>
+  <section aria-label="谈过的客户">
+    <h2 className="border-b border-foreground pb-2 text-[0.8125rem] leading-5 font-medium text-muted-foreground">谈过的 {talked.length} 位</h2>
+    <ul>
+      {talked.map((call) => (
+        <li key={call.no} className="border-b">
+          <button type="button" onClick={() => onOpen(call.no)} className="flex min-h-15 w-full flex-wrap items-center gap-x-6 gap-y-1 py-2 text-left text-sm leading-5.5 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/40">
+            <span className="w-21 text-[0.9375rem] leading-6">{timeOf(call.until!)}</span>
+            <span className="w-33"><b className="font-medium">{call.customerId}</b><span className="ml-3.5 text-muted-foreground">{call.since !== null && clock(Math.floor((call.until! - call.since) / 1000))}</span></span>
+            <span className="flex min-w-0 flex-[1_1_16.25rem] flex-wrap gap-x-4">{resultsOf(call).map(({ text, lost }) => <span key={text} className={lost ? 'font-medium text-destructive' : ''}>{text}</span>)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  </section>
 );
 
-/** 这一次记下了什么，什么没有记下。 */
-const Results = ({ call }: { call: Call }) => (
-  <>
-    {unregisteredIn(call).map(({ key, what }) => <Badge key={key} variant="destructive">{what}没有登记</Badge>)}
-    {call.customer.opted_out && <Badge variant="secondary"><BellOff data-icon="inline-start" />谢绝营销</Badge>}
-    {call.booked && call.booked.campaign === undefined && <Badge variant="secondary"><CalendarClock data-icon="inline-start" />约了 {whenOf(call.booked)}</Badge>}
-    {Object.entries(call.inquiries).map(([product, answer]) => {
-      if (answer === undefined || answer === 'callback') return null; // 约时间的，约在哪天已经写了
-      const Icon = ANSWER_ICONS[answer];
-      return <Badge key={product} variant="secondary"><Icon data-icon="inline-start" />{product} {INQUIRY_ANSWERS[answer]}</Badge>;
-    })}
-    {call.offered.map(({ campaign, label }) => {
-      const lost = call.search === null ? lostIn(call, campaign) : null; // 客户来问的，没有记下的都写在前面了
-      if (lost) return <Badge key={campaign} variant="destructive">{label} {lost.answer}没有记下</Badge>;
-      const answer = call.answers[campaign];
-      if (answer === undefined) return null;
-      const Icon = ANSWER_ICONS[answer.outcome];
-      return <Badge key={campaign} variant="secondary"><Icon data-icon="inline-start" />{label} {OUTCOMES[answer.outcome]}</Badge>;
-    })}
-  </>
-);
+/** 这一次记下了什么，什么没有记下。没有记下的在前。 */
+function resultsOf(call: Call): { text: string; lost: boolean }[] {
+  const { customer, booked, inquiries, offered, answers, search } = call;
+  // 客户来问的，活动的答复没有记下的也在 unregisteredIn 里
+  const lost = [...unregisteredIn(call).map(({ what }) => `${what}没有登记`), ...(search !== null ? [] : offered.flatMap(({ campaign, label }) => {
+    const unsaved = lostIn(call, campaign);
+    return unsaved ? [`${label} ${unsaved.answer}没有记下`] : [];
+  }))];
+  const kept = [
+    ...(customer.opted_out ? ['谢绝营销'] : []),
+    ...(booked && booked.campaign === undefined ? [`约了 ${whenOf(booked)}`] : []),
+    ...Object.entries(inquiries).flatMap(([product, answer]) => (answer === undefined || answer === 'callback' ? [] : [`${product} ${INQUIRY_ANSWERS[answer]}`])), // 约时间的，约在哪天已经写了
+    ...offered.flatMap(({ campaign, label }) => {
+      const answer = answers[campaign];
+      return answer === undefined || lostIn(call, campaign) !== null ? [] : [`${label} ${CHOICES[answer.outcome]}`];
+    }),
+  ];
+  return [...lost.map((text) => ({ text, lost: true })), ...kept.map((text) => ({ text, lost: false }))];
+}
 
 /** 谈不了的原因，和怎么办。没有问题是空的。 */
 const troubleOf = (state: Health | null): string | null =>

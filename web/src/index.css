@@ -21,7 +21,7 @@
   /* 橙色一屏只有一处，指着这一刻最要紧的：要联系的下一位、必须照念的话、最后的结束 */
   --brand: #d95d25; --brand-foreground: #14161a; --brand-soft: #fbeadb;
   --destructive: #ae4511;
-  --border: #d9d5cc; --input: #d9d5cc; --ring: #14161a;
+  --border: #d9d5cc; --input: #d9d5cc; --rule: #b9b3a6; --ring: #14161a;
   --island: #14161a; --island-foreground: #f4f2ed;
   --shade: #14161a;
   --radius: 0.625rem;
@@ -36,7 +36,7 @@
   --accent: #2e3138; --accent-foreground: #f4f2ed;
   --brand: #f8824c; --brand-foreground: #14161a; --brand-soft: #46301f;
   --destructive: #f8824c;
-  --border: #2e3138; --input: #3b3f47; --ring: #f4f2ed;
+  --border: #2e3138; --input: #3b3f47; --rule: #5f6168; --ring: #f4f2ed;
   --island: #2e3138; --island-foreground: #f4f2ed;
   --shade: #000;
 }
@@ -53,7 +53,7 @@
   --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
   --color-brand: var(--brand); --color-brand-foreground: var(--brand-foreground); --color-brand-soft: var(--brand-soft);
   --color-destructive: var(--destructive);
-  --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
+  --color-border: var(--border); --color-input: var(--input); --color-rule: var(--rule); --color-ring: var(--ring);
   --color-island: var(--island); --color-island-foreground: var(--island-foreground);
   --color-shade: var(--shade);
   --radius-sm: calc(var(--radius) * 0.6); --radius-md: calc(var(--radius) * 0.8); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) * 1.4);

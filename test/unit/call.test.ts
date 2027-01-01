@@ -1,7 +1,7 @@
 // 谈话页怎么存：点了先显示，存不下来的要说，结束时补上，不能写错、写漏。服务是假的，记得写下过什么。
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import type { DueAppointment, FixedReason, FoundProducts, Needs, Proposal } from '../../src/api.ts';
-import { campaignsOn, canMiss, lostIn, unregisteredIn, useCall, type Entry } from '../../web/src/call.ts';
+import type { DueAppointment, DueSoon, FixedReason, FoundProducts, Needs, Proposal, RecommendedItem } from '../../src/api.ts';
+import { answerIn, campaignsOn, canMiss, lostIn, mustRead, phaseOf, unregisteredIn, useCall, type Entry } from '../../web/src/call.ts';
 
 /** 页面只用到 React 的这两样，照它们的约定做一份：再渲染一遍，看到的是最新的状态。 */
 const react = vi.hoisted(() => ({ slots: [] as unknown[], at: 0 }));
@@ -32,10 +32,12 @@ const ASSISTANT_NEEDS = vi.hoisted(() => ({ amount: 130_000, available_in: '26d'
 /**
  * trouble 是接下来几次提交会怎样，写完了就都正常。down 连不上，lost 写下了但回话丢了。gate 是先不回话，等它。refusal 是建不了会话的原因。
  * searched 是照什么找过产品，needs 是服务记着的三样需要，lostSearches 是接下来几次找不成。messages 是收到过的话。
+ * listed 是 A 的名单，appointments 和 soon 是首页上约好的、钱快到期的。
  */
 const service = vi.hoisted(() => ({
   written: [] as string[], opened: [] as unknown[], trouble: [] as ('down' | 'lost' | 'ok')[], gate: Promise.resolve(), refusal: null as string | null, campaigns: ['A', 'B'], fixed: null as FixedReason | null,
   searched: [] as Partial<Needs>[], needs: {} as Partial<Needs>, lostSearches: 0, searchGate: Promise.resolve(), messageGate: Promise.resolve(), messages: [] as (string | undefined)[],
+  listed: [] as string[], appointments: [] as DueAppointment[], soon: [] as DueSoon[],
 }));
 vi.mock('../../web/src/http.ts', async (original) => {
   const { Refused } = await original<typeof import('../../web/src/http.ts')>();
@@ -49,6 +51,8 @@ vi.mock('../../web/src/http.ts', async (original) => {
   return {
     Refused,
     get: async (path: string) => (path.endsWith('/customer') ? { opted_out: optedOut() }
+      : path === '/api/operators/1001/home' ? { appointments: service.appointments, due_soon: { total: service.soon.length, customers: service.soon } }
+      : path === '/api/operators/1001/campaigns/A/customers' ? { campaign: 'A', order: null, customers: service.listed.map((customer_id) => ({ customer_id })) }
       : { items: optedOut() ? [] : service.campaigns.map((campaign, i) => ({ campaign, label: campaign, rank: i + 1 })), suppressed: [] }),
     post: async (path: string, body: { text?: string; params: Record<string, unknown> }) => {
       if (path === '/api/sessions') {
@@ -83,7 +87,8 @@ vi.mock('../../web/src/http.ts', async (original) => {
   };
 });
 
-const due = (kind: DueAppointment['kind']): DueAppointment => ({ customer_id: '71', date: '2026-12-26', days_over: 2, time: null, reason: '到期再谈', campaign: null, kind });
+const due = (kind: DueAppointment['kind'], customer_id = '71'): DueAppointment => ({ customer_id, date: '2026-12-26', days_over: 2, time: null, reason: '到期再谈', campaign: null, kind, age: 72, demand: 0, maturing: null });
+const soon = (customer_id: string): DueSoon => ({ customer_id, age: 55, maturing: { name: '整存整取一年', amount: 33_000, due_in: 14 }, campaign: 'B', campaigns: 2 });
 const LIST: Entry = { from: 'list', campaign: 'A' };
 const WROTE = (...what: string[]) => what.map((w) => `第1次 ${w}`);
 /** 从现在起服务先不回话，返回的函数让它接着回。 */
@@ -93,6 +98,13 @@ const hold = (gate: 'gate' | 'searchGate' | 'messageGate' = 'gate') => {
   return resolve;
 };
 const begin = (entry: Entry) => page().start('71', entry);
+/** 从名单开始，已经接通了。 */
+const talk = async (entry: Entry = LIST) => {
+  await begin(entry);
+  page().connect();
+};
+/** 接着可以联系的几位。 */
+const ahead = () => page().ahead.map(({ who }) => who.customer_id);
 /** 正在找的都找完了。 */
 const found = () => vi.waitFor(() => expect(page().call!.search!.progress).toBe('found'));
 
@@ -100,8 +112,9 @@ beforeEach(() => {
   react.slots.length = 0;
   Object.assign(service, {
     written: [], opened: [], trouble: [], gate: Promise.resolve(), refusal: null, campaigns: ['A', 'B'], fixed: null,
-    searched: [], needs: {}, lostSearches: 0, searchGate: Promise.resolve(), messageGate: Promise.resolve(), messages: [],
+    searched: [], needs: {}, lostSearches: 0, searchGate: Promise.resolve(), messageGate: Promise.resolve(), messages: [], listed: [], appointments: [], soon: [],
   });
+  vi.stubGlobal('location', { hash: '#/A' });
 });
 
 describe('开始', () => {
@@ -135,12 +148,69 @@ describe('开始', () => {
   });
 });
 
+describe('准备', () => {
+  test('主动联系的先准备，接通了才计时；客户来问的一开始就在谈', async () => {
+    await begin(LIST);
+    expect(phaseOf(page().call!)).toBe('ready');
+    page().connect();
+    expect(phaseOf(page().call!)).toBe('talking');
+    const { since } = page().call!;
+    page().connect();
+    expect(page().call!.since).toBe(since);
+    await begin({ from: 'typed' });
+    expect(phaseOf(page().call!)).toBe('talking');
+  });
+  test('不打就离开，当作没有这一次', async () => {
+    await begin(LIST);
+    page().quit();
+    expect(page()).toMatchObject({ call: null, talked: [], atRisk: false });
+    expect(service.written).toEqual([]);
+  });
+  test('接通以后不能这样离开', async () => {
+    await talk();
+    page().quit();
+    expect(phaseOf(page().call!)).toBe('talking');
+  });
+  test('准备的时候就记下客户说的话，是忘了点接通', async () => {
+    await begin(LIST);
+    await page().record('A', { outcome: 'declined' });
+    expect(phaseOf(page().call!)).toBe('talking');
+    await page().end();
+    expect(service.written).toEqual(WROTE('A declined', 'B not_mentioned', '接通 true'));
+  });
+});
+
 describe('没接通', () => {
-  test('当场登记，活动都不记，回到来的地方，不算谈过', async () => {
+  test('当场登记，活动都不记，没有下一位就回到来的地方，不算谈过', async () => {
     await begin(LIST);
     await page().miss();
     expect(service.written).toEqual(WROTE('接通 false'));
     expect(page()).toMatchObject({ call: null, talked: [] });
+  });
+  test('登记好了接着准备下一位', async () => {
+    service.listed = ['70', '71', '72'];
+    await begin(LIST);
+    await vi.waitFor(() => expect(ahead()).toEqual(['72', '70']));
+    await page().miss();
+    expect(page()).toMatchObject({ call: { customerId: '72', until: null }, talked: [] });
+    expect(phaseOf(page().call!)).toBe('ready');
+    expect(service.written).toEqual(WROTE('接通 false'));
+  });
+  test('下一位是客户来问时约的，没有准备这一步，先回到来的地方', async () => {
+    vi.stubGlobal('location', { hash: '#/' });
+    Object.assign(service, { appointments: [due('outreach'), due('inquiry', '72')] });
+    await begin({ from: 'appointment', due: due('outreach') });
+    await vi.waitFor(() => expect(ahead()).toEqual(['72']));
+    await page().miss();
+    expect(page()).toMatchObject({ call: null, atRisk: false });
+  });
+  test('下一位谈不了，回到来的地方', async () => {
+    service.listed = ['71', '72'];
+    await begin(LIST);
+    await vi.waitFor(() => expect(ahead()).toEqual(['72']));
+    service.refusal = '约好了 1 月 5 日再联系';
+    await page().miss();
+    expect(page()).toMatchObject({ call: null, talked: [], atRisk: false });
   });
   test('连点两下只登记一次', async () => {
     await begin(LIST);
@@ -150,23 +220,44 @@ describe('没接通', () => {
     await Promise.all(missing);
     expect(service.written).toEqual(WROTE('接通 false'));
   });
-  test('没有登记成的留在这一次，写明原因，补上就好', async () => {
+  test('没有登记成的留在准备，写明原因，补上就接着走', async () => {
     await begin(LIST);
     service.trouble = ['down'];
     await page().miss();
+    expect(phaseOf(page().call!)).toBe('ready');
     expect(unregisteredIn(page().call!)).toEqual([{ key: 'log_contact', what: '没接通', reason: '连不上服务' }]);
-    expect(page().talked).toHaveLength(1);
+    expect(page().atRisk).toBe(true);
     await page().retry('log_contact');
     expect(service.written).toEqual(WROTE('接通 false'));
-    expect(unregisteredIn(page().call!)).toEqual([]);
+    expect(page()).toMatchObject({ call: null, talked: [], atRisk: false });
   });
-  test('记过客户说的话，就是接通了，不能再说没接通', async () => {
+  test('没有登记成，再打一次通了，照接通的谈', async () => {
+    await begin(LIST);
+    service.trouble = ['down'];
+    await page().miss();
+    page().connect();
+    expect(unregisteredIn(page().call!)).toEqual([]);
+    await page().end();
+    expect(service.written).toEqual(WROTE('A not_mentioned', 'B not_mentioned', '接通 true'));
+  });
+  test('没有登记成就离开的，留在谈过的里，还能补', async () => {
+    await begin(LIST);
+    service.trouble = ['down'];
+    await page().miss();
+    page().quit();
+    expect(page()).toMatchObject({ call: null, talked: [{ no: 1 }], atRisk: true });
+    page().open(1);
+    await page().retry('log_contact');
+    expect(service.written).toEqual(WROTE('接通 false'));
+    expect(page()).toMatchObject({ talked: [], atRisk: false });
+  });
+  test('接通了的，不能再说没接通', async () => {
     await begin(LIST);
     expect(canMiss(page().call!)).toBe(true);
-    await page().record('A', { outcome: 'declined' });
+    page().connect();
     expect(canMiss(page().call!)).toBe(false);
     await page().miss();
-    expect(service.written).toEqual(WROTE('A declined'));
+    expect(service.written).toEqual([]);
   });
   test('客户来问的没有这一项', async () => {
     await begin({ from: 'typed' });
@@ -176,37 +267,77 @@ describe('没接通', () => {
   });
 });
 
+describe('下一位', () => {
+  test('从名单来的，接着这一位往下排，到底了再从头，谈过的不再列', async () => {
+    service.listed = ['70', '71', '72', '73'];
+    await talk();
+    await vi.waitFor(() => expect(ahead()).toEqual(['72', '73', '70']));
+    await page().end();
+    await page().start('72', LIST);
+    await vi.waitFor(() => expect(ahead()).toEqual(['73', '70']));
+  });
+  test('从首页来的，约好的在前，钱快到期的在后', async () => {
+    vi.stubGlobal('location', { hash: '#/' });
+    Object.assign(service, { appointments: [due('outreach'), due('inquiry', '72')], soon: [soon('73')] });
+    await begin({ from: 'appointment', due: due('outreach') });
+    await vi.waitFor(() => expect(ahead()).toEqual(['72', '73']));
+  });
+  test('取不到的不列，不挡着谈', async () => {
+    vi.stubGlobal('location', { hash: '#/' });
+    service.appointments = null as never;
+    await talk();
+    await page().end();
+    expect(ahead()).toEqual([]);
+  });
+});
+
 describe('结束', () => {
-  test('没有记的记成未提及，登记一次接通，回到来的地方', async () => {
-    await begin(LIST);
+  test('没有记的记成未提及，登记一次接通，停在这一次', async () => {
+    await talk();
     await page().record('A', { outcome: 'accepted' });
     await page().end();
     expect(service.written).toEqual(WROTE('A accepted', 'B not_mentioned', '接通 true'));
-    expect(page()).toMatchObject({ call: null, talked: [{ no: 1 }] });
+    expect(page()).toMatchObject({ call: { no: 1 }, talked: [{ no: 1 }], atRisk: false });
+    expect(phaseOf(page().call!)).toBe('ended');
+  });
+  test('记成未提及的，是没有谈到，不是客户的答复', async () => {
+    await talk();
+    await page().record('A', { outcome: 'accepted' });
+    await page().end();
+    expect(answerIn(page().call!, 'A')).toEqual({ outcome: 'accepted' });
+    expect(answerIn(page().call!, 'B')).toBeUndefined();
+  });
+  test('结束以后还能改答复', async () => {
+    await talk();
+    await page().end();
+    await page().record('B', { outcome: 'declined' });
+    expect(service.written.at(-1)).toBe('第1次 B declined');
+    expect(answerIn(page().call!, 'B')).toEqual({ outcome: 'declined' });
   });
   test('一个活动都没有答复，也登记接通', async () => {
-    await begin(LIST);
+    await talk();
     await page().end();
     expect(service.written).toEqual(WROTE('A not_mentioned', 'B not_mentioned', '接通 true'));
   });
   test('只谈约好的事，一个活动都没有，也能结束', async () => {
     service.campaigns = [];
-    await begin({ from: 'appointment', due: due('outreach') });
+    await talk({ from: 'appointment', due: due('outreach') });
     await page().end();
     expect(service.written).toEqual(WROTE('接通 true'));
-    expect(page().call).toBeNull();
+    expect(phaseOf(page().call!)).toBe('ended');
   });
   test('连点两下，什么都不会写两遍', async () => {
-    await begin(LIST);
+    await talk();
     const release = hold();
     const ending = [page().end(), page().end()];
     release();
     await Promise.all(ending);
     expect(service.written).toEqual(WROTE('A not_mentioned', 'B not_mentioned', '接通 true'));
   });
-  test('存得慢，不会关掉正在谈的下一位', async () => {
-    await begin(LIST);
+  test('客户来问的存得慢，不会关掉正在谈的下一位', async () => {
+    await begin({ from: 'typed' });
     const release = hold();
+    void page().inquire('稳健理财 90 天', 'wanted');
     const ending = page().end();
     page().open(null);
     await begin(LIST);
@@ -216,7 +347,7 @@ describe('结束', () => {
   });
   test('接通写下了、回话丢了，再登记一次就好，不会一直说没有登记', async () => {
     service.campaigns = [];
-    await begin(LIST);
+    await talk();
     service.trouble = ['lost'];
     await page().end();
     expect(unregisteredIn(page().call!)).toEqual([{ key: 'log_contact', what: '接通', reason: '连不上服务' }]);
@@ -227,16 +358,18 @@ describe('结束', () => {
 });
 
 describe('离开这一页会不会丢东西', () => {
-  test('在谈的会，都登记好了就不会', async () => {
+  test('在谈的会，准备的、都登记好了的不会', async () => {
     expect(page().atRisk).toBe(false);
     await begin(LIST);
+    expect(page().atRisk).toBe(false);
+    page().connect();
     expect(page().atRisk).toBe(true);
     await page().end();
     expect(page().atRisk).toBe(false);
   });
   test('结束了还在存的会，先回去了也一样', async () => {
     service.campaigns = [];
-    await begin(LIST);
+    await talk();
     const release = hold();
     const ending = page().end();
     page().open(null);
@@ -246,14 +379,14 @@ describe('离开这一页会不会丢东西', () => {
     await ending;
     expect(page().atRisk).toBe(false);
   });
-  test('没有登记成的会，回到名单、和下一位谈完了也还会，补上才不会', async () => {
-    await begin(LIST);
+  test('没有登记成的会，和下一位谈完了也还会，补上才不会', async () => {
+    service.campaigns = [];
+    await talk();
     service.trouble = ['down'];
-    await page().miss();
-    page().open(null);
-    await begin(LIST);
     await page().end();
-    expect(page()).toMatchObject({ call: null, atRisk: true });
+    await talk();
+    await page().end();
+    expect(page()).toMatchObject({ call: { no: 2 }, atRisk: true });
     page().open(1);
     await page().retry('log_contact');
     expect(page().atRisk).toBe(false);
@@ -261,8 +394,31 @@ describe('离开这一页会不会丢东西', () => {
 });
 
 describe('答复', () => {
-  beforeEach(() => begin(LIST));
+  beforeEach(() => talk());
 
+  test('撤销记成未提及，画面上当作没有答复，结束时不再记一遍', async () => {
+    await page().record('A', { outcome: 'declined', reason: 'elsewhere' });
+    await page().record('A', { outcome: 'not_mentioned' });
+    expect(answerIn(page().call!, 'A')).toBeUndefined();
+    await page().end();
+    expect(service.written).toEqual(WROTE('A declined elsewhere', 'A not_mentioned', 'B not_mentioned', '接通 true'));
+  });
+  test('有必须照念的话，念过了才能采纳；没有的不用念，客户来问的不在这里管', async () => {
+    const [A, B] = page().call!.offered as [RecommendedItem, RecommendedItem];
+    const call = { ...page().call!, offered: [{ ...A, disclosure: '投资须谨慎。' }, { ...B, disclosure: null }] };
+    expect([mustRead(call, 'A'), mustRead(call, 'B')]).toEqual([true, false]);
+    page().markRead('A');
+    expect(mustRead({ ...call, read: page().call!.read }, 'A')).toBe(false);
+    await begin({ from: 'typed' });
+    expect(mustRead({ ...page().call!, offered: call.offered }, 'A')).toBe(false);
+  });
+  test('撤销没有存下来，先前的答复还在', async () => {
+    await page().record('A', { outcome: 'declined' });
+    service.trouble = ['down'];
+    await page().record('A', { outcome: 'not_mentioned' });
+    expect(answerIn(page().call!, 'A')).toEqual({ outcome: 'declined' });
+    expect(lostIn(page().call!, 'A')?.reason).toBe('连不上服务');
+  });
   test('婉拒马上记下，再选原因就带着原因再记一次', async () => {
     await page().record('A', { outcome: 'declined' });
     await page().record('A', { outcome: 'declined', reason: 'elsewhere' });
@@ -283,7 +439,7 @@ describe('答复', () => {
     expect(page().call!.answers.A).toBeUndefined();
     await page().end();
     expect(service.written).toEqual(WROTE('A accepted', 'B not_mentioned', '接通 true'));
-    expect(page().call).toBeNull();
+    expect(answerIn(page().call!, 'A')).toEqual({ outcome: 'accepted' });
   });
   test('还没存完就结束，存不下来又补不上的，留在这一次', async () => {
     const release = hold();
@@ -319,7 +475,7 @@ describe('答复', () => {
 });
 
 describe('约时间', () => {
-  beforeEach(() => begin(LIST));
+  beforeEach(() => talk());
   const booking = { date: '2027-01-05', time: '15:30', reason: '到期再谈' };
 
   test('写了活动的，也是对它的答复，结束时不再记成未提及', async () => {
@@ -337,7 +493,7 @@ describe('约时间', () => {
     service.trouble = ['down'];
     expect(await page().book(booking, 'A')).toBe('连不上服务');
     expect(page().call).toMatchObject({ answers: {}, booked: null });
-    expect(lostIn(page().call!, 'A')).toEqual({ answer: '约时间', reason: '连不上服务' });
+    expect(lostIn(page().call!, 'A')).toEqual({ answer: '改天再聊', reason: '连不上服务' });
     await page().end();
     expect(service.written).toEqual(WROTE('约 2027-01-05 15:30 A 到期再谈', 'B not_mentioned', '接通 true'));
   });
@@ -351,7 +507,7 @@ describe('约时间', () => {
 });
 
 describe('谢绝营销', () => {
-  beforeEach(() => begin(LIST));
+  beforeEach(() => talk());
 
   test('写下了、回话丢了，页面也不再推荐', async () => {
     service.trouble = ['lost'];
@@ -370,7 +526,7 @@ describe('谢绝营销', () => {
 });
 
 describe('助手提议的', () => {
-  beforeEach(() => begin(LIST));
+  beforeEach(() => talk());
 
   test('约时间确认以后，那个活动的答复跟着变', async () => {
     await page().ask('约一下');
@@ -384,7 +540,6 @@ describe('助手提议的', () => {
     expect(page().call).toMatchObject({ answers: {}, asked: [{ confirmed: { 0: { error: '连不上服务' } } }] });
     await page().end();
     expect(service.written).toEqual(WROTE('A accepted 想先看看', 'B not_mentioned', '接通 true'));
-    page().open(1);
     expect(page().call).toMatchObject({ answers: { A: { outcome: 'accepted' } }, asked: [{ confirmed: { 0: 'saved' } }] });
   });
 });

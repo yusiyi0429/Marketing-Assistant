@@ -1,7 +1,7 @@
 // 客户来问的三样需要：填的怎么读，读出来怎么写，钱是哪一笔来的。
 import { expect, test } from 'vitest';
 import type { Customer, Needs } from '../../src/api.ts';
-import { amountFrom, amountText, barredBy, maturingIn, productText, sourceOf, spanOf, spanText, spanUntil } from '../../web/src/needs.ts';
+import { amountFrom, amountText, barredBy, demandIn, limitOf, maturingIn, productText, sourceOf, spanOf, spanText, spanUntil } from '../../web/src/needs.ts';
 
 test('金额：说几万、写数字都认，认不出来的不猜', () => {
   expect(['13 万', '13万元', '130000', '130,000', '１３万'.normalize('NFKC'), '5.23w', '1.2 亿', '0.5', ' 200 元 '].map(amountFrom)).toEqual([130_000, 130_000, 130_000, 130_000, 130_000, 52_300, 120_000_000, 0.5, 200]);
@@ -40,12 +40,20 @@ test('理财和基金都不列的，说得清为什么', () => {
   expect(barredBy({ ...customer, assessed_days_ago: null })).toBe('查不到风险测评的日期，理财和基金都不列，要先重做测评');
   expect(barredBy({ ...customer, risk_level: null, assessed_days_ago: null })).toBe('没有风险等级，理财和基金都不列，要先做风险测评');
   expect(barredBy({ ...customer, age: 16 })).toBe('未满 18 周岁，只列存款');
+  // 等级够得着 4 级的长辈才用得上专门流程，别的限制先说
+  expect([[65, 4], [64, 4], [65, 3]].map(([age, risk_level]) => limitOf({ ...customer, age: age!, risk_level: risk_level! }))).toEqual(['满 65 周岁，4 级以上的走专门流程', null, null]);
+  expect(limitOf({ ...customer, age: 70, risk_level: null })).toBe('没有风险等级，理财和基金都不列，要先做风险测评');
 });
 
 const HOLDINGS = [
   { name: '已经到期的', amount: 1, due_in: -2 }, { name: '整存整取三年', amount: 80_000, due_in: 26 }, { name: '稳健理财 90 天', amount: 130_000, due_in: 26 }, { name: '整存整取一年', amount: 50_000, due_in: 8 },
   { name: '大额存单一年', amount: 300_000, due_in: 74 }, { name: '活期储蓄存款', amount: 9_000, due_in: null }, { name: '信用卡金卡', amount: null, due_in: null },
 ];
+test('活期合计只算活期', () => {
+  expect(demandIn(HOLDINGS)).toBe(9_000);
+  expect(demandIn([...HOLDINGS, { name: '工资卡活期', amount: 1_000, due_in: null }])).toBe(10_000);
+  expect(demandIn([])).toBe(0);
+});
 test('钱是哪一笔来的', () => {
   const maturing = maturingIn(HOLDINGS);
   expect(maturing.map((m) => m.name)).toEqual(['整存整取三年', '稳健理财 90 天', '整存整取一年']);
