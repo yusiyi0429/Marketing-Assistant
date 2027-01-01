@@ -326,7 +326,15 @@ export type OntologyClass = Term & {
   unit: string;
   /** 客群要满足的条件，别的类是空的。 */
   conditions: string[];
+  /** 接了数据：有表，有规则，或者写在 campaigns.ttl 里。没接的圈不出人，也数不出条数。 */
+  connected: boolean;
+  /** 没接数据，可是照名称看，表里有它的持有，有几笔。看不出来的是空的。 */
+  missed: number | null;
+  /** 只要挪一个数就能改的客群，这个数现在是多少。别的是空的。 */
+  gate: Gate | null;
 };
+/** 客群的门槛，例如“近 3 个整月的月日均资产平均不低于”50“万元”。value 是口径里写的数，说的时候除以 scale。 */
+export type Gate = { phrase: string; value: number; scale: number; unit: string };
 export type OntologyProperty = Term & {
   /** 哪个类的。 */
   of: string;
@@ -362,6 +370,8 @@ export type OntologyCampaign = Named & {
   rule: string;
   version: number;
   effective: { from: string; to: string };
+  /** 现在能联系几位。 */
+  contactable: number;
   conditions: { layer: Condition['layer']; text: string; source: string; /** 文档里的原句，策略的条件没有。 */ quote: string | null }[];
 };
 export type OntologyAction = Named & {
@@ -387,6 +397,13 @@ export type Ontology = {
   policies: OntologyPolicy[];
   campaigns: OntologyCampaign[];
   actions: OntologyAction[];
+  /** 每张表的数据接到哪些类上。 */
+  tables: { name: string; classes: string[] }[];
+  /**
+   * 改了 from，to 直接跟着变：类到换算、函数、客群、策略、活动，换算到函数，函数到客群，策略到活动，一直往右。
+   * 隔着一层的不写，写的是两步。没接数据的类不在里面。
+   */
+  flow: { from: string; to: string }[];
 };
 
 /** 一个函数给全部客户各算一遍，或者一种换算给全部记录各算一遍，按值分组。 */
@@ -410,6 +427,24 @@ export type Trial =
   | { kind: 'value'; /** 没有值的是空的，例如没有记录可以平均。 */ value: string | null; records: TriedRecord[] }
   | { kind: 'records'; records: TriedRecord[] }
   | { kind: 'member'; isMember: boolean; conditions: (Pick<Condition, 'text' | 'status' | 'shown'> & { records: TriedRecord[] })[] };
+
+/** 活动文档里说到门槛的那一句。 */
+export type GateQuote = { campaign: string; label: string; text: string };
+/** 门槛挪到每一处，圈到几位，用到它的活动各能联系几位。 */
+export type Sweep = Gate & {
+  segment: string;
+  label: string;
+  /** 用到这个客群的活动。 */
+  campaigns: { name: string; label: string }[];
+  /** 图上一根柱子隔多少，是 points 间隔的整数倍。 */
+  step: number;
+  /** 从小到大，间隔相同。contactable 和 campaigns 一一对应。 */
+  points: { value: number; count: number; contactable: number[] }[];
+  /** 文档里写着现在这个数的，改了以后就对不上了。 */
+  quotes: GateQuote[];
+};
+/** 页头上的数：还有几条候选没有处置，几个发布等着复核或者启用。 */
+export type Todo = { extraction: number; releases: number };
 
 // ---------- 抽取页，见实施计划第 16 节的 M7 ----------
 
@@ -495,8 +530,8 @@ export type TermFields = {
   limits?: { required: boolean; range: { min: number | null; max: number | null } | null };
 };
 export const DERIVATION_WORDS = { yearsSince: '过了几周年', monthsSince: '过了几个整月', daysSince: '过了几天', daysUntil: '还有几天' } as const;
-/** 填好的表，或者整份原文。 */
-export type NewDefinition = { fields: TermFields } | { text: string };
+/** 填好的表，整份原文，或者客群的新门槛。门槛写的是口径里的数，本体里的说明跟着改。 */
+export type NewDefinition = { fields: TermFields } | { text: string } | { gate: number };
 /** 改了还没有写进文件的。target 是英文名，或者函数、客群的文件；name 都是英文名；stale 是原文后来又变了，写不进去，要重新改。 */
 export type PendingChange = { target: string; name: string; title: string; by: string; at: string; stale: boolean };
 /** 打开一条来改。definition 是工作目录里现在的样子，存着待写的就是待写的样子。 */
@@ -512,7 +547,7 @@ export type Editable = {
   read_only: string | null;
 };
 /** 这样改会动哪几行。refused 是为什么存不了，能存的是空的；problems 里也有别的文件的，要一起改好才写得进去。 */
-export type CheckedDefinition = { refused: string | null; files: WritePlan['files']; problems: RefusedFiles['problems'] };
+export type CheckedDefinition = { refused: string | null; files: WritePlan['files']; problems: RefusedFiles['problems']; /** 看过的就是这几行。直接写进文件时带上，文件在这期间变过就对不上，要重新看。 */ token: string };
 
 // ---------- 发布页 ----------
 
@@ -530,6 +565,25 @@ export type ReleaseChange = {
   before: string | null;
   after: string | null;
   review: ReviewMark | null;
+  /** 讲的是哪一样，英文名。一样东西的声明和口径在两个文件里，是两处，这个名字相同。 */
+  subject: string;
+  /** 说成几个字，例如“新客群”“新关系”“改说明”。 */
+  sort: string;
+  /** 补一句说明，例如“圈到 57,308 人，还没有活动用”“由约定日期换算”。没有可说的是空的。 */
+  note: string | null;
+  /** 会动到哪些客群和活动，英文名，人数在 segments 和 counts 里。空数组是不动到人；没有算过人数的是 null。说不准是哪一处引起的，几处都写上。 */
+  moves: string[] | null;
+  /** 只挪了客群的门槛时，从多少挪到多少。 */
+  gate: GateChange | null;
+};
+/** before、after 是口径里写的数。 */
+export type GateChange = Omit<Gate, 'value'> & {
+  before: number;
+  after: number;
+  /** 因此离开或者进来的人，照他们自己的数分档。没有算过的是空的。 */
+  people: { side: 'left' | 'joined'; count: number; bins: { from: number; to: number; count: number }[] } | null;
+  /** 还写着原来那个数的活动文档。 */
+  quotes: GateQuote[];
 };
 /** running 正在运行；ready 能启用；in_review 等复核；returned 有退回的，启用不了。 */
 export const RELEASE_STATES = { running: '正在运行', ready: '能启用', in_review: '等复核', returned: '有退回的' } as const;
@@ -537,12 +591,16 @@ export type ReleaseState = keyof typeof RELEASE_STATES;
 export type ReleaseSummary = { id: number; state: ReleaseState; created_by: string | null; reviewed_by: string | null; created_at: string };
 /** 一个活动的人数变化。例子不带客户号，是没过的条件和折算后的实际值。 */
 export type CountChange = { campaign: string; label: string; before: number; after: number; added: number; removed: number; added_examples: string[]; removed_examples: string[] };
+/** 一个客群的人数变化。新加的客群没有 before。 */
+export type SegmentChange = { segment: string; label: string; before: number | null; after: number; added: number; removed: number };
 export type ReleaseDetail = ReleaseSummary & {
   /** 提交时正在运行的是哪个，改动和人数都和它比。命令行存的没有记，是空的。 */
   against: number | null;
   changes: ReleaseChange[];
   /** 没有算过的是空的。 */
   counts: CountChange[] | null;
+  /** 2027-01-01 以前提交的没有算，是空的。 */
+  segments: SegmentChange[] | null;
 };
 export type Releases = {
   as_of: string;

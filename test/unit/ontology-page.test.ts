@@ -13,7 +13,7 @@ import { readSemantics, readTree } from '../fixtures.ts';
 const semantics = readSemantics();
 const files = readTree('ontology', 'rules', 'functions', 'actions');
 const { view } = definitionsOf(files, semantics, generate(compileRules(parseRules(files), semantics), semantics.vocabulary.enumValues, '2026-12-28').campaigns);
-const ontology: Ontology = { release: 1, as_of: '2026-12-28', ...view, classes: view.classes.map((c) => ({ ...c, count: 123_456 })) };
+const ontology: Ontology = { release: 1, as_of: '2026-12-28', ...view, classes: view.classes.map((c) => ({ ...c, count: 123_456, connected: true, missed: null })), campaigns: view.campaigns.map((c) => ({ ...c, contactable: 4_924 })) };
 
 describe('图怎么摆', () => {
   type Box = { name: string; left: number; right: number; top: number; bottom: number; round?: boolean };

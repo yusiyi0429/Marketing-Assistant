@@ -10,6 +10,7 @@ import { openPool } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
 import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, createRelease, currentRun } from '../../src/engine/release.ts';
+import { platform } from '../../src/platform/platform.ts';
 import { releaseRoutes } from '../../src/server/releases.ts';
 import { contactableSql, ORACLE } from '../oracle.ts';
 import { temporaryDatabase } from './helpers.ts';
@@ -77,6 +78,15 @@ function changedSql(campaign: string): string {
   const sql = contactableSql(campaign).replaceAll('>= 500000', '>= 600000');
   return WEALTH.includes(campaign) ? sql.replaceAll('AND t.connected) < 2', 'AND t.connected) < 3') : sql;
 }
+/** 近 3 个整月的月日均资产平均。 */
+const ASSETS = `(SELECT avg(avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id
+  AND a.month >= date_trunc('month', $1::date) - INTERVAL '3 months' AND a.month < date_trunc('month', $1::date))`;
+const DEPOSITS = "(SELECT h.* FROM holding h JOIN product p USING (product_id) WHERE p.product_class IN ('TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'))";
+const SEGMENTS: Record<string, string> = {
+  NearMaturityTimeDepositCustomer: `EXISTS (SELECT FROM ${DEPOSITS} h WHERE h.customer_id = c.customer_id AND h.maturity_date - $1::date BETWEEN 0 AND 30)`,
+  PayrollCustomer: "EXISTS (SELECT FROM txn t WHERE t.customer_id = c.customer_id AND t.kind = 'payroll' AND $1::date - t.txn_date < 60)",
+  AffluentCustomer: `${ASSETS} >= 500000`,
+};
 async function customers(sql: string): Promise<Set<string>> {
   const { rows } = await db.query<{ id: string }>(`SELECT customer_id AS id FROM customer c WHERE $1::date IS NOT NULL AND ${sql}`, [AS_OF]);
   return new Set(rows.map((r) => r.id));
@@ -160,6 +170,27 @@ describe('从提交到回滚', () => {
     for (const text of invite.removed_examples) expect(text).toMatch(/^属于财富客户（近 3 个整月的月日均资产平均不低于 600,000 元）（实际：5\d\d,[\d,.]+ 元）$/);
     expect(body.counts!.filter((c) => c.before !== c.after || c.added > 0).map((c) => c.campaign).sort()).toEqual([...WEALTH, 'PlatinumUpgrade'].sort());
 
+    // 客群也各算各的
+    const affluent = { before: await customers(SEGMENTS.AffluentCustomer!), after: await customers(`${ASSETS} >= 600000`) };
+    const same = async (segment: string, label: string) => { const { size } = await customers(SEGMENTS[segment]!); return { segment, label, before: size, after: size, added: 0, removed: 0 }; };
+    const left = affluent.before.difference(affluent.after).size;
+    expect(left).toBeGreaterThan(0);
+    expect(body.segments!.toSorted((a, b) => (a.segment < b.segment ? -1 : 1))).toEqual([
+      { segment: 'AffluentCustomer', label: '财富客户', before: affluent.before.size, after: affluent.after.size, added: 0, removed: left },
+      await same('NearMaturityTimeDepositCustomer', '临期定存客户'), await same('PayrollCustomer', '代发工资客户'),
+    ]);
+
+    // 说明不动到人；两处都碰着专属理财，两处都写
+    expect(body.changes.map((c) => [c.id, c.subject, c.sort, c.moves?.toSorted()])).toEqual([
+      [CLASS, 'AffluentCustomer', '改说明', []], [WEALTH_POLICY, 'WealthContactPolicy', '改条件', [...WEALTH].sort()], [AFFLUENT, 'AffluentCustomer', '改门槛', ['AffluentCustomer', 'AffluentWealthInvite', 'PlatinumUpgrade']],
+    ]);
+    const between = async (from: number, to: number) => ({ from, to, count: (await customers(`${ASSETS} >= ${from} AND ${ASSETS} < ${to}`)).size });
+    expect(body.changes.map((c) => c.gate)).toEqual([null, null, {
+      phrase: '近 3 个整月的月日均资产平均不低于', scale: 10_000, unit: '万元', before: 500_000, after: 600_000,
+      people: { side: 'left', count: left, bins: [await between(500_000, 550_000), await between(550_000, 600_000)] },
+      quotes: [{ campaign: 'AffluentWealthInvite', label: '财富客户专属理财', text: '平均达到 50 万元及以上' }, { campaign: 'PlatinumUpgrade', label: '白金卡升级', text: '平均不低于 50 万元' }],
+    }]);
+
     // 临时起的都停了，正在运行的没有动
     expect([await isUp(spare.ontop), await isUp(spare.checker), await isUp(stack.ontop)]).toEqual([false, false, true]);
     expect(leftovers()).toEqual([]);
@@ -169,6 +200,7 @@ describe('从提交到回滚', () => {
   test('提交过的不再算没有提交的；再提交，说接着复核哪一个', async () => {
     const { body } = await request<Releases>('');
     expect([body.working, body.releases.map((r) => [r.id, r.state])]).toEqual([[], [[id, 'in_review'], [first, 'running']]]);
+    expect((await platform(pool, stack).todo()).releases).toBe(1);
     expect(await submit()).toEqual({ status: 409, body: { error: `内容和发布 ${id} 相同，它还没有复核完，接着复核它` } });
   });
 
@@ -202,29 +234,31 @@ describe('从提交到回滚', () => {
     await refusedToStart();
   });
 
-  test('一次通过其余的：自己提交的不行，退回的不动，单独通过的还记着原来是谁', async () => {
+  test('一次通过其余的：只通过不动到人的；自己提交的不行，退回的不动，单独通过的还记着原来是谁', async () => {
     const rest = <T = ReleaseDetail>(who: string) => request<T>(`/${id}/pass-rest`, { operator_id: who });
-    await db.query('DELETE FROM app.release_review WHERE release_id = $1 AND change_id = $2', [id, WEALTH_POLICY]);
+    await db.query('DELETE FROM app.release_review WHERE release_id = $1 AND change_id = $2', [id, CLASS]);
     expect(await rest(LIN)).toEqual({ status: 409, body: { error: '这一份是林晓提交的，经办和复核不能是同一个人' } });
     const { status, body } = await rest(CHEN);
     expect({ status, body }).toMatchObject({ status: 200, body: { state: 'returned', reviewed_by: null } });
-    expect(body.changes.map((c) => [c.review?.verdict, c.review?.reason, c.review?.by])).toEqual([['passed', null, '周宁'], ['passed', null, '陈默'], ['returned', '60 万没有依据', '周宁']]);
+    expect(body.changes.map((c) => [c.review?.verdict, c.review?.reason, c.review?.by])).toEqual([['passed', null, '陈默'], ['passed', null, '周宁'], ['returned', '60 万没有依据', '周宁']]);
+    expect(await rest(CHEN)).toEqual({ status: 409, body: { error: expect.stringContaining('没有能一次通过的') } });
     await refusedToStart();
   });
 
-  test('没有退回的，一次全部通过就能启用', async () => {
+  test('动到人的一次通过不了，要一处一处来', async () => {
     await db.query('DELETE FROM app.release_review WHERE release_id = $1', [id]);
     const { status, body } = await request<ReleaseDetail>(`/${id}/pass-rest`, { operator_id: ZHOU });
-    expect({ status, body }).toMatchObject({ status: 200, body: { state: 'ready', reviewed_by: '周宁' } });
-    expect(body.changes.every((c) => c.review?.verdict === 'passed')).toBe(true);
-    expect(await request(`/${id}/pass-rest`, { operator_id: ZHOU })).toEqual({ status: 409, body: { error: `发布 ${id} 已经复核完了，不能再改` } });
-    // 倒回去，下面一处一处来
-    await db.query('UPDATE app.rule_release SET reviewed_by = NULL WHERE release_id = $1', [id]);
-    await review(id, AFFLUENT, ZHOU, '60 万没有依据').then(({ body: now }) => expect(now.state).toBe('returned'));
+    expect({ status, body }).toMatchObject({ status: 200, body: { state: 'in_review', reviewed_by: null } });
+    expect(body.changes.map((c) => c.review?.verdict ?? null)).toEqual(['passed', null, null]);
+    await refusedToStart();
+    await review(id, WEALTH_POLICY);
+    expect((await review(id, AFFLUENT, ZHOU, '60 万没有依据')).body.state).toBe('returned');
   });
 
   test('改了主意，全部通过，就记上复核人，能启用；复核完的不能再改', async () => {
     expect((await review(id, AFFLUENT)).body).toMatchObject({ state: 'ready', created_by: '林晓', reviewed_by: '周宁' });
+    expect((await platform(pool, stack).todo()).releases).toBe(1); // 等着启用
+    expect(await request(`/${id}/pass-rest`, { operator_id: ZHOU })).toEqual({ status: 409, body: { error: `发布 ${id} 已经复核完了，不能再改` } });
     expect(await review(id, AFFLUENT, ZHOU, '再想想')).toEqual({ status: 409, body: { error: `发布 ${id} 已经复核完了，不能再改` } });
     expect(await submit()).toEqual({ status: 409, body: { error: `内容和发布 ${id} 相同，它不用再复核，直接启用它` } });
   });
@@ -233,6 +267,7 @@ describe('从提交到回滚', () => {
     const { counts } = (await request<ReleaseDetail>(`/${id}`)).body;
     const { status, body } = await start(id);
     expect([status, body.as_of, body.releases.map((r) => [r.id, r.state])]).toEqual([200, AS_OF, [[id, 'running'], [first, 'ready']]]);
+    expect((await platform(pool, stack).todo()).releases).toBe(0); // 原来的那个也能启用，可是比正在运行的旧
     expect((await runBatch(db, stack)).counts).toEqual(Object.fromEntries(counts!.map((c) => [c.campaign, c.after])));
     expect(await start(id)).toEqual({ status: 409, body: { error: `发布 ${id} 已经在运行` } });
     expect((await review(id, AFFLUENT, ZHOU, '晚了')).status).toBe(409);
@@ -254,8 +289,33 @@ describe('从提交到回滚', () => {
     expect([await currentRun(db), await isUp(stack.ontop), await isUp(stack.fuseki)]).toEqual([{ releaseId: first, asOf: AS_OF }, true, true]);
     // 没有记和谁比的，和前一个发布比
     const { body } = await request<ReleaseDetail>(`/${broken}`);
-    expect(body).toMatchObject({ against: null, counts: null });
-    expect(body.changes.map((c) => c.id)).toEqual([CLASS, 'ontology/mapping.ttl#CustomerMap', WEALTH_POLICY, AFFLUENT]);
+    expect(body).toMatchObject({ against: null, counts: null, segments: null });
+    expect(body.changes.map((c) => [c.id, c.moves])).toEqual([CLASS, 'ontology/mapping.ttl#CustomerMap', WEALTH_POLICY, AFFLUENT].map((change) => [change, null]));
+  });
+
+  test('新客群没有活动用，写明圈到几位，不动到人，一次通过就能启用；以前存的人数只有活动的，不能一次通过', async () => {
+    const undo = change('ontology/bank.ttl', '# ---------- 类：活动和策略 ----------',
+      ':NoTimeDepositCustomer a owl:Class ; rdfs:subClassOf :Customer ; rdfs:label "未持有定期存款的客户"@zh ;\n    :definedIn "rules/segments/no_time_deposit.yaml" .\n\n# ---------- 类：活动和策略 ----------');
+    const file = join(root, 'rules/segments/no_time_deposit.yaml');
+    writeFileSync(file, 'segment: NoTimeDepositCustomer\nversion: 1\nsubject: Customer\nwhen:\n  all:\n    - not_exists:\n        link: holds\n        where:\n          all:\n            - {path: ofProduct, is_a: TimeDeposit}\n');
+    const { status, body } = await submit();
+    expect(status).toBe(201);
+    const { size } = await customers(`NOT EXISTS (SELECT FROM ${DEPOSITS} h WHERE h.customer_id = c.customer_id)`);
+    expect(body.segments!.find((s) => s.segment === 'NoTimeDepositCustomer')).toEqual({ segment: 'NoTimeDepositCustomer', label: '未持有定期存款的客户', before: null, after: size, added: size, removed: 0 });
+    const note = `圈到 ${size.toLocaleString('en-US')} 人，还没有活动用`;
+    expect(body.changes.map((c) => [c.subject, c.sort, c.note, c.moves, c.gate])).toEqual(Array(2).fill(['NoTimeDepositCustomer', '新客群', note, [], null]));
+
+    const rest = () => request<ReleaseDetail>(`/${body.id}/pass-rest`, { operator_id: ZHOU });
+    const { rows: [kept] } = await db.query<{ counts: { campaigns: unknown } }>('SELECT counts FROM app.rule_release WHERE release_id = $1', [body.id]);
+    const store = (counts: unknown) => db.query('UPDATE app.rule_release SET counts = $2 WHERE release_id = $1', [body.id, JSON.stringify(counts)]);
+    await store(kept!.counts.campaigns);
+    const old = (await request<ReleaseDetail>(`/${body.id}`)).body;
+    expect([old.counts, old.segments, old.changes.map((c) => c.moves)]).toEqual([body.counts, null, [null, null]]);
+    expect((await rest()).status).toBe(409);
+    await store(kept!.counts);
+    expect((await rest()).body).toMatchObject({ state: 'ready', reviewed_by: '周宁' });
+    rmSync(file);
+    undo();
   });
 });
 

@@ -94,6 +94,78 @@ describe('定义', () => {
   });
 });
 
+describe('改了会动到谁', () => {
+  const toOf = (name: string) => view.flow.filter((f) => f.from === name).map((f) => f.to).sort();
+  const fromOf = (name: string) => view.flow.filter((f) => f.to === name).map((f) => f.from).sort();
+
+  test('只写直接的一步：隔着函数的连到函数，隔着客群的连到客群', () => {
+    expect(fromOf('average_assets')).toEqual(['MonthlyAsset', 'monthsAgo']);
+    expect(fromOf('AffluentCustomer')).toEqual(['average_assets']);
+    expect(toOf('AffluentCustomer')).toEqual(['AffluentWealthInvite', 'PlatinumUpgrade']);
+    expect(fromOf('PlatinumUpgrade').filter((name) => !name.endsWith('Policy') && !/.CreditCard$/.test(name))).toEqual(['AffluentCustomer', 'CreditCard', 'Holding', 'Product', 'platinum_card_count']);
+    // 名单照它排先后，也算直接用到
+    expect(toOf('average_assets')).toEqual(['AffluentCustomer', 'AffluentWealthInvite']);
+    expect(fromOf('WealthContactPolicy')).toEqual(['connected_calls']);
+  });
+
+  test('普通属性算用到它的类；换算写成类到换算、换算到用它的两步', () => {
+    expect(fromOf('WealthSuitabilityPolicy')).toEqual(['Customer', 'age', 'yearsSinceAssessment']); // 风险等级是客户的普通属性
+    expect(fromOf('CardSuitabilityPolicy')).toEqual(['age']);
+    for (const p of view.properties) expect(fromOf(p.name), p.name).toEqual(p.derivedFrom === null ? [] : [p.of]);
+  });
+
+  test('说到定期存款，它的下级也算；旁边的产品类不算', () => {
+    const users = ['NearMaturityTimeDepositCustomer', 'NewCustomerDeposit', 'PayrollTimeDeposit'];
+    expect(['TimeDeposit', 'LumpSumDeposit', 'InstallmentDeposit'].map(toOf)).toEqual([users, users, users]);
+    expect(fromOf('demand_deposit_total')).toEqual(['DemandDeposit', 'Holding', 'Product']);
+  });
+
+  test('策略连到管着的每个活动，活动不连到活动类；一直往右，没有写重的', () => {
+    for (const { name, campaigns } of view.policies) expect(toOf(name), name).toEqual(campaigns.toSorted());
+    for (const { name } of view.campaigns) expect(toOf(name), name).toEqual([]);
+    const columns = [
+      view.classes.filter((c) => c.conditions.length === 0), view.properties.filter((p) => p.derivedFrom !== null), view.functions, view.classes.filter((c) => c.conditions.length > 0), view.policies, view.campaigns,
+    ].map((terms) => terms.map((t) => t.name));
+    const columnOf = (name: string) => columns.findIndex((names) => names.includes(name));
+    for (const { from, to } of view.flow) {
+      expect(columnOf(from), `${from} → ${to}`).toBeGreaterThanOrEqual(0);
+      expect(columnOf(to), `${from} → ${to}`).toBeGreaterThan(columnOf(from));
+    }
+    expect(new Set(view.flow.map((f) => `${f.from} ${f.to}`)).size).toBe(view.flow.length);
+  });
+
+  test('每张表接到哪些类：类名取自一列的，下级都在里面', () => {
+    expect(view.tables.map((t) => t.name).sort()).toEqual(semantics.bindings.map((b) => b.table).sort());
+    expect(view.tables.find((t) => t.name === 'last_answer')!.classes).toEqual(['Answer']);
+    expect(view.tables.find((t) => t.name === 'product')!.classes).toEqual(view.classes.filter((c) => semantics.vocabulary.classes.get(c.name)!.ancestors.includes('Product')).map((c) => c.name));
+  });
+});
+
+describe('门槛', () => {
+  const AFFLUENT = 'rules/segments/affluent.yaml';
+  const gateWith = (from: string, to: string) => defined({ ...files, [AFFLUENT]: files[AFFLUENT]!.replace(from, () => to) }).view.classes.find((c) => c.name === 'AffluentCustomer')!.gate;
+  const LINE = '{function: average_assets, with: {months: 3}, op: ">=", value: 500000}';
+
+  test('只有一条汇总和一个数比大小的客群才有', () => {
+    expect(view.classes.filter((c) => c.gate !== null).map((c) => [c.name, c.gate])).toEqual([['AffluentCustomer', { phrase: '近 3 个整月的月日均资产平均不低于', value: 500_000, scale: 10_000, unit: '万元' }]]);
+  });
+
+  test('一万以下说元，次数说次；别的条件照留', () => {
+    expect(gateWith('500000', '8000')).toMatchObject({ value: 8_000, scale: 1, unit: '元' });
+    expect(gateWith(LINE, '{function: connected_calls, with: {days: 30}, op: "<", value: 3}')).toEqual({ phrase: '近 30 天内接通的电话触达少于', value: 3, scale: 1, unit: '次' });
+    expect(gateWith(LINE, `{path: age, op: ">=", value: 30}\n    - ${LINE}`)).toMatchObject({ value: 500_000 });
+  });
+
+  test.each([
+    ['两条都能挪', `${LINE}\n    - {function: connected_calls, with: {days: 30}, op: "<", value: 3}`],
+    ['等于一个数', '{function: platinum_card_count, op: "=", value: 1}'],
+    ['写在“或”里', `any:\n        - ${LINE}\n        - {path: age, op: ">=", value: 60}`],
+    ['数是 0', '{function: platinum_card_count, op: "<=", value: 0}'],
+  ])('%s的没有', (_what, line) => {
+    expect(gateWith(LINE, line)).toBeNull();
+  });
+});
+
 describe('用在哪里', () => {
   /** 照文件里写的字找，和编译出来的比：直接写着的，隔着函数和客群的。 */
   const written = (directory: string, words: string[]) =>

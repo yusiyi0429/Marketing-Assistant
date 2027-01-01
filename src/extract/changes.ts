@@ -1,63 +1,22 @@
-// 在页面上改定义：打开一条，边改边检查，存成待写的改动。写进文件和候选一起，见 write.ts。约定见实施计划第 16 节的“在页面上改定义”。
+// 在页面上改定义：打开一条，边改边检查，存成待写的改动，和候选一起写进文件；或者看过会写的几行就直接写。写见 write.ts。约定见实施计划第 16 节的“在页面上改定义”。
 import type { Client, Pool } from 'pg';
 import { parse } from 'yaml';
-import type { CheckedDefinition, Editable, NewDefinition, PendingChange, RefusedFiles, TermFields, WritePlan } from '../api.ts';
+import type { CheckedDefinition, Editable, NewDefinition, RefusedFiles, TermFields, WritePlan, WrittenFiles } from '../api.ts';
 import { ROOT } from '../config.ts';
 import { devStack } from '../engine/processes.ts';
 import { releasedFiles, semanticsOf, workingDocs, workingFiles, type Files } from '../engine/release.ts';
+import { gateOf, pathOfGate, reword } from '../platform/gate.ts';
 import { Rejected } from '../rejected.ts';
-import { compileRules } from '../rules/compile.ts';
-import { parseRules, RuleProblems } from '../rules/load.ts';
+import { compileRules, type Compiled } from '../rules/compile.ts';
+import { parseRules, RuleProblems, type Problem } from '../rules/load.ts';
+import type { EnumTerm } from '../semantic/vocabulary.ts';
+import { replaceAt } from './adopt.ts';
 import { deskOn } from './desk.ts';
 import { readTerm, replaced, rewriteTerm, textOf, type Piece } from './edit-text.ts';
 import { hunksOf } from './hunks.ts';
 import { BANK, lineage, MAPPING, readMaps, readStatements, SHAPES } from './ontology-text.ts';
-
-export type StoredChange = { id: number; target: string; pieces: Piece[]; by: string; at: Date };
-
-// ---------- 存着的 ----------
-
-/** 等着写的，先改的在前。 */
-export async function storedChanges(client: Client): Promise<StoredChange[]> {
-  const { rows } = await client.query<StoredChange>(
-    `SELECT c.change_id AS id, c.target, c.pieces, o.name AS by, c.changed_at AS at
-     FROM app.change c JOIN app.operator o ON o.operator_id = c.changed_by WHERE c.written_at IS NULL ORDER BY c.change_id`);
-  return rows;
-}
-export async function markWritten(client: Client, targets: string[]): Promise<void> {
-  await client.query('UPDATE app.change SET written_at = now() WHERE written_at IS NULL AND target = ANY($1)', [targets]);
-}
-
-/** 函数和客群直接改原文，别的填表。 */
-const isSource = (target: string) => /^(functions|rules\/segments)\/\w+\.yaml$/.test(target);
-
-/** 口径文件是哪个客群、哪个函数的。 */
-const nameOf = (files: Files, target: string): string =>
-  (!isSource(target) ? target : readStatements(files[BANK]!).find((s) => s.definedIn === target)?.name ?? target.replace(/^.*\/|\.yaml$/g, ''));
-
-/** 这一条叫什么。函数照它的标签，客群照本体里的中文名。 */
-function titleOf(files: Files, target: string): string {
-  if (!isSource(target)) return readTerm(files, target)?.label ?? target;
-  if (target.startsWith('functions/')) return /^label: *(.+)$/m.exec(files[target] ?? '')?.[1]?.replace(/ *\{\w+\} */g, ' N ').trim() ?? target;
-  return `${readStatements(files[BANK]!).find((s) => s.definedIn === target)?.label ?? target}的口径`;
-}
-
-const isStale = (files: Files, { pieces }: StoredChange) => pieces.some((p) => textOf(files, p.file, p.name) !== p.was);
-export const pendingOf = (change: StoredChange, files: Files): PendingChange =>
-  ({ target: change.target, name: nameOf(files, change.target), title: titleOf(files, change.target), by: change.by, at: change.at.toISOString(), stale: isStale(files, change) });
-
-/** 把改动落到文件上。原文对不上的不动，另外列出来。 */
-export function withChanges(files: Files, changes: StoredChange[]): { files: Files; done: StoredChange[]; stale: StoredChange[] } {
-  const [stale, done] = [changes.filter((c) => isStale(files, c)), changes.filter((c) => !isStale(files, c))];
-  return { files: done.flatMap((c) => c.pieces).reduce(replaced, files), done, stale };
-}
-
-/** 改了会圈到不同的人：函数、客群、类的上级、日期的换算。别的只改说法和数据检查。 */
-export function movesPeople(before: Files, { target, pieces }: StoredChange): boolean {
-  if (isSource(target)) return true;
-  const [was, now] = [readTerm(before, target)!, readTerm(pieces.reduce(replaced, before), target)!];
-  return was.parent !== now.parent || was.derivation !== now.derivation;
-}
+import { isSource, markWritten, nameOf, pendingOf, storedChanges, titleOf, withChanges } from './pending.ts';
+import { hashOf, prepare, replaceFiles, stateOf } from './write.ts';
 
 // ---------- 填表的 ----------
 
@@ -122,17 +81,26 @@ export function changing(pool: Pool, stack = devStack, root = ROOT) {
 
   /** 这样改要动哪几处，有什么问题。 */
   async function examine(client: Client, target: string, next: NewDefinition, { files, others }: Loaded): Promise<CheckedDefinition & { pieces: Piece[] }> {
-    const refuse = (refused: string, problems: RefusedFiles['problems'] = [], pieces: Piece[] = []) => ({ refused, files: linesOf(files, pieces), problems, pieces: [] });
-    if (isSource(target) !== 'text' in next) throw new Rejected(400, '函数和客群改原文，别的填表');
+    const answer = (pieces: Piece[], problems: RefusedFiles['problems'] = []) =>
+      ({ refused: null, files: linesOf(files, pieces), problems, pieces, token: hashOf([stateOf(root), target, pieces]) });
+    const refuse = (refused: string, problems: RefusedFiles['problems'] = [], pieces: Piece[] = []) => ({ ...answer(pieces, problems), refused, pieces: [] });
+    if (isSource(target) === 'fields' in next) throw new Rejected(400, '函数和客群改原文，别的填表');
     if ('fields' in next) {
       const flaw = flawIn(others, target, readTerm(files, target)!, next.fields);
       if (flaw !== null) return refuse(flaw);
       const pieces = rewriteTerm(files, target, next.fields);
-      if (pieces.length === 0) return refuse('和文件里的一样');
-      return { refused: null, files: linesOf(files, pieces), problems: [], pieces };
+      return pieces.length === 0 ? refuse('和文件里的一样') : answer(pieces);
     }
-    const was = files[target]!;
-    const now = versioned(target, `${next.text.replaceAll('\r\n', '\n').trimEnd()}\n`, (await releasedFiles(client))[target]);
+    const [was, released] = [files[target]!, (await releasedFiles(client))[target]];
+    if ('gate' in next) {
+      const moved = await gateMoved(files, target, next.gate);
+      if ('refused' in moved) return refuse(moved.refused, moved.problems);
+      const now = versioned(target, moved.text, released);
+      const problems = await problemsWith({ ...others, [target]: now }); // 说明换了一个数，不影响编译，不为它多起一次 Fuseki
+      const pieces = [{ file: target, name: null, was, now }, ...moved.comment];
+      return problems.some((p) => p.file === target) ? refuse('这个数用不了', problems, pieces) : answer(pieces, problems);
+    }
+    const now = versioned(target, `${next.text.replaceAll('\r\n', '\n').trimEnd()}\n`, released);
     if (now === was) return refuse('和文件里的一样');
     const pieces = [{ file: target, name: null, was, now }];
     if (NAMED.exec(now)?.[1] !== NAMED.exec(was)?.[1]) {
@@ -140,19 +108,47 @@ export function changing(pool: Pool, stack = devStack, root = ROOT) {
       return refuse('英文名不能改', [{ file: target, line: line || null, at: '', message: '英文名到处在引用，不能在这里改' }], pieces);
     }
     const problems = await problemsWith({ ...others, [target]: now });
-    return problems.some((p) => p.file === target) ? refuse('原文有写错的地方', problems, pieces) : { refused: null, files: linesOf(files, pieces), problems, pieces };
+    return problems.some((p) => p.file === target) ? refuse('原文有写错的地方', problems, pieces) : answer(pieces, problems);
   }
-  /** 和存发布时一样地解析、编译。 */
-  async function problemsWith(files: Files): Promise<RefusedFiles['problems']> {
+
+  /** 口径里只换那一个数；本体的说明里正好说到它一次的，跟着换。 */
+  async function gateMoved(files: Files, target: string, value: number): Promise<{ text: string; comment: Piece[] } | { refused: string; problems: Problem[] }> {
+    if (!target.startsWith('rules/segments/')) throw new Rejected(400, '只有客群能挪门槛');
+    const compiled = await compiledOf(files);
+    if (!('segments' in compiled)) return { refused: '文件里的口径编译不了，先改好', problems: compiled.problems };
+    const name = nameOf(files, target);
+    const { definition } = compiled.segments.find((s) => s.segment.name === name)!;
+    const gate = gateOf(definition, compiled.enumValues);
+    if (gate === null) return { refused: '这个客群不是挪一个数就能改的，改原文', problems: [] };
+    if (!Number.isFinite(value) || value <= 0) return { refused: '门槛要写大于 0 的数', problems: [] };
+    if (value === gate.value) return { refused: '和文件里的一样', problems: [] };
+    const fields = readTerm(files, name)!;
+    const comment = fields.comment === null ? null : reword(fields.comment, gate, value);
+    return { text: replaceAt(files[target]!, pathOfGate(files[target]!, definition), String(value)), comment: comment === null ? [] : rewriteTerm(files, name, { ...fields, comment }) };
+  }
+  /** 和存发布时一样地解析、编译。编译不了的说出错在哪里。 */
+  async function compiledOf(files: Files): Promise<(Pick<Compiled, 'segments'> & { enumValues: EnumTerm[] }) | { problems: Problem[] }> {
     try {
       const rules = parseRules(files, { forRelease: true });
-      compileRules(rules, await semanticsOf(stack, files), workingDocs(root));
-      return [];
+      const semantics = await semanticsOf(stack, files);
+      return { segments: compileRules(rules, semantics, workingDocs(root)).segments, enumValues: semantics.vocabulary.enumValues };
     } catch (e) {
-      if (e instanceof RuleProblems) return e.problems;
+      if (e instanceof RuleProblems) return { problems: e.problems };
       throw e;
     }
   }
+  async function problemsWith(files: Files): Promise<Problem[]> {
+    const compiled = await compiledOf(files);
+    return 'problems' in compiled ? compiled.problems : [];
+  }
+
+  /** 一样东西只存一条待写的，以后存的为准。 */
+  async function store(client: Client, target: string, pieces: Piece[], operatorId: string): Promise<void> {
+    await client.query('DELETE FROM app.change WHERE target = $1 AND written_at IS NULL', [target]);
+    await client.query('INSERT INTO app.change (target, pieces, changed_by) VALUES ($1, $2, $3)', [target, JSON.stringify(pieces), operatorId]);
+  }
+  const whyNot = (target: string, refused: string, problems: Problem[]) =>
+    [refused, ...problems.filter((p) => p.file === target).map((p) => `${p.line === null ? '' : `第 ${p.line} 行 `}${p.message}`)].join('\n');
 
   const open = (target: string): Promise<Editable> => connected(async (client) => {
     await running(client);
@@ -182,9 +178,8 @@ export function changing(pool: Pool, stack = devStack, root = ROOT) {
       await alone(operatorId, async (client) => {
         if (next !== null) {
           const { refused, problems, pieces } = await examine(client, target, next, await load(client, target));
-          if (refused !== null) throw new Rejected(400, [refused, ...problems.filter((p) => p.file === target).map((p) => `${p.line === null ? '' : `第 ${p.line} 行 `}${p.message}`)].join('\n'));
-          await client.query('DELETE FROM app.change WHERE target = $1 AND written_at IS NULL', [target]);
-          await client.query('INSERT INTO app.change (target, pieces, changed_by) VALUES ($1, $2, $3)', [target, JSON.stringify(pieces), operatorId]);
+          if (refused !== null) throw new Rejected(400, whyNot(target, refused, problems));
+          await store(client, target, pieces, operatorId);
         } else {
           const { rowCount } = await client.query('DELETE FROM app.change WHERE target = $1 AND written_at IS NULL', [target]);
           if (rowCount === 0) throw new Rejected(404, '没有等着写的改动');
@@ -193,6 +188,22 @@ export function changing(pool: Pool, stack = devStack, root = ROOT) {
       // 撤回一条文件里已经没有的，就没有可看的了
       return open(target).catch((e: unknown) => { if (next === null && e instanceof Rejected) return null; throw e; });
     },
+
+    /** 看过会写的几行，直接写进文件，不和抽取页上等着的一起。 */
+    write: (target: string, operatorId: string, next: NewDefinition, token: string): Promise<WrittenFiles> => alone(operatorId, async (client) => {
+      const { asOf } = await running(client);
+      const { pieces, refused, problems, ...checked } = await examine(client, target, next, await load(client, target));
+      if (checked.token !== token) throw new Rejected(409, '看过以后，文件又变了，没有写。重新看一遍');
+      if (refused !== null) throw new Rejected(400, whyNot(target, refused, problems));
+      await store(client, target, pieces, operatorId);
+      const own = (await storedChanges(client)).filter((c) => c.target === target);
+      const { plan, changed, basis } = await prepare(stack, root, [], own, asOf);
+      if (plan.problems.length > 0) throw new Rejected(409, `核对没有通过，没有写：\n${plan.problems.join('\n')}`);
+      await markWritten(client, plan.changes);
+      if (stateOf(root) !== basis) throw new Rejected(409, '核对的时候文件又变了，没有写。重新看一遍');
+      replaceFiles(root, changed);
+      return { files: Object.keys(changed) };
+    }),
   };
 }
 

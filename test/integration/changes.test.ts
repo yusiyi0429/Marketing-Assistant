@@ -11,6 +11,7 @@ import { stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, workingFiles } from '../../src/engine/release.ts';
 import type { DocumentRecord } from '../../src/extract/candidate.ts';
 import { saveCandidates } from '../../src/extract/store.ts';
+import { platform } from '../../src/platform/platform.ts';
 import { Rejected } from '../../src/rejected.ts';
 import { changeRoutes } from '../../src/server/changes.ts';
 import { extractionRoutes } from '../../src/server/extraction.ts';
@@ -22,7 +23,7 @@ const PORTS = { fuseki: 33083, ontop: 38123, checker: 33084 };
 const stack = stackOn('-changes-test', PORTS, join(BUILD_DIR, 'changes-test-releases'));
 /** 临时的工作目录，照仓库里的抄一份。 */
 const root = join(BUILD_DIR, 'changes-test-root');
-const [BANK, SHAPES, AFFLUENT, AVERAGE] = ['ontology/bank.ttl', 'ontology/shapes.ttl', 'rules/segments/affluent.yaml', 'functions/average_assets.yaml'];
+const [BANK, SHAPES, AFFLUENT, PAYROLL, AVERAGE] = ['ontology/bank.ttl', 'ontology/shapes.ttl', 'rules/segments/affluent.yaml', 'rules/segments/payroll.yaml', 'functions/average_assets.yaml'];
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -124,6 +125,126 @@ describe('打开和检查', () => {
     expect(problems.map((p) => p.file)).toContain(AFFLUENT);
     expect((await save(AVERAGE, { text })).status).toBe(200);
     expect((await plan()).problems.join()).toContain(AFFLUENT);
+  });
+});
+
+describe('挪门槛，看过就写', () => {
+  const writeNow = <T = WrittenFiles>(target: string, definition: NewDefinition, token: string) => request<T>(`${at(target)}/write`, { operator_id: LIN, definition, token });
+  const rows = async () => (await db.query<{ target: string; written: boolean }>('SELECT target, written_at IS NOT NULL AS written FROM app.change ORDER BY change_id')).rows;
+  /** 改完的两个文件应当是什么样子：只有这三处不同。 */
+  const at60 = () => ({
+    [AFFLUENT]: original[AFFLUENT]!.replace('value: 500000', 'value: 600000').replace('version: 1', 'version: 2'), [BANK]: original[BANK]!.replace('平均不低于 50 万元。', '平均不低于 60 万元。'),
+  });
+
+  test('会写的只有数、版本和说明里的说法', async () => {
+    const { refused, files, problems, token } = await check(AFFLUENT, { gate: 600_000 });
+    expect([refused, problems, token]).toEqual([null, [], expect.stringMatching(/./)]);
+    expect(files.map((f) => [f.file, f.hunks.flatMap((h) => h.added)])).toEqual([
+      [AFFLUENT, ['version: 2', expect.stringMatching(/average_assets.*value: 600000\}$/)]], [BANK, [expect.stringContaining('平均不低于 60 万元。')]],
+    ]);
+    expect(workingFiles(root)).toEqual(original);
+  });
+
+  test('数不对、没有变、没有门槛的，说得出为什么', async () => {
+    for (const [gate, why] of [[0, '大于 0'], [-500_000, '大于 0'], [500_000, '一样']] as const) {
+      expect((await check(AFFLUENT, { gate })).refused, String(gate)).toContain(why);
+      expect((await save<Refused>(AFFLUENT, { gate })), String(gate)).toEqual({ status: 400, body: { error: expect.stringContaining(why) } });
+    }
+    expect((await check(PAYROLL, { gate: 3 })).refused).toContain('不是挪一个数');
+    for (const target of [AVERAGE, 'riskLevel']) expect((await request(`${at(target)}/check`, { definition: { gate: 3 } })).status, target).toBe(400);
+    expect((await request(`${at(AFFLUENT)}/check`, { definition: { gate: null } })).status).toBe(400);
+  });
+
+  test('说明里没有说到、或者说到不止一次的，不动说明', async () => {
+    for (const comment of ['资产多的客户。', '平均不低于 50 万元，差一点到 50 万元的不算。', '平均不低于 150 万元。']) {
+      meddle(BANK, '近 3 个整月的月日均资产，平均不低于 50 万元。', comment);
+      expect((await check(AFFLUENT, { gate: 600_000 })).files.map((f) => f.file), comment).toEqual([AFFLUENT]);
+    }
+  });
+
+  test('点了就写，别的字符一个不变；等着写的别的改动还等着', async () => {
+    await fill('Holding', { label: '持有的产品' });
+    await save(AFFLUENT, { gate: 700_000 }); // 同一个客群存着待写的，以这一次为准
+    const { token } = await check(AFFLUENT, { gate: 600_000 });
+    expect(await writeNow(AFFLUENT, { gate: 600_000 }, token)).toEqual({ status: 200, body: { files: expect.arrayContaining([AFFLUENT, BANK]) } });
+    expect(workingFiles(root)).toEqual({ ...original, ...at60() });
+    expect(await rows()).toEqual([{ target: 'Holding', written: false }, { target: AFFLUENT, written: true }]);
+    expect((await pending()).map((c) => [c.target, c.stale])).toEqual([['Holding', false]]);
+    // 再挪回去，和发布里的一样，版本号也回去
+    const back = await check(AFFLUENT, { gate: 500_000 });
+    expect((await writeNow(AFFLUENT, { gate: 500_000 }, back.token)).status).toBe(200);
+    expect(workingFiles(root)).toEqual(original);
+  });
+
+  test('看过以后文件变了、换了一个数，对不上，不写', async () => {
+    const { token } = await check(AFFLUENT, { gate: 600_000 });
+    expect((await writeNow(AFFLUENT, { gate: 610_000 }, token)).status).toBe(409);
+    expect((await writeNow(AFFLUENT, { gate: 600_000 }, '')).status).toBe(409);
+    meddle(SHAPES, 'sh:maxInclusive 5', 'sh:maxInclusive 6');
+    const changed = workingFiles(root);
+    expect(await writeNow<Refused>(AFFLUENT, { gate: 600_000 }, token)).toEqual({ status: 409, body: { error: expect.stringContaining('重新看一遍') } });
+    expect([workingFiles(root), await rows()]).toEqual([changed, []]);
+    const same = await check(AFFLUENT, { gate: 500_000 });
+    expect(await writeNow<Refused>(AFFLUENT, { gate: 500_000 }, same.token)).toEqual({ status: 400, body: { error: '和文件里的一样' } });
+  });
+
+  test('核对出问题的，文件一个字都不动，存着待写的也还是原来的', async () => {
+    const heading = '# ---------- 类：活动和策略 ----------';
+    meddle(BANK, heading, `# campaign_docs/platinum_upgrade.md：“升级后送一头牛。”\n${heading}`);
+    const changed = workingFiles(root);
+    await save(AFFLUENT, { gate: 700_000 });
+    const { refused, token } = await check(AFFLUENT, { gate: 600_000 });
+    expect(refused).toBeNull();
+    expect(await writeNow<Refused>(AFFLUENT, { gate: 600_000 }, token)).toEqual({ status: 409, body: { error: expect.stringContaining('找不到这一句') } });
+    expect([workingFiles(root), await rows()]).toEqual([changed, [{ target: AFFLUENT, written: false }]]);
+    expect(((await open(AFFLUENT)).definition as { text: string }).text).toContain('value: 700000');
+  });
+
+  test('带上的那一句只许变说明，多变一处就报错', async () => {
+    const sentence = original[BANK]!.slice(original[BANK]!.indexOf(':AffluentCustomer a owl:Class')).split(' .\n')[0]! + ' .';
+    const pieces = (now: string) => JSON.stringify([{ file: AFFLUENT, name: null, was: original[AFFLUENT], now: at60()[AFFLUENT] }, { file: BANK, name: 'AffluentCustomer', was: sentence, now }]);
+    const comment = sentence.replace('50 万元', '60 万元');
+    for (const [now, problems] of [[comment, []], [comment.replace('"财富客户"', '"富裕客户"'), ['类 财富客户（AffluentCustomer）读不出来', '多出了类 富裕客户（AffluentCustomer）']]] as const) {
+      await db.query('DELETE FROM app.change');
+      await db.query('INSERT INTO app.change (target, pieces, changed_by) VALUES ($1, $2, $3)', [AFFLUENT, pieces(now), LIN]);
+      const found = await plan();
+      expect([found.skipped, found.problems]).toEqual([[], problems]);
+    }
+  });
+
+  test('改原文、填表的也能看过就写', async () => {
+    const fields = { ...await fieldsOf('Holding'), label: '持有的产品' };
+    const text = original[PAYROLL]!.replace('value: 60', 'value: 90');
+    for (const [target, definition, file] of [['Holding', { fields }, BANK], [PAYROLL, { text }, PAYROLL]] as [string, NewDefinition, string][]) {
+      expect((await writeNow(target, definition, (await check(target, definition)).token)).body, target).toEqual({ files: [file] });
+    }
+    expect(workingFiles(root)[BANK]).toMatch(/^:Holding .*"持有的产品"@zh/m);
+    expect(workingFiles(root)[PAYROLL]).toBe(text.replace('version: 1', 'version: 2'));
+  });
+
+  test('存着和别的一起写也行；和改这个客群说法的是同一句，后存的那一条要重新改', async () => {
+    await save(AFFLUENT, { gate: 600_000 });
+    await fill('Holding', { label: '持有的产品' });
+    await fill('AffluentCustomer', { label: '富裕客户' });
+    const { changes, skipped, problems, token } = await plan();
+    expect([changes, skipped, problems]).toEqual([[AFFLUENT, 'Holding'], ['财富客户'], []]);
+    expect((await write(token)).status).toBe(200);
+    expect(workingFiles(root)[AFFLUENT]).toBe(at60()[AFFLUENT]);
+    expect(workingFiles(root)[BANK]).toContain('平均不低于 60 万元。');
+    expect((await pending()).map((c) => [c.target, c.stale])).toEqual([['AffluentCustomer', true]]);
+  });
+
+  test('页头上数没有处置的候选，处置过的、重抽以后没有了的不算', async () => {
+    const extraction = async () => (await platform(pool, stack).todo()).extraction;
+    const synonym = (label: string): DocumentRecord => ({ source: 'documents', id: `documents:synonym:${label}:holding`, kind: 'synonym', label, name: null, type: null, of: ['holding'], definition: null, places: [] });
+    expect(await extraction()).toBe(0);
+    await saveCandidates(db, ['持仓', '仓位', '份额'].map((label) => ({ record: synonym(label), isKnown: false })));
+    expect(await extraction()).toBe(3);
+    await request(`/extraction/candidates/${encodeURIComponent(synonym('持仓').id)}/disposal`, { operator_id: LIN, disposal: { status: 'merged', into: 'Holding' } });
+    expect(await extraction()).toBe(2);
+    await saveCandidates(db, [{ record: synonym('仓位'), isKnown: false }]);
+    expect(await extraction()).toBe((await request<Extracted>('/extraction')).body.candidates.filter((c) => c.ruling.status === 'pending').length);
+    expect(await extraction()).toBe(1);
   });
 });
 
@@ -230,4 +351,6 @@ test('在容器里看得到，存不了', async () => {
   const inside = appOn(stackOn('-changes-test', PORTS, stack.releases, { fuseki: 'http://127.0.0.1:1', ontop: undefined }));
   expect((await request<Editable>(at('Holding'), undefined, inside)).body.read_only).toContain('容器');
   expect((await request(at('Holding'), { operator_id: LIN, definition: null }, inside)).status).toBe(409);
+  const { token } = await check(AFFLUENT, { gate: 600_000 });
+  expect(await request(`${at(AFFLUENT)}/write`, { operator_id: LIN, definition: { gate: 600_000 }, token }, inside)).toEqual({ status: 409, body: { error: expect.stringContaining('容器') } });
 });

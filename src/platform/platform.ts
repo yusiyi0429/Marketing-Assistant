@@ -1,16 +1,24 @@
 // 本体平台的页面要的全部数据，接在一个库和一套进程上。只读，见实施计划第 12.5 节。
-import type { Pool } from 'pg';
-import type { Ontology, OntologyClass, Operator, Spread, Trial } from '../api.ts';
+import type { Client, Pool } from 'pg';
+import type { Ontology, OntologyClass, Operator, Spread, Sweep, Todo, Trial } from '../api.ts';
 import { onRelease, type OnRelease } from '../engine/evaluate.ts';
 import { devStack } from '../engine/processes.ts';
-import { releasedFiles } from '../engine/release.ts';
+import { releasedFiles, type ActiveRun } from '../engine/release.ts';
+import { undecided } from '../extract/store.ts';
+import { stockedClasses } from '../quality/products.ts';
+import { inParallel } from '../parallel.ts';
 import { Rejected } from '../rejected.ts';
+import { relationIn } from '../rules/generate.ts';
 import type { FunctionRule } from '../rules/schema.ts';
 import type { Tallied } from '../rules/tree.ts';
+import type { Semantics } from '../semantic/semantics.ts';
 import type { PropertyTerm } from '../semantic/vocabulary.ts';
 import { select, shorten } from '../sparql.ts';
 import { definitionsOf, type Definitions } from './definitions.ts';
+import { gateOf } from './gate.ts';
+import { summaries } from './releases.ts';
 import { derivedSpread, functionSpread, type Use } from './spread.ts';
+import { sweepOf } from './sweep.ts';
 import { tryDerived, tryFunction, trySegment } from './trial.ts';
 
 type Params = Record<string, unknown>;
@@ -30,6 +38,30 @@ async function countsOf({ run, semantics }: OnRelease): Promise<Map<string, numb
     ...products!.map((r) => [shorten(r.k!), Number(r.n)] as const),
     ...inData.map((c, i) => [c.name, Number(counts[i]![0]!.n)] as const), // 产品这一类自己有表，数的是产品，盖掉上一行里的
   ]);
+}
+
+/** 每个活动能联系几位。一个活动一条：合成一条分组的，Ontop 要先把 20 个活动的名单拼在一起，慢几倍。不一起全发，不然占满 Ontop 的连接，客户经理那边要等。 */
+async function contactableIn({ campaigns, endpoint }: ActiveRun): Promise<Map<string, number>> {
+  const relation = relationIn(campaigns, 'contactableFor');
+  return new Map(await inParallel(campaigns, async ({ campaign }) =>
+    [campaign, Number((await select(endpoint, `SELECT (COUNT(DISTINCT ?c) AS ?n) WHERE { ?c :${relation} :${campaign} }`))[0]!.n)] as const));
+}
+
+/** 接了数据的类：自己有表，有规则，写在 campaigns.ttl 里，或者是数据里有的产品类。 */
+async function connectedIn(client: Client, semantics: Semantics): Promise<Set<string>> {
+  const stocked = await stockedClasses(client, semantics);
+  return new Set([...semantics.vocabulary.classes.values()].filter(({ name, ancestors, definedIn }) =>
+    stocked.has(name) || definedIn !== null || semantics.bindings.some((b) => b.class === name) || ['Campaign', 'Policy'].some((root) => ancestors.includes(root))).map((c) => c.name));
+}
+
+/** 没接数据的产品类，照名称看漏了几笔持有：产品的名称以它开头，归在它的上级里。 */
+async function missedIn(client: Client, { vocabulary: { classes } }: Semantics, connected: Set<string>): Promise<Map<string, number>> {
+  const { rows } = await client.query<{ name: string; held: number }>('SELECT product_name AS name, count(*)::int AS held FROM holding JOIN product USING (product_id) GROUP BY 1');
+  return new Map([...classes.values()].filter((c) => !connected.has(c.name) && c.ancestors.some((a) => connected.has(a) && classes.get(a)!.ancestors.includes('Product'))).flatMap((c) => {
+    const start = c.label.replace(/(类理财)?产品$/, '');
+    const found = rows.filter((r) => start !== '' && r.name.startsWith(start));
+    return found.length === 0 ? [] : [[c.name, found.reduce((sum, r) => sum + r.held, 0)] as const];
+  }));
 }
 
 /** 函数的参数都要填，填在定义写的范围里。 */
@@ -70,12 +102,39 @@ export function platform(pool: Pool, stack = devStack) {
     operators: async (): Promise<Operator[]> => (await pool.query<Operator>('SELECT operator_id AS id, name FROM app.operator ORDER BY operator_id')).rows,
 
     ontology: (): Promise<Ontology> => onDefinitions(async (context) => {
-      const counts = await countsOf(context);
-      const { view } = context.known;
+      const { client, run, semantics, known: { view } } = context;
+      const counts = await countsOf(context); // 一组一组查，Ontop 的连接不够两组同时用
+      const contactable = await contactableIn(run);
+      const connected = await connectedIn(client, semantics);
+      const missed = await missedIn(client, semantics, connected);
+      const isUnconnected = (name: string) => semantics.vocabulary.classes.has(name) && !connected.has(name);
       return {
-        release: context.run.releaseId, as_of: context.run.asOf, ...view,
-        classes: view.classes.map((c): OntologyClass => ({ ...c, count: counts.get(c.name) ?? 0 })),
+        release: run.releaseId, as_of: run.asOf, ...view,
+        classes: view.classes.map((c): OntologyClass => ({ ...c, count: counts.get(c.name) ?? 0, connected: connected.has(c.name), missed: missed.get(c.name) ?? null })),
+        campaigns: view.campaigns.map((c) => ({ ...c, contactable: contactable.get(c.name)! })),
+        tables: view.tables.map((t) => ({ ...t, classes: t.classes.filter((name) => connected.has(name)) })),
+        flow: view.flow.filter((f) => !isUnconnected(f.from)),
       };
+    }),
+
+    /** 页头上的数。每一页都要取，所以不编译，也不等正在切换的发布。 */
+    async todo(): Promise<Todo> {
+      const client = await pool.connect();
+      try {
+        const all = await summaries(client);
+        const running = all.find((r) => r.state === 'running')?.id ?? 0;
+        return { extraction: await undecided(client), releases: all.filter((r) => r.state === 'in_review' || (r.state === 'ready' && r.id > running)).length };
+      } finally {
+        client.release();
+      }
+    },
+
+    sweep: (name: string): Promise<Sweep> => onDefinitions(async ({ run, semantics, known: { compiled } }) => {
+      const found = compiled.segments.find((s) => s.segment.name === name);
+      if (!found) throw new Rejected(404, `没有 ${name} 这个客群`);
+      const gate = gateOf(found.definition, semantics.vocabulary.enumValues);
+      if (!gate) throw new Rejected(404, `${found.segment.label}不是挪一个数就能改的`);
+      return sweepOf(run, compiled, found, gate);
     }),
 
     functionSpread: (name: string, params: Params): Promise<Spread> => onDefinitions(async (context) => {

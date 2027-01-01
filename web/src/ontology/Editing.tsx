@@ -59,7 +59,7 @@ function Form({ opened, path, operator, onSaved }: { opened: Editable; path: str
       )}
       <fieldset disabled={readOnly !== null} className="min-w-0">
         {'fields' in draft ? <Fields fields={draft.fields} parents={parents} onChange={(fields) => setDraft({ fields })} />
-          : <Source text={draft.text} marked={new Map((isCurrent ? own : []).map((p) => [p.line, p.message]))} onChange={(text) => setDraft({ text })} />}
+          : 'text' in draft && <Source text={draft.text} marked={new Map((isCurrent ? own : []).map((p) => [p.line, p.message]))} onChange={(text) => setDraft({ text })} />}
       </fieldset>
       {own.length > 0 && <div className={waiting}><Failed>{own.map((p) => `${p.line === null ? '' : `第 ${p.line} 行  `}${p.message}`).join('\n')}</Failed></div>}
       {isTouched && own.length === 0 && answer !== null && answer.refused !== null && <p role="status" className={`mt-5 text-sm ${waiting}`}>{answer.refused}</p>}
@@ -78,7 +78,7 @@ function useChecked(path: string, draft: NewDefinition) {
   useEffect(() => {
     let over = false;
     const got = (answer: CheckedDefinition) => { if (!over) setChecked({ of: draft, answer }); };
-    const asked = setTimeout(() => void post<CheckedDefinition>(`${path}/check`, { definition: draft }).then(got, (e: Error) => got({ refused: e.message, files: [], problems: [] })), checked === null ? 0 : 350);
+    const asked = setTimeout(() => void post<CheckedDefinition>(`${path}/check`, { definition: draft }).then(got, (e: Error) => got({ refused: e.message, files: [], problems: [], token: '' })), checked === null ? 0 : 350);
     return () => { over = true; clearTimeout(asked); };
   }, [path, draft]);
   return checked;
