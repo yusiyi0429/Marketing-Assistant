@@ -139,7 +139,7 @@ describe('起草回归', () => {
   test('每份都考得出来：答案原样交上去全对，藏着的那条没有写、没有报的，都看得出来', async () => {
     const [base, run] = [await loadBase(db, stack), await activeRun(db, stack)];
     const { exams, skipped } = await loadExams(base, run, []); // 漏掉那一条要是圈出的人也一样，这里就会报错
-    expect([exams.length, skipped]).toEqual([26, []]);
+    expect([exams.length, skipped]).toEqual([27, []]);
 
     const directory = join(stack.releases, 'draft-eval');
     const submit = async (name: string, output: string, answer: Draft): Promise<Drafted> => {
@@ -157,7 +157,7 @@ describe('起草回归', () => {
     expect((await judgeDrafts(meta, right, [], run)).result.cases.filter((c) => !allPassed(c))).toEqual([]);
     const { scores, report } = await judgeDrafts(meta, [...right, ...wrong], [], run);
     expect(scores.slice(right.length).map((s) => [s.output, s.passed, s.hidden!.outcome])).toEqual(hiddenDocs().map((d) => [`${d.name}-2`, true, '悄悄漏了']));
-    expect(report).toContain('| 藏着的要求没有漏 | 6/12 | 50% |');
+    expect(report).toContain('| 藏着的要求没有漏 | 7/14 | 50% |');
     expect(report).toContain('| fund_lecture | 1/2 | 写对了、悄悄漏了 |');
     expect(report).toContain('| tax_lecture | 1/2 | 报了缺词、悄悄漏了 |');
   });

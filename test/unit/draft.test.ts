@@ -12,7 +12,7 @@ import { scripted } from '../../src/llm/scripted.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
-import { readSemantics, readTree, stockedIn } from '../fixtures.ts';
+import { pensionDraft, readSemantics, readTree, stockedIn } from '../fixtures.ts';
 
 const semantics = readSemantics();
 const sources = readTree('rules', 'functions');
@@ -27,7 +27,7 @@ const PENSION = docOf('pension_week');
 const NEW_DOC = { ...PENSION, path: 'campaign_docs/pension_day.md' };
 /** 改过一处的养老理财体验周草稿。 */
 function changed(change: (draft: Draft) => void): string {
-  const draft = exampleOf('pension_week');
+  const draft = pensionDraft();
   change(draft);
   return JSON.stringify(draft);
 }
@@ -39,11 +39,21 @@ describe('提示词', () => {
   test('整份提示词和存着的一样：本体里加的东西没有混进来。确实要改的，用 vitest -u 更新，再重跑起草回归', () => expect(prompt).toMatchFileSnapshot('../fixtures/draft-prompt.md'));
 
   test.each(EXAMPLES)('示例 %s 的输出就是已经发布的口径和活动事实', (name) => {
-    const { problems, checked } = checkDraft(JSON.stringify(exampleOf(name)), docOf(name), base);
-    expect(problems).toEqual([]);
+    // 养老理财体验周的示例把两条合成了一个客群，拆开的那份和发布的逐字相同，客群的定义又正好是这两条
+    const draft = name === 'pension_week' ? pensionDraft() : exampleOf(name);
     const { policies, ...facts } = semantics.campaigns.find((c) => c.definedIn === `rules/campaigns/${name}.yaml`)!;
-    expect(checked!.facts).toEqual(facts);
-    expect(checked!.files[`${name}.yaml`]).toBe(sources[facts.definedIn]!.replace('version: 1', 'version: 2'));
+    for (const output of [exampleOf(name), draft]) {
+      const { problems, checked } = checkDraft(JSON.stringify(output), docOf(name), base);
+      expect(problems).toEqual([]);
+      expect(checked!.facts).toEqual(facts);
+    }
+    expect(checkDraft(JSON.stringify(draft), docOf(name), base).checked!.files[`${name}.yaml`]).toBe(sources[facts.definedIn]!.replace('version: 1', 'version: 2'));
+  });
+
+  test('养老理财体验周的示例直接引用临近退休客户，定义和发布的那两条相同', () => {
+    expect(exampleOf('pension_week').rule!.when).toEqual({ all: [{ is_a: 'NearRetirementCustomer', quote: expect.any(String) }] });
+    const { all } = pensionDraft().rule!.when as { all: { quote?: string }[] };
+    expect(rules.segments.find((s) => s.rule.segment === 'NearRetirementCustomer')!.rule.when).toEqual({ all: all.map(({ quote: _, ...condition }) => condition) });
   });
 
   test('全部填好了；已经发布的口径用到的名字都在里面', () => {
@@ -64,11 +74,12 @@ describe('提示词', () => {
     expect(prompt).not.toContain('MoneyMarketFund');
   });
 
-  test('除了两个示例，别的活动的答案不在里面', () => {
+  test('除了两个示例，别的活动只列名字，答案不在里面', () => {
     const others = semantics.campaigns.filter((c) => !EXAMPLES.some((name) => c.definedIn.endsWith(`/${name}.yaml`)));
     expect(others).toHaveLength(18);
     for (const c of others) {
-      expect(prompt).not.toContain(c.name);
+      expect(prompt.split(c.name)).toHaveLength(2);
+      expect(prompt).toContain(`\n- ${c.name} ${c.label}\n`);
       expect(prompt).not.toContain(c.benefit);
     }
   });

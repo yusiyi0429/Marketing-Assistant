@@ -36,14 +36,15 @@ const item = (term: Term, ...details: (string | null)[]) => {
   return `- ${named(term)}${said.length === 0 ? '' : `：${said.join('。')}`}`;
 };
 
-function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, rules: RuleSet, stocked: Set<string>): string {
+function describeVocabulary({ vocabulary, constraints, bindings, campaigns }: Semantics, rules: RuleSet, stocked: Set<string>): string {
   const { classes, properties, enumValues } = vocabulary;
   const bound = boundNames(bindings);
 
   const describe = (p: PropertyTerm): string => {
     if (p.kind === 'object') {
       const target = classes.get(p.range!)!;
-      return item(p, p.inverseOf === null ? `用 is_a 限定是哪种${target.label}` : `关联，指向 ${named(target)}`);
+      const exactly = p.range === 'Campaign' ? '，或者用 = 指定哪一个' : '';
+      return item(p, p.inverseOf === null ? `用 is_a 限定是哪种${target.label}${exactly}` : `关联，指向 ${named(target)}`);
     }
     const codes = constraints.find((k) => k.class === p.domain && k.property === p.name)?.oneOf;
     if (codes) return item(p, `取值是 ${codes.map((code) => { const e = enumValues.find((v) => v.property === p.name && v.code === code)!; return named({ ...e, name: code }); }).join('、')}`);
@@ -59,6 +60,8 @@ function describeVocabulary({ vocabulary, constraints, bindings }: Semantics, ru
     `### 产品类\n\n${tree(vocabulary, 'Product', (name) => stocked.has(name))}`,
     `### 具名客群\n\n${rules.segments.map((f) => item(classes.get(f.rule.segment)!, `定义是 ${JSON.stringify(f.rule.when)}`)).join('\n')}`,
     `### 活动类\n\n${tree(vocabulary, 'Campaign')}`,
+    // 只给名字：口径里可以指定别的活动。属于哪一类、口径怎么写不说，不然起草回归就泄了题
+    `### 已有的活动\n\n${campaigns.map((c) => `- ${c.name} ${c.label}`).join('\n')}`,
   ].join('\n\n');
 }
 
