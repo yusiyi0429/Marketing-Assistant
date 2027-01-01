@@ -98,6 +98,20 @@ describe('检查', () => {
     expect(checked).toBe(null);
   });
 
+  test('发布里的客群、策略指定了别的活动，草稿自己也指定了，都查得到；别的活动缺不缺口径文件不归草稿管', () => {
+    const answered = (campaign: string) => `exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: ${campaign}}]}}`;
+    const written = Object.fromEntries(Object.entries(sources).map(([file, text]) => [file, /segments\/payroll|policies\/wealth_suitability/.test(file) ? text.replace(/^ {4}- /m, (dash) => `${dash}{${answered('LargeCertificate')}}\n${dash}`) : text]));
+    const naming = { ...base, rules: parseRules(written) };
+    expect(checkDraft(GOOD, PENSION, naming).problems).toEqual([]);
+
+    const asks = (campaign: string) => changed((d) => {
+      (d.rule!.when as { all: object[] }).all.push({ exists: { link: 'hasAnswer', where: { all: [{ path: 'answerAbout', op: '=', value: campaign }] } }, quote: '年满 55 周岁' });
+    });
+    expect(checkDraft(asks('LargeCertificate'), PENSION, base).checked!.manifest.conditions[2]!.text).toBe('有对大额存单专享的最近答复');
+    expect(checkDraft(asks('PensionWeek'), PENSION, base).checked!.manifest.conditions[2]!.text).toBe('有对养老理财体验周的最近答复');
+    expect(checkDraft(asks('PensionMonth'), PENSION, base).problems).toEqual(['rule.when.all[2].exists.where.all[0].value  本体里没有活动 PensionMonth']);
+  });
+
   test('活动类写错时，口径里的问题也一次报全', () => {
     const { problems } = checkDraft(changed((d) => { d.campaign.class = 'NoSuch'; Object.assign((d.rule!.when as { all: object[] }).all[0]!, { path: 'agee' }); }), PENSION, base);
     expect(problems).toEqual([expect.stringMatching(/^campaign\.class  没有 NoSuch/), 'rule.when.all[0].path  本体里没有属性 agee']);

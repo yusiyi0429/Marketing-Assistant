@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate } from '../../src/rules/generate.ts';
 import { parseRules } from '../../src/rules/load.ts';
+import { MANAGER_IRI } from '../../src/rules/render.ts';
 import { readSemantics, readTree } from '../fixtures.ts';
 
 const semantics = readSemantics();
@@ -99,6 +100,24 @@ describe('养老理财体验周，也就是实施计划第 8.2 节的例子', ()
       "text": "属于临期定存客户（持有 0 至 30 天内到期的定期存款）",
     }
   `));
+});
+
+test('“不属于某客群”在独立查询和名单里展开时带一层去重，规则里只引用客群；直接写的 not_exists 不带', () => {
+  const rules = readTree('rules', 'functions');
+  const path = 'rules/campaigns/wealth_checkup.yaml';
+  const quoted = (condition: string) => `    - {${condition}, quote: "-"}\n`;
+  const when = /when:\n  all:\n/;
+  const changed = rules[path]!.replace(when, (head) => `${head}${quoted('is_not_a: PayrollCustomer')}${quoted('not_exists: {link: hasTransaction, where: {all: [{path: daysSinceTxn, op: "<", value: 180}]}}')}`);
+  const { files } = generate(compileRules(parseRules({ ...rules, [path]: changed }), semantics), semantics.vocabulary.enumValues, '2026-12-28');
+  const [negated, plain] = [/FILTER NOT EXISTS \{ SELECT DISTINCT \?c WHERE \{ (.*?)\?transaction1 :transactionOf \?c \. \?transaction1 :kind /, /FILTER NOT EXISTS \{ \?transaction\d :transactionOf \?c \. \?transaction\d :txnDate /];
+  for (const [name, among] of [['match', ''], ['suitable', ''], ['list', `?c :managedBy ${MANAGER_IRI} . `]] as const) {
+    const query = files[`WealthCheckup.${name}.rq`]!;
+    expect(negated.exec(query)?.[1], name).toBe(among);
+    expect(query, name).toMatch(plain);
+  }
+  const rule = files['rules.toml']!.split("'''").find((r) => r.includes(':suitableFor :WealthCheckup . }'))!;
+  expect(rule).toContain('FILTER NOT EXISTS { ?c a :PayrollCustomer }');
+  expect(rule).not.toContain('SELECT DISTINCT');
 });
 
 test('名称里有换行，规则文件的注释还是一行', () => {

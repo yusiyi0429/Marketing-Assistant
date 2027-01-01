@@ -24,11 +24,11 @@ const isColumn = (property: PropertyTerm, cls: ClassTerm) => `${property.name}_i
 const within = (node: Node): Node[] => (node.kind === 'all' || node.kind === 'any' ? node.items : node.kind === 'exists' ? [node.where] : []);
 /** 条件里用到的属性，照先后。 */
 const propertiesIn = (node: Node): PropertyTerm[] =>
-  node.kind === 'compare' || node.kind === 'class' ? [node.property] : within(node).flatMap(propertiesIn);
+  node.kind === 'compare' || node.kind === 'class' || node.kind === 'about' ? [node.property] : within(node).flatMap(propertiesIn);
 const classesIn = (node: Node): { property: PropertyTerm; class: ClassTerm }[] => (node.kind === 'class' ? [node] : within(node).flatMap(classesIn));
 /** 每一列从记录出发怎么走。记录指向别的对象的关联都只有一个值，所以一条记录还是一行。 */
 const pathsIn = (node: Node, from = ''): [column: string, path: string][] => {
-  if (node.kind === 'compare' || node.kind === 'class') return [[baseOf(node.property), `${from}:${baseOf(node.property)}`]];
+  if (node.kind === 'compare' || node.kind === 'class' || node.kind === 'about') return [[baseOf(node.property), `${from}:${baseOf(node.property)}`]];
   if (node.kind !== 'exists') return within(node).flatMap((n) => pathsIn(n, from));
   const path = `${from}:${node.link.name}`;
   return [[node.link.name, path], ...pathsIn(node.where, `${path}/`)];
@@ -41,6 +41,7 @@ function meets(node: Node, row: Row, asOf: string): boolean {
   if (node.kind === 'exists') return (row[node.link.name] !== undefined && meets(node.where, row, asOf)) !== node.negated;
   const leaf = { label: '', unit: null, by: null };
   if (node.kind === 'class') return judge({ ...leaf, column: isColumn(node.property, node.class), test: { op: '=', value: true }, missing: 'fail' }, row) === 'met';
+  if (node.kind === 'about') return shorten(row[node.property.name] ?? '') === node.campaign;
   if (node.kind === 'compare') return judge({ ...leaf, column: baseOf(node.property), test: fold(node.property.derived, node.op, node.value, asOf), missing: node.missing }, row) === 'met';
   throw new Error(`记录身上不该有 ${node.kind}`);
 }
@@ -77,6 +78,8 @@ async function recordsOf({ run, customerId, vocabulary }: Subject, { link, where
     for (const { o, k } of await select(run.endpoint, `SELECT ?o ?k WHERE { ?o a :${range} ; a ?k }`)) kinds.set(o!, [...kinds.get(o!) ?? [], shorten(k!)]);
   }
   const kindOf = (row: Row, property: PropertyTerm) => kinds.get(row[property.name] ?? '') ?? [];
+  /** 说的是哪个活动。这个发布里已经没有的，只说得出英文名。 */
+  const campaignOf = (raw = '') => run.campaigns.find((c) => c.campaign === shorten(raw))?.label ?? shorten(raw);
   /** 最具体的那一类叫什么。 */
   const mostSpecific = (names: string[]) => names.map((n) => vocabulary.classes.get(n)!).toSorted((a, b) => b.ancestors.length - a.ancestors.length)[0]?.label ?? '不知道是哪一类';
 
@@ -88,7 +91,7 @@ async function recordsOf({ run, customerId, vocabulary }: Subject, { link, where
     const row: Row = { ...raw, ...Object.fromEntries(classes.map((c) => [isColumn(c.property, c.class), String(kindOf(raw, c.property).includes(c.class.name))])) };
     const cells = new Map<string, boolean>(); // 同一个属性判断几次的，写一格，有一次不满足就是不满足
     const add = (properties: PropertyTerm[], met: boolean) => {
-      const text = properties.map((p) => (p.kind === 'object' ? mostSpecific(kindOf(raw, p)) : said(p, raw[baseOf(p)], run.asOf, vocabulary))).join('，');
+      const text = properties.map((p) => (p.range === 'Campaign' ? campaignOf(raw[p.name]) : p.kind === 'object' ? mostSpecific(kindOf(raw, p)) : said(p, raw[baseOf(p)], run.asOf, vocabulary))).join('，');
       cells.set(text, (cells.get(text) ?? true) && met);
     };
     for (const { properties, node } of conditions) add(properties, meets(node, row, run.asOf));

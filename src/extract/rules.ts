@@ -171,6 +171,7 @@ function wordsIn(c: Condition): string[] {
   if ('all' in c) return c.all.flatMap(wordsIn);
   if ('any' in c) return ['any', ...c.any.flatMap(wordsIn)];
   if ('is_a' in c) return [c.is_a];
+  if ('is_not_a' in c) return ['not', c.is_not_a];
   if ('exists' in c) return [c.exists.link, ...wordsIn(c.exists.where as Condition)];
   if ('not_exists' in c) return ['no', c.not_exists.link, ...wordsIn(c.not_exists.where as Condition)];
   if ('path' in c) return [c.path, ...comparisonWords(c.op, c.value)];

@@ -208,6 +208,42 @@ describe('用在哪里', () => {
   });
 });
 
+describe('不属于某客群、指定了另一个活动的', () => {
+  const answered = '{exists: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: PensionWeek}]}}}';
+  /** 在最前面加一条。 */
+  const adding = (file: string, line: string) => ({ [file]: files[file]!.replace(/^ {4}- /m, (dash) => `${dash}${line}\n${dash}`) });
+  const { view: seen } = defined({
+    ...files, ...adding('rules/segments/affluent.yaml', '{is_not_a: PayrollCustomer}'), ...adding('rules/segments/payroll.yaml', answered), ...adding('rules/policies/card_campaign.yaml', answered),
+    ...adding('rules/campaigns/wealth_checkup.yaml', answered.replace(/}$/, ', quote: "-"}')), ...adding('rules/campaigns/pension_week.yaml', answered.replace(/}$/, ', quote: "-"}')),
+    'functions/pension_answers.yaml': 'function: pension_answers\nlabel: 体验周答复过几次\ndescription: 一次\non: Customer\ncompute:\n  count: {link: hasAnswer, where: {all: [{path: answerAbout, op: "=", value: PensionWeek}]}}\n',
+  });
+  const termIn = <T extends { name: string }>(terms: T[], name: string) => terms.find((t) => t.name === name)!;
+
+  test('用在哪里都算上，隔着客群的也算。正在判断的那个活动不算', () => {
+    expect(termIn(seen.classes, 'PayrollCustomer').usage.segments).toEqual(['AffluentCustomer']);
+    // 财富客户不属于代发客户，代发客户要答复过体验周：用到这两个客群的活动，都隔着它们用到了体验周
+    const throughSegments = termIn(seen.classes, 'PayrollCustomer').usage.campaigns;
+    expect(throughSegments).toEqual(expect.arrayContaining(['AffluentWealthInvite', 'PlatinumUpgrade']));
+    expect(termIn(seen.campaigns, 'PensionWeek').usage).toEqual({
+      functions: ['pension_answers'], segments: ['PayrollCustomer', 'AffluentCustomer'], policies: ['CardContactPolicy'], campaigns: expect.arrayContaining(['PensionWeek', 'WealthCheckup', ...throughSegments]), actions: [],
+    });
+    expect(termIn(seen.campaigns, 'PensionWeek').usage.campaigns).toHaveLength(throughSegments.length + 2);
+    expect(termIn(seen.campaigns, 'LargeCertificate').usage).toEqual({ functions: [], segments: [], policies: [], campaigns: [], actions: [] });
+  });
+
+  test('影响图：不属于的客群连过去，指定的活动不连', () => {
+    expect(seen.flow.filter((f) => f.from === 'PayrollCustomer').map((f) => f.to)).toContain('AffluentCustomer');
+    expect(seen.flow.filter((f) => f.from === 'PensionWeek')).toEqual([]);
+  });
+
+  test('回读说得出是哪一个，正好是正在判断的那个也说名字', () => {
+    expect(termIn(seen.classes, 'AffluentCustomer').conditions[0]).toBe('不属于代发工资客户（有对养老理财体验周的最近答复，且近 60 天内有代发工资入账）');
+    expect(termIn(seen.campaigns, 'PensionWeek').conditions.filter((c) => c.text.includes('活动')).map((c) => c.text)).toEqual(['近 90 天内没有对这个活动的采纳或婉拒']);
+    expect(termIn(seen.campaigns, 'PensionWeek').conditions[0]!.text).toBe('有对养老理财体验周的最近答复');
+    expect(termIn(seen.policies, 'CardContactPolicy').conditions[0]).toBe('没有对养老理财体验周的最近答复');
+  });
+});
+
 describe('分布怎么分组', () => {
   const bins = (...edges: [from: number, count: number][]): Bin[] => edges.map(([from, count], i) => ({ from, to: edges[i + 1]?.[0] ?? null, count }));
 

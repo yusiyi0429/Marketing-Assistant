@@ -12,7 +12,7 @@ export type Op = (typeof OPS)[number];
 export const AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'] as const;
 export type Aggregate = (typeof AGGREGATES)[number];
 
-/** value 和 value_from 写一个，也只能写一个。value_from 写 campaign 是正在判断的那个活动，写 campaign.<属性> 是它的一项事实。 */
+/** value 和 value_from 写一个，也只能写一个。value_from 写 campaign 是正在判断的那个活动，写 campaign.<属性> 是它的一项事实。指向活动的属性，value 写活动的英文名。 */
 export type Comparison = { op: Op; value?: Scalar | Scalar[]; value_from?: string };
 export type Linked = { link: string; where: Group };
 type Measured = Linked & Comparison & { path: string };
@@ -22,6 +22,7 @@ export type Condition = { quote?: string } & (
   | (Comparison & { path: string })
   | { path: string; is_a: string }
   | { is_a: string }
+  | { is_not_a: string }
   | { exists: Linked }
   | { not_exists: Linked }
   | { count: Linked & Comparison }
@@ -56,6 +57,7 @@ export const condition: z.ZodType<Condition> = z.union([
   z.strictObject({ path: name, ...comparison, quote }).refine(hasOneValue, ONE_VALUE),
   z.strictObject({ path: name, is_a: name, quote }),
   z.strictObject({ is_a: name, quote }),
+  z.strictObject({ is_not_a: name, quote }),
   z.strictObject({ exists: linked, quote }),
   z.strictObject({ not_exists: linked, quote }),
   z.strictObject({ count: z.strictObject({ link: name, where: group, ...comparison }).refine(hasOneValue, ONE_VALUE), quote }),
@@ -119,7 +121,7 @@ export type FunctionRule = z.infer<typeof functionRule>;
 export type Path = (string | number)[];
 export type Finding = { path: Path; message: string };
 
-/** 条件有十二种写法，联合类型会把每种都报一遍。只留最像的那种：不认识的字段最少，其次问题最少。 */
+/** 条件有十三种写法，联合类型会把每种都报一遍。只留最像的那种：不认识的字段最少，其次问题最少。 */
 function closest(branches: z.core.$ZodIssue[][], base: Path): Finding[] {
   const strangers = (issues: z.core.$ZodIssue[]) =>
     issues.flatMap((i) => (i.code === 'unrecognized_keys' && i.path.length === 0 ? i.keys : [])).length;

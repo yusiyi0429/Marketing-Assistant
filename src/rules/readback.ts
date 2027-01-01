@@ -26,7 +26,7 @@ export function readback(node: Node, codes: EnumTerm[]): string {
     }
     case 'compare': return compare(node, codes);
     case 'class': return `${node.property.label}为${node.class.label}`;
-    case 'about': return '对这个活动';
+    case 'about': return `对${node.label ?? '这个活动'}`;
     case 'member': return `${node.negated ? '不' : ''}属于${node.segment.label}（${readback(node.definition, codes)}）`;
     case 'exists': return exists(node, codes);
     case 'aggregate': return aggregate(node, codes);

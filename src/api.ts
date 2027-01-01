@@ -373,6 +373,8 @@ export type OntologyCampaign = Named & {
   /** 现在能联系几位。还没有算好的是空的，再取一次 Contactable。 */
   contactable: number | null;
   conditions: { layer: Condition['layer']; text: string; source: string; /** 文档里的原句，策略的条件没有。 */ quote: string | null }[];
+  /** 谁的条件里指定了它，例如“采纳过这个活动”。 */
+  usage: Usage;
 };
 export type OntologyAction = Named & {
   /** 助手能不能提议。 */

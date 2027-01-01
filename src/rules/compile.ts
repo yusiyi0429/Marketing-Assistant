@@ -74,8 +74,9 @@ export const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
 /**
  * docs 是活动文档的路径到全文，给了才核对出处和引文。
  * 从已有的发布生成时不给：存发布的时候核对过了，发布里也不带活动文档。
+ * known 是口径里能指定的活动。只编译一部分活动的，要另外给全，不然指定了别的活动会当成没有。
  */
-export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record<string, string>): Compiled {
+export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record<string, string>, known: Campaign[] = semantics.campaigns): Compiled {
   const { classes, properties } = semantics.vocabulary;
   const bound = boundNames(semantics.bindings);
   const problems = new Map<string, Problem>();
@@ -182,25 +183,28 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
     return { kind: 'aggregate', fn, property, ...records, ...compared(c, range, allowed, path, scope) };
   }
 
-  function member(name: string, path: Path, scope: Scope): Node {
+  function member(name: string, negated: boolean, path: Path, scope: Scope): Node {
     const segment = classes.get(name);
     if (!segment) report(scope.file, path, `本体里没有类 ${name}`);
     else if (segment.definedIn === null) report(scope.file, path, `${name}（${segment.label}）不是具名客群。限定产品要写 {path: ofProduct, is_a: …}`);
     else if (scope.nested) report(scope.file, path, '客群只能用在客户这一层，不能放进 where');
-    else return { kind: 'member', negated: false, segment, definition: define(name, path, scope) };
+    else return { kind: 'member', negated, segment, definition: define(name, path, scope) };
     return broken;
   }
 
-  /** 指向活动的属性，只能和正在判断的那个活动比。 */
+  /** 指向活动的属性，和正在判断的那个活动比，或者和写明名字的活动比。 */
   function about(c: Comparison, property: PropertyTerm, path: Path, scope: Scope): Node {
     const fail = (key: string, message: string): Node => {
       report(scope.file, [...path, key], message);
       return broken;
     };
-    if (c.value_from !== 'campaign') return fail(c.value_from === undefined ? 'value' : 'value_from', `${property.name}（${property.label}）指向活动，只能和正在判断的那个活动比，写成 value_from: campaign`);
-    if (!scope.campaign) return fail('value_from', ONLY_IN_POLICY);
-    if (c.op !== '=') return fail('op', '和正在判断的活动比，只能用 =');
-    return { kind: 'about', property, campaign: scope.campaign.name };
+    const isThis = c.value_from === 'campaign';
+    if (!isThis && c.value_from !== undefined) return fail('value_from', `${property.name}（${property.label}）指向活动。和正在判断的那个活动比，写成 value_from: campaign；和指定的活动比，写成 value: <活动的英文名>`);
+    if (isThis && !scope.campaign) return fail('value_from', ONLY_IN_POLICY);
+    if (c.op !== '=') return fail('op', '和活动比，只能用 =');
+    if (isThis) return { kind: 'about', property, campaign: scope.campaign!.name, label: null };
+    const campaign = known.find((k) => k.name === c.value);
+    return campaign ? { kind: 'about', property, campaign: campaign.name, label: campaign.label } : fail('value', `本体里没有活动 ${c.value}`);
   }
 
   function condition(c: Condition, path: Path, scope: Scope): Node {
@@ -210,7 +214,8 @@ export function compileRules(rules: RuleSet, semantics: Semantics, docs?: Record
       const records = linked(negated ? c.not_exists : c.exists, [...path, negated ? 'not_exists' : 'exists'], scope);
       return records ? { kind: 'exists', negated, ...records } : broken;
     }
-    if ('is_a' in c && !('path' in c)) return member(c.is_a, [...path, 'is_a'], scope);
+    if ('is_a' in c && !('path' in c)) return member(c.is_a, false, [...path, 'is_a'], scope);
+    if ('is_not_a' in c) return member(c.is_not_a, true, [...path, 'is_not_a'], scope);
     if ('path' in c) {
       const property = findProperty(c.path, [...path, 'path'], scope);
       if (!property) return broken;
