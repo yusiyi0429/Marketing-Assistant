@@ -130,7 +130,7 @@ export type FitProduct = {
   campaigns: ProductCampaign[];
 };
 /** 没有列进来的一款。只写名字和原因，期限和起购金额不给。 */
-export type UnfitProduct = { name: string; class: string; reasons: { bar: Bar; /** 例如“4 级，超过客户的 3 级”。 */ text: string }[] };
+export type UnfitProduct = { name: string; class: string; reasons: { bar: Bar; /** 例如“4 级，超过客户的 3 级”。 */ text: string; /** 赶不上用钱的，哪天到期。不能卖给客户的不写。 */ ends_on?: string }[] };
 export type FoundProducts = {
   as_of: string;
   /** 照哪几样需要找的，日子是算好的。 */
@@ -193,6 +193,22 @@ export type DueAppointment = {
   campaign: { name: string; label: string } | null;
   /** 从哪种情况约的，就进哪个页面：outreach 主动联系，inquiry 客户来问。 */
   kind: 'outreach' | 'inquiry';
+  /** 周岁。 */
+  age: number;
+  /** 名下活期存款合计，单位是元。没有活期的是 0。 */
+  demand: number;
+  maturing: Maturing | null;
+};
+/** 没有约过、30 天内有钱到期的一位客户，现在能联系。 */
+export type DueSoon = {
+  customer_id: string;
+  /** 周岁。 */
+  age: number;
+  maturing: Maturing;
+  /** 先讲哪个活动：能联系的里面优先级最高的。开始谈话时带上它。 */
+  campaign: string;
+  /** 能为几个活动联系，名额用完的不算。 */
+  campaigns: number;
 };
 /** 一个正在做的活动，在一位客户经理手上是什么样。 */
 export type CampaignAtHand = {
@@ -210,17 +226,23 @@ export type Home = {
   as_of: string;
   /** 过得久的在前，同一天的按时间，没有约几点的在后。 */
   appointments: DueAppointment[];
+  /** 没有约过、钱快到期的。total 是一共几位，customers 只有排在最前面的几位。约好了的不在里面。 */
+  due_soon: { total: number; customers: DueSoon[] };
   /** 快截止的在前。名额用完的不在里面。contacted 是记过采纳、婉拒或约时间的客户，contactable 和名单是同一批人。 */
   campaigns: (CampaignAtHand & { contacted: number; contactable: number })[];
 };
+
+/** 30 天内到期的存款或理财，最近的那一笔。 */
+export type Maturing = { name: string; amount: number; due_in: number };
+/** 一个活动，客户经理打之前要知道的，和客户可能会问的。都出自活动文档、本体和产品目录，不经过模型。 */
+export type Guide = { before: string[]; questions: { ask: string; say: string }[] };
 
 /** 名单里的一位客户。 */
 export type Candidate = {
   customer_id: string;
   /** 照活动的排法算出来的数。活动没有写排法的，或者算不出来的，是空的。 */
   measure: number | null;
-  /** 30 天内到期的存款或理财，最近的那一笔。 */
-  maturing: { name: string; amount: number; due_in: number } | null;
+  maturing: Maturing | null;
   /** 近 30 天接通过几次电话。 */
   connected_calls: number;
   /** 今天打了几次没有接通。 */

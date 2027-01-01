@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { assistant } from '../../src/agents/assistant.ts';
-import type { CallList, Candidacy, Home, Recommendations, Reply } from '../../src/api.ts';
+import type { CallList, Candidacy, Guide, Home, Recommendations, Reply } from '../../src/api.ts';
 import { BUILD_DIR, DATA_NS } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
@@ -14,7 +14,7 @@ import { scripted } from '../../src/llm/scripted.ts';
 import { createApp } from '../../src/server/app.ts';
 import { select, shorten } from '../../src/sparql.ts';
 import { toolbox } from '../../src/tools/tools.ts';
-import { contactableSql } from '../oracle.ts';
+import { contactableSql, ORACLE } from '../oracle.ts';
 import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -79,11 +79,23 @@ const dueIn = `(SELECT min(h.maturity_date) - $1::date FROM holding h WHERE h.cu
 const demand = `(SELECT sum(h.amount) FROM holding h JOIN product p USING (product_id) WHERE h.customer_id = c.customer_id AND p.product_class = 'DemandDeposit')`;
 const average = `(SELECT avg(a.avg_aum) FROM asset_monthly a WHERE a.customer_id = c.customer_id AND a.month IN (DATE '2026-09-01', DATE '2026-10-01', DATE '2026-11-01'))`;
 const MEASURES: Record<string, string> = { LargeCertificate: demand, IdleCashToWealth: demand, AffluentWealthInvite: average };
+/** 30 天内到期的存款或理财，最近的那一笔。 */
+const nearest = `(SELECT p.product_name AS name, h.amount::float8 AS amount, h.maturity_date - $1::date AS due_in FROM holding h JOIN product p USING (product_id)
+  WHERE h.customer_id = c.customer_id AND h.maturity_date BETWEEN $1::date AND $1::date + 30 ORDER BY h.maturity_date, h.amount DESC, h.holding_id LIMIT 1)`;
+const ageNow = "date_part('year', age($1::date, c.birth_date))::int";
 const connected = `(SELECT count(*) FROM contact t WHERE t.customer_id = c.customer_id AND t.channel = 'phone' AND t.connected AND $1::date - t.contact_date BETWEEN 0 AND 29)`;
 
 describe('首页和名单，和手写 SQL 相同', () => {
   const QUOTAS: Record<string, number> = { AffluentWealthInvite: 600, LargeCertificate: 1_200, PlatinumUpgrade: 300 };
   const MANAGERS = ['1001', '1002', '1003', '1004'];
+  /** 照实施计划第 6.5 节的优先级，从高到低，一样高的按名字。 */
+  const BY_PRIORITY = ['PensionWeek', 'AffluentWealthInvite', 'WealthMaturityRenewal', 'TimeDepositRenewal', 'LargeCertificate', 'PensionAccountGift', 'IdleCashToWealth', 'PlatinumUpgrade',
+    'PayrollTimeDeposit', 'FirstCardOffer', 'NewCustomerDeposit', 'SeniorDepositCare', 'FundTopUp', 'WealthCheckup', 'FundAutoInvest', 'CardInstallment', 'FrequentSpenderCashback',
+    'CardReactivation', 'PayrollBenefits', 'DormantWakeup'];
+  /** 30 天内有到期的，今天没接通不到 2 次，按首页的先后。能不能联系另外看。 */
+  const maturing = async (manager: string) => (await db.query<{ id: string; age: number; name: string; amount: number; due_in: number }>(
+    `SELECT c.customer_id AS id, ${ageNow} AS age, m.* FROM customer c CROSS JOIN LATERAL ${nearest} m
+     WHERE c.manager_id = $2 AND ${missed} < 2 ORDER BY ${missed} > 0, due_in, c.customer_id`, [AS_OF, manager])).rows;
   /** 名单本来的样子，按先后。 */
   const expected = async (manager: string, campaign: string) => (await db.query<{ id: string; due: number | null; measure: number | null; missed: number; connected: number }>(
     `SELECT c.customer_id AS id, ${dueIn} AS due, (${MEASURES[campaign] ?? 'NULL'})::float8 AS measure, ${missed}::int AS missed, ${connected}::int AS connected
@@ -103,7 +115,7 @@ describe('首页和名单，和手写 SQL 相同', () => {
     const { rows: campaigns } = await db.query<{ campaign: string; quota: number; used: number }>(
       `SELECT campaign, count(*)::int AS used FROM (SELECT DISTINCT ON (customer_id, campaign) campaign, outcome FROM feedback WHERE outcome <> 'not_mentioned' ORDER BY customer_id, campaign, feedback_id DESC) f
        WHERE outcome = 'accepted' GROUP BY campaign`);
-    const seen = { rows: 0, missed: 0, due: 0, measured: 0 };
+    const seen = { rows: 0, missed: 0, due: 0, measured: 0, soon: 0 };
     for (const manager of MANAGERS) {
       const page = await home(manager);
       expect(page).toMatchObject({ release: releaseId, as_of: AS_OF, appointments: [] });
@@ -111,7 +123,7 @@ describe('首页和名单，和手写 SQL 相同', () => {
       expect(page.campaigns.map((c) => c.days_left)).toEqual(page.campaigns.map((c) => c.days_left).toSorted((a, b) => a - b)); // 快截止的在前
       const { rows: answered } = await db.query<{ campaign: string; n: number }>(
         `SELECT campaign, count(DISTINCT customer_id)::int AS n FROM feedback JOIN customer USING (customer_id) WHERE manager_id = $1 AND outcome <> 'not_mentioned' GROUP BY campaign`, [manager]);
-      const reach = new Map<string, number>();
+      const reach = new Map<string, string[]>();
       const pages: CallList[] = [];
       for (const { campaign, contacted, contactable, quota_left: left } of page.campaigns) {
         const [{ customers, ...about }, rows] = [await list(campaign, manager), await expected(manager, campaign)];
@@ -120,14 +132,20 @@ describe('首页和名单，和手写 SQL 相同', () => {
         for (const [i, r] of rows.entries()) if (r.measure === null) expect(customers[i]!.measure).toBeNull(); else expect(customers[i]!.measure).toBeCloseTo(r.measure, 2);
         expect([contactable, contacted]).toEqual([rows.length, answered.find((a) => a.campaign === campaign)?.n ?? 0]);
         expect([left, about.quota_left]).toEqual(Array(2).fill(campaign in QUOTAS ? QUOTAS[campaign]! - (campaigns.find((c) => c.campaign === campaign)?.used ?? 0) : null));
-        for (const { id } of rows) reach.set(id, (reach.get(id) ?? 0) + 1);
+        for (const { id } of rows) reach.set(id, [...reach.get(id) ?? [], campaign]);
         pages.push({ customers, ...about });
         seen.rows += rows.length;
         seen.missed += rows.filter((r) => r.missed > 0).length;
         seen.due += rows.filter((r) => r.due !== null).length;
         seen.measured += rows.filter((r) => r.measure !== null).length;
       }
-      for (const { customers } of pages) for (const c of customers) expect(c.other_campaigns, c.customer_id).toBe(reach.get(c.customer_id)! - 1);
+      for (const { customers } of pages) for (const c of customers) expect(c.other_campaigns, c.customer_id).toBe(reach.get(c.customer_id)!.length - 1);
+      // 钱快到期、没有约过的：能为哪个活动联系的才算，先讲优先级最高的那个，点下去就联系得了
+      const soon = (await maturing(manager)).filter(({ id }) => reach.has(id));
+      expect(page.due_soon, manager).toEqual({ total: soon.length, customers: soon.slice(0, 8).map(({ id, age, ...m }) => (
+        { customer_id: id, age, maturing: m, campaign: BY_PRIORITY.find((k) => reach.get(id)!.includes(k)), campaigns: reach.get(id)!.length })) });
+      for (const c of page.due_soon.customers) expect((await openAs(manager, c.customer_id, from(c.campaign))).status, c.customer_id).toBe(201);
+      seen.soon += soon.length;
     }
     for (const [what, n] of Object.entries(seen)) expect(n, what).toBeGreaterThan(50); // 每一种排法都真的排到过
     // 全行一共多少个，加起来不多不少
@@ -227,16 +245,29 @@ describe('打之前再核对', () => {
     expect(customers.map((c) => c.customer_id)).toContain(customer);
     await db.query("UPDATE holding SET amount = 250000 WHERE customer_id = 900000131"); // 闲钱理财的客户，也够大额存单的门槛
     const also = await others();
+    // 理财 20 天后到期，只有大额存单专享能联系
+    await db.query("INSERT INTO holding SELECT 990000002, $1, product_id, 10000, $2::date + 20 FROM product WHERE product_name = '稳健理财 180 天'", [customer, AS_OF]);
+    const soonWithout = async (...full: string[]) => (await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM customer c WHERE c.manager_id = '1001' AND ${dueIn} IS NOT NULL AND ${missed} < 2
+       AND (${Object.keys(ORACLE).filter((k) => !full.includes(k)).map((k) => `(${contactableSql(k)})`).join(' OR ')})`, [AS_OF])).rows[0]!.n;
+    const soon = async () => (await home()).due_soon.total;
+    const all = await soon();
+    expect(all).toBe(await soonWithout());
+    const until = async () => (await ok<Guide>('GET', `/api/campaigns/${campaign}/guide`)).questions.find((q) => q.ask === '活动到哪天？')!.say;
 
     await fill(left! - 1);
     expect([(await inHome())!.quota_left, (await list(campaign)).customers.length]).toEqual([1, customers.length + 1]);
+    expect([await soon(), await until()]).toEqual([all, '1 月 20 日，含当天。名额还剩 1 个，用完为止。']);
     expect(await recommended(await open(customer, from(campaign)))).toEqual([[campaign], {}]);
     await fill(1);
     expect([await inHome(), await list(campaign)]).toEqual([undefined, expect.objectContaining({ quota_left: 0, customers: [] })]);
+    expect([await soon(), await until()]).toEqual([await soonWithout(campaign), '1 月 20 日，含当天。名额用完了。']);
+    expect(await soon()).toBeLessThan(all);
     expect(await refused(customer, from(campaign))).toEqual([409, '现在不能联系这位客户，没有满足：活动还有名额（还剩 0 个）']);
     expect(await recommended(await open(customer))).toEqual([[], { [campaign]: ['quota', null] }]);
     expect(await others()).toBe(also - 1);
     await db.query("DELETE FROM feedback WHERE note = '占名额'");
+    await db.query('DELETE FROM holding WHERE holding_id = 990000002');
     await db.query("UPDATE holding SET amount = 150000 WHERE customer_id = 900000131");
   });
 });
@@ -247,9 +278,11 @@ describe('约好的下次联系', () => {
   test('前一天哪个名单都不列，也不能打；到了那天在首页上，能打；过了日子的留在最前面，写明过了几天', async () => {
     const customer = '900000009';
     const lists = async () => Promise.all(['PensionWeek', 'TimeDepositRenewal'].map(async (k) => (await listed(k, customer)) !== undefined));
+    const soon = async () => (await home()).due_soon.total;
+    const total = await soon();
     expect(await lists()).toEqual([true, true]);
     await book(await open(customer, from('PensionWeek')), { date: '+1', campaign: 'PensionWeek' });
-    expect([await lists(), await dueOf(customer)]).toEqual([[false, false], undefined]);
+    expect([await lists(), await dueOf(customer), await soon()]).toEqual([[false, false], undefined, total - 1]);
     for (const entry of [{ kind: 'outreach' }, from('TimeDepositRenewal')]) {
       expect(await refused(customer, entry)).toEqual([409, '现在不能联系这位客户，没有满足：约好了日子的，日子已经到了（约好 2026-12-29 联系）']);
     }
@@ -259,8 +292,9 @@ describe('约好的下次联系', () => {
     await book(await open(customer), { date: '+0', time: '15:30', campaign: 'TimeDepositRenewal' });
     expect(await dueOf(customer)).toEqual({
       customer_id: customer, date: AS_OF, days_over: 0, time: '15:30', reason: '到期前再说', campaign: { name: 'TimeDepositRenewal', label: '定期到期续存礼' }, kind: 'inquiry',
+      age: 58, demand: 0, maturing: { name: '整存整取三个月', amount: 50_000, due_in: 10 },
     });
-    expect(await lists()).toEqual([true, true]);
+    expect([await lists(), await soon()]).toEqual([[true, true], total - 1]); // 名单里有，首页上只在约好的那一边
     await book(await open('900000012'), { date: '+0', time: '09:00' });
     await db.query("UPDATE appointment SET appointment_date = appointment_date - 3 WHERE customer_id = $1 AND appointment_date = $2", [customer, AS_OF]);
     expect((await home()).appointments.map((a) => [a.customer_id, a.days_over, a.campaign?.name ?? null])).toEqual([[customer, 3, 'TimeDepositRenewal'], ['900000012', 0, null]]);
@@ -394,4 +428,15 @@ test('开场说的是打电话的那位客户经理。约好今天的、日子�
   await db.query('UPDATE appointment SET campaign = NULL WHERE customer_id = $1', [customer]);
   await db.query("INSERT INTO contact (customer_id, channel, contact_date, connected) SELECT $1, 'phone', $2, true FROM generate_series(1, 3)", [customer, AS_OF]);
   expect(await opening(await open(customer, { kind: 'outreach' }))).toEqual(['nothing_suitable', '您好，我是您的客户经理林晓，上次和您约好了再联系。您现在方便说话吗？']);
+});
+
+test('约好的每一位，年龄、活期合计和最近到期的那一笔，和手写 SQL 相同', async () => {
+  await submit(await open('900000181'), 'schedule_contact', { date: '+0', reason: '问问大额存单' });
+  const { appointments } = await home();
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT c.customer_id AS id, ${ageNow} AS age, coalesce(${demand}, 0)::float8 AS demand, (SELECT to_json(m) FROM ${nearest} m) AS maturing FROM customer c WHERE c.customer_id = ANY ($2)`,
+    [AS_OF, appointments.map((a) => a.customer_id)]);
+  expect(appointments.map(({ customer_id: id, age, demand, maturing }) => ({ id, age, demand, maturing }))).toEqual(appointments.map((a) => rows.find((r) => r.id === a.customer_id)));
+  expect(appointments.find((a) => a.customer_id === '900000181')).toMatchObject({ demand: 200_000, maturing: null });
+  for (const has of [(a: Home['appointments'][number]) => a.demand > 0, (a: Home['appointments'][number]) => a.maturing !== null]) expect(appointments.some(has)).toBe(true);
 });

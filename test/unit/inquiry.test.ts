@@ -86,7 +86,7 @@ describe('三样需要', () => {
     const { products, unfit, needs } = find(shelf, buyer(), { ...NOTHING, needed_in: '6m' }, AS_OF);
     expect(needs).toMatchObject({ available_on: AS_OF, needed_by: '2027-06-28' });
     expect(products.map((p) => [p.name, p.ends_on])).toEqual([['活期', null], ['182 天', '2027-06-28']]);
-    expect(unfit).toEqual([{ name: '183 天', class: '整存整取', reasons: [{ bar: 'term', text: '2027-06-29 到期，赶不上 2027-06-28 用钱' }] }]);
+    expect(unfit).toEqual([{ name: '183 天', class: '整存整取', reasons: [{ bar: 'term', text: '2027-06-29 到期，赶不上 2027-06-28 用钱', ends_on: '2027-06-29' }] }]);
   });
 
   test('从钱能动用的那天起算，要用钱的日子还是从基准日算', () => {
@@ -94,7 +94,7 @@ describe('三样需要', () => {
     const found = find(shelf, buyer(), { ...NOTHING, available_in: '26d', needed_in: '6m' }, AS_OF);
     expect(found.needs).toMatchObject({ available_on: '2027-01-23', needed_by: '2027-06-28' });
     expect(found.products.map((p) => [p.name, p.ends_on])).toEqual([['90 天', '2027-04-23']]);
-    expect(found.unfit[0]!.reasons).toEqual([{ bar: 'term', text: '2027-07-22 到期，赶不上 2027-06-28 用钱' }]);
+    expect(found.unfit[0]!.reasons).toEqual([{ bar: 'term', text: '2027-07-22 到期，赶不上 2027-06-28 用钱', ends_on: '2027-07-22' }]);
   });
 });
 
@@ -105,6 +105,7 @@ test('没过的原因都写上，不只写第一条。因为等级、测评、�
   expect(unfit[0]!.reasons.map((r) => r.bar)).toEqual(['off_sale', 'expired', 'over_level', 'senior', 'fluctuation', 'minimum', 'term']);
   expect(unfit[0]!.reasons.slice(-2).map((r) => r.text)).toEqual(['客户的钱不够起购', '赶不上客户用钱']);
   expect(Object.keys(unfit[0]!)).toEqual(['name', 'class', 'reasons']);
+  expect(unfit[0]!.reasons.filter((r) => 'ends_on' in r)).toEqual([]);
   expect(JSON.stringify(unfit)).not.toMatch(/1825|1,825|50,?000|5 万|2031/);
 });
 
@@ -136,7 +137,7 @@ test('放在一起比的照问的先后。不能卖的只有名字和原因；�
   const { products } = compare(shelf, ['四级', '180 天', '90 天'], buyer(), { ...NOTHING, needed_in: '4m' }, AS_OF);
   expect(products.map((p) => p.name)).toEqual(['四级', '180 天', '90 天']);
   expect(products[0]).toEqual({ name: '四级', class: '理财产品', reasons: [{ bar: 'over_level', text: '4 级，超过客户的 3 级' }] });
-  expect(products[1]).toMatchObject({ term_days: 180, ends_on: '2027-06-26', reasons: [{ bar: 'term' }] });
+  expect(products[1]).toMatchObject({ term_days: 180, ends_on: '2027-06-26', reasons: [{ bar: 'term', ends_on: '2027-06-26' }] });
   expect(products[2]).not.toHaveProperty('reasons');
 });
 

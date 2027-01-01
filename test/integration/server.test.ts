@@ -5,7 +5,7 @@ import type { ChatCompletionMessageParam } from 'openai/resources';
 import type { Client, Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { assistant } from '../../src/agents/assistant.ts';
-import type { Customer, FoundProducts, Operator, Recommendations, Reply } from '../../src/api.ts';
+import type { Customer, FoundProducts, Guide, Operator, Recommendations, Reply } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { explain } from '../../src/engine/evaluate.ts';
@@ -174,6 +174,21 @@ describe('会话和卡片', () => {
   });
 });
 
+test('一个活动打之前要知道的，和客户可能会问的：照文档、本体和产品目录拼，不调用模型。没有这个活动的 404', async () => {
+  expect(await request<Guide>('GET', '/api/campaigns/LargeCertificate/guide')).toEqual({ status: 200, body: {
+    before: ['利率、期限和剩余额度每天有变化，通话前先查当日公示', '大额存单属于存款，不要和理财产品混在一起介绍'],
+    questions: [
+      { ask: '利率多少？', say: '以当日公示为准。系统里没有利率，别报数字。' }, { ask: '有哪几款？', say: '大额存单一年、大额存单三年。' }, { ask: '最少多少起？', say: '20 万元起购。' },
+      { ask: '活动到哪天？', say: '1 月 20 日，含当天。名额还剩 1,200 个，用完为止。' },
+      { ask: '有什么好处？', say: '符合条件的客户可以优先预约本期大额存单额度，20 万元起购。预约成功后，请在 3 个工作日内完成购买。' },
+      { ask: '为什么找我？', say: '就说符合这个活动的条件，别提存款和消费的数。' },
+    ],
+  } });
+  expect((await request<Guide>('GET', '/api/campaigns/FirstCardOffer/guide')).body.questions).toContainEqual({ ask: '有哪几款？', say: '信用卡普卡、信用卡金卡、信用卡联名卡。' });
+  expect(await request('GET', '/api/campaigns/X/guide')).toEqual({ status: 404, body: { error: '没有 X 这个活动' } });
+  expect(sent).toEqual([]);
+});
+
 describe('找产品', () => {
   const find = (session: string, needs: object) => request<FoundProducts & { error?: string }>('POST', `${session}/products`, needs);
   const savedNeeds = async (session: string) => (await db.query('SELECT needs FROM app.session WHERE session_id = $1', [idOf(session)])).rows[0].needs;
@@ -193,7 +208,7 @@ describe('找产品', () => {
     expect(found.products.find((p) => p.name === '稳健理财 90 天')).toEqual({
       name: '稳健理财 90 天', class: '理财产品', risk_level: 2, term_days: 90, min_amount: 10_000, ends_on: '2027-04-23', disclosure: RISK, campaigns: [],
     });
-    expect(found.unfit.find((p) => p.name === '稳健理财 180 天')).toEqual({ name: '稳健理财 180 天', class: '理财产品', reasons: [{ bar: 'term', text: '2027-07-22 到期，赶不上 2027-06-28 用钱' }] });
+    expect(found.unfit.find((p) => p.name === '稳健理财 180 天')).toEqual({ name: '稳健理财 180 天', class: '理财产品', reasons: [{ bar: 'term', text: '2027-07-22 到期，赶不上 2027-06-28 用钱', ends_on: '2027-07-22' }] });
     expect(await savedNeeds(session)).toEqual(needs);
     expect((await find(session, {})).body).toEqual(found);
 

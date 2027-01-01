@@ -7,6 +7,7 @@ import type { Health } from '../api.ts';
 import { customerOf } from '../customer.ts';
 import { devStack, isUp } from '../engine/processes.ts';
 import { NEEDS } from '../inquiry/products.ts';
+import { guides } from '../outreach/guide.ts';
 import { outreach } from '../outreach/lists.ts';
 import { platform } from '../platform/platform.ts';
 import { Rejected } from '../rejected.ts';
@@ -34,6 +35,7 @@ const NewTrial = z.strictObject({ customer_id: z.string(), params: z.record(z.st
 export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, stack = devStack) {
   const pages = platform(pool, stack);
   const { home, list, candidate } = outreach(pool, stack);
+  const guide = guides(pool, stack);
   /** 正在切换发布时也马上答，所以不去等那把锁。 */
   async function health(): Promise<Health> {
     const active = await pool.query<{ release_id: number; as_of: string; can_submit: boolean }>(
@@ -67,6 +69,8 @@ export function createApp(pool: Pool, toolbox: Toolbox, assistant: Assistant, st
       const { customer_id: customerId } = await read(c, NewCandidate);
       return c.json(await candidate(c.req.param('operator'), c.req.param('campaign'), customerId));
     })
+    // 说的是活动本身，和哪位客户无关
+    .get('/api/campaigns/:campaign/guide', async (c) => c.json(await guide(c.req.param('campaign'))))
     .post('/api/sessions', async (c) => {
       const { customer_id: customerId, operator_id: operatorId, ...entry } = await read(c, NewSession);
       const { id } = await openSession(pool, customerId, operatorId, entry, stack);
