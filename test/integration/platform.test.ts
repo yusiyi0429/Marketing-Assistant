@@ -3,7 +3,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import type { Ontology, Spread, Sweep, Todo, Trial } from '../../src/api.ts';
+import type { Contactable, Ontology, Spread, Sweep, Todo, Trial } from '../../src/api.ts';
 import { BUILD_DIR } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { stackOn, stopJava } from '../../src/engine/processes.ts';
@@ -15,6 +15,8 @@ import { compileRules } from '../../src/rules/compile.ts';
 import { parseRules } from '../../src/rules/load.ts';
 import type { Node } from '../../src/rules/tree.ts';
 import { createApp } from '../../src/server/app.ts';
+import { openSession } from '../../src/session.ts';
+import { toolbox } from '../../src/tools/tools.ts';
 import { readTree } from '../fixtures.ts';
 import { contactableSql, ORACLE } from '../oracle.ts';
 import { inParallel, temporaryDatabase, NAMED_ONLY } from './helpers.ts';
@@ -187,7 +189,12 @@ test('接没接数据、看漏了几笔、能联系几位，和业务表相同',
   for (const [cls, name] of Object.entries(names)) expect(missed[cls], cls).toBe(await held(name));
   expect(missed.GoldCreditCard).toBeGreaterThan(0);
 
-  for (const { name, contactable } of body.campaigns) expect(contactable, name).toBe(await headcount(contactableSql(name)));
+  // 人数另外取，取过以后跟着定义一起来
+  expect(new Set(body.campaigns.map((c) => c.contactable))).toEqual(new Set([null]));
+  const { body: reached } = await request<Contactable>('/contactable');
+  expect(reached).toEqual({ release: releaseId, as_of: AS_OF, counts: Object.fromEntries(await Promise.all(body.campaigns.map(async ({ name }) => [name, await headcount(contactableSql(name))]))) });
+  const { body: again } = await request<Ontology>('');
+  expect(Object.fromEntries(again.campaigns.map((c) => [c.name, c.contactable]))).toEqual(reached.counts);
   // 没接数据的类不在图上
   const shown = new Set([...body.tables.flatMap((t) => t.classes), ...body.flow.map((f) => f.from)]);
   for (const name of [...NAMED_ONLY.products, ...NAMED_ONLY.others]) expect(shown).not.toContain(name);
@@ -219,7 +226,8 @@ describe('门槛扫描', () => {
     const { body: now } = await request<Ontology>('');
     const current = body.points.find((p) => p.value === body.value)!;
     expect(current.count).toBe(now.classes.find((c) => c.name === 'AffluentCustomer')!.count);
-    expect(current.contactable).toEqual(body.campaigns.map(({ name }) => now.campaigns.find((c) => c.name === name)!.contactable));
+    const { body: { counts } } = await request<Contactable>('/contactable');
+    expect(current.contactable).toEqual(body.campaigns.map(({ name }) => counts[name]));
     expect(current.contactable.every((n) => n > 0)).toBe(true);
   });
 
@@ -463,4 +471,29 @@ describe('抽候选，和手写的本体比', () => {
 
 test('只读：上面全部查过一遍，库里什么都没有变', async () => {
   expect(await contentsOf(db)).toEqual(before);
+});
+
+// 会改数据，放在最后
+test('活动能联系几位：提交了动作、换了一份数据、换了基准日才重新算', async () => {
+  const campaign = 'PensionWeek';
+  const stored = async () => (await request<Ontology>('')).body.campaigns.find((c) => c.name === campaign)!.contactable;
+  const fresh = async () => (await request<Contactable>('/contactable')).body.counts[campaign]!;
+  const first = await fresh();
+  expect(await stored()).toBe(first);
+
+  const { rows } = await db.query<{ id: string }>(`SELECT customer_id AS id FROM customer c WHERE manager_id = '1001' AND $1::date IS NOT NULL AND ${contactableSql(campaign)} LIMIT 1`, [AS_OF]);
+  const id = rows[0]!.id;
+  await toolbox(pool, stack).submit(await openSession(pool, id, '1001', { kind: 'inquiry' }), 'opt_out', { quote: '别打了' });
+  expect(await stored()).toBeNull();
+  expect([await fresh(), await stored()]).toEqual([first - 1, first - 1]);
+
+  await db.query('UPDATE customer SET marketing_opt_out = false WHERE customer_id = $1', [id]); // 不经过动作，看不出来，还是存着的
+  expect(await fresh()).toBe(first - 1);
+  await db.query('UPDATE app.dataset_info SET generated_at = clock_timestamp()'); // 重新生成数据时会写它
+  expect(await stored()).toBeNull();
+  expect(await fresh()).toBe(first);
+
+  await activate(db, releaseId, '2026-12-27', stack);
+  expect(await stored()).toBeNull();
+  expect((await request<Contactable>('/contactable')).body.as_of).toBe('2026-12-27');
 });

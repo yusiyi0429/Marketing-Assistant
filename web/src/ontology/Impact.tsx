@@ -5,7 +5,7 @@ import { Button } from '#ui/button';
 import { Head } from './Details.tsx';
 import { Lines, useWidth } from './Graph.tsx';
 import { boardOf, columnsOf, edgesOf, reach, ROW, wiresOf, type Item, type Kind } from './impact.ts';
-import { Back, count, FOCUS, Missing, Part, RULED } from './parts.tsx';
+import { Back, count, Counting, FOCUS, Missing, Part, RULED } from './parts.tsx';
 import { editAt, impactAt, isSegment, SUBJECT } from './places.ts';
 
 const itemsIn = (ontology: Ontology): Item[] => columnsOf(ontology).flatMap((c) => c.groups.flatMap((g) => g.items));
@@ -54,7 +54,7 @@ function Board({ ontology, name }: { ontology: Ontology; name: string | null }) 
             return (
               <a key={n.name} href={impactAt(n.name)} aria-current={n.name === name ? 'true' : undefined} style={{ left: n.x, top: n.y - ROW / 2, width: n.width, height: ROW }}
                 className={`absolute flex items-center gap-1.5 rounded-full border px-2.5 text-sm transition-colors ${FOCUS} ${look} ${n.name === name || down.has(n.name) || up.has(n.name) ? 'font-medium' : ''}`}>
-                <span className="min-w-0 flex-1 truncate">{n.label}</span>{n.count !== null && <span className="text-[0.8125rem] font-normal">{count(n.count)}</span>}
+                <span className="min-w-0 flex-1 truncate">{n.label}</span>{n.count !== undefined && <span className="text-[0.8125rem] font-normal">{n.count === null ? <Counting /> : count(n.count)}</span>}
               </a>
             );
           })}
@@ -85,15 +85,16 @@ function Picked({ ontology, item }: { ontology: Ontology; item: Item }) {
   const { says, file, edit } = aboutOf(ontology, item);
   const hit = itemsIn(ontology).filter((i) => down.has(i.name));
   const words = UNITS.map(([kind, unit]) => [hit.filter((i) => i.kind === kind).length, unit] as const).filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}`);
-  const people = hit.filter((i) => i.kind === '活动').reduce((sum, i) => sum + i.count!, 0);
+  const reached = hit.filter((i) => i.kind === '活动').map((i) => i.count ?? null);
+  const people = reached.includes(null) ? null : reached.reduce<number>((sum, n) => sum + n!, 0);
   const unit = item.kind === '活动' ? '人能联系' : ontology.classes.find((c) => c.name === item.name)?.unit;
   return (
     <div className="grid gap-x-10 max-[86rem]:lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
-      <div><Head kind={item.count === null ? item.kind : `${item.kind}，${count(item.count)} ${unit}`} title={item.label} says={says} /></div>
+      <div><Head kind={item.count === undefined ? item.kind : <>{item.kind}，{item.count === null ? <Counting /> : count(item.count)} {unit}</>} title={item.label} says={says} /></div>
       {item.kind !== '活动' && (
         <Part title="改它会动到">
           <p className="mt-1 font-heading text-[1.375rem] leading-8.5 text-balance">{words.length > 0 ? words.join('，') : '没有别的地方用到'}</p>
-          {people > 0 && <p className="mt-0.5 text-sm leading-5.5 text-muted-foreground">这些活动能联系的一共 {count(people)} 人次</p>}
+          {people !== 0 && <p className="mt-0.5 text-sm leading-5.5 text-muted-foreground">这些活动能联系的一共 {people === null ? <Counting /> : count(people)} 人次</p>}
         </Part>
       )}
       <div>
@@ -123,7 +124,7 @@ function List({ ontology, names }: { ontology: Ontology; names: Set<string> | nu
       {columns.map(({ title, items }) => (
         <section key={title}>
           <h3 className={`font-medium ${RULED}`}>{title}</h3>
-          {items.map((i) => <a key={i.name} href={impactAt(i.name)} className={`flex h-11 items-center justify-between gap-3 border-b text-[0.9375rem] ${FOCUS}`}>{i.label}{i.count !== null && <span className="text-sm text-muted-foreground">{count(i.count)}</span>}</a>)}
+          {items.map((i) => <a key={i.name} href={impactAt(i.name)} className={`flex h-11 items-center justify-between gap-3 border-b text-[0.9375rem] ${FOCUS}`}>{i.label}{i.count !== undefined && <span className="text-sm text-muted-foreground">{i.count === null ? <Counting /> : count(i.count)}</span>}</a>)}
         </section>
       ))}
     </div>

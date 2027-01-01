@@ -370,8 +370,8 @@ export type OntologyCampaign = Named & {
   rule: string;
   version: number;
   effective: { from: string; to: string };
-  /** 现在能联系几位。 */
-  contactable: number;
+  /** 现在能联系几位。还没有算好的是空的，再取一次 Contactable。 */
+  contactable: number | null;
   conditions: { layer: Condition['layer']; text: string; source: string; /** 文档里的原句，策略的条件没有。 */ quote: string | null }[];
 };
 export type OntologyAction = Named & {
@@ -443,6 +443,8 @@ export type Sweep = Gate & {
   /** 文档里写着现在这个数的，改了以后就对不上了。 */
   quotes: GateQuote[];
 };
+/** 每个活动现在能联系几位，和算的时候是哪个发布、哪个基准日。 */
+export type Contactable = Pick<Ontology, 'release' | 'as_of'> & { counts: Record<string, number> };
 /** 页头上的数：还有几条候选没有处置，几个发布等着复核或者启用。 */
 export type Todo = { extraction: number; releases: number };
 

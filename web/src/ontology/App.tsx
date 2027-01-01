@@ -1,6 +1,6 @@
 // 本体平台，见实施计划第 12.5 节，四页：抽取，本体，函数和动作，发布。中间两页看的是正在运行的发布，看不用签入，改要签入。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { Ontology, Operator, Todo } from '../../../src/api.ts';
+import type { Contactable, Ontology, Operator, Todo } from '../../../src/api.ts';
 import { Button } from '#ui/button';
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '#ui/empty';
 import { Tabs, TabsList, TabsTrigger } from '#ui/tabs';
@@ -39,6 +39,21 @@ export function App() {
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, []);
+
+  // 活动能联系几位要算几秒，图先画出来，算好了再填上。别的页用不到，不去算
+  const isShown = place.page === 'ontology';
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!isShown || !ontology?.campaigns.some((c) => c.contactable === null)) return;
+    let over = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    void get<Contactable>('/api/ontology/contactable').then(({ release, as_of, counts }) => {
+      if (over) return;
+      if (release !== ontology.release || as_of !== ontology.as_of) load(); // 中间换过发布，定义也要重新取
+      else setOntology({ ...ontology, campaigns: ontology.campaigns.map((c) => ({ ...c, contactable: counts[c.name]! })) });
+    }, () => { if (!over) again = setTimeout(() => setAttempt((n) => n + 1), 5_000); });
+    return () => { over = true; clearTimeout(again); };
+  }, [ontology, isShown, attempt]);
 
   // 两页各记着上次看到哪里，换回来还在原处
   const last = useRef<Record<Page, string>>({ extraction: '#/extraction', ontology: '#/', functions: '#/functions', releases: '#/releases' });

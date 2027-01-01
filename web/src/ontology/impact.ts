@@ -5,7 +5,8 @@ import { sorted, type Point } from './layout.ts';
 import { isSegment, nameOf, SUBJECT } from './places.ts';
 
 export type Kind = '数据表' | '类' | '函数' | '换算' | '客群' | '策略' | '活动';
-export type Item = { name: string; label: string; kind: Kind; count: number | null };
+/** count 是空的就是还没有算好，没有这一项的是不数数的。 */
+export type Item = { name: string; label: string; kind: Kind; count?: number | null };
 /** 一列。几样放在一起的有个小标题，没有的是空的。 */
 export type Column = { title: string; groups: { title: string | null; items: Item[] }[] };
 type Edge = { from: string; to: string };
@@ -16,12 +17,12 @@ export function columnsOf(ontology: Ontology): Column[] {
   const fed = new Set([...tables.flatMap((t) => t.classes), ...flow.map((e) => e.from)]);
   const items = (names: string[]): Item[] => names.filter((name) => fed.has(name)).map((name) => { const c = classes.find((x) => x.name === name)!; return { name, label: c.label, kind: '类', count: c.count }; });
   const group = (title: string | null, items: Item[]) => (items.length > 0 ? [{ title, items }] : []);
-  const plain = (kind: Kind, list: { name: string; label: string }[]): Item[] => list.map(({ name, label }) => ({ name, label: nameOf(label), kind, count: null }));
+  const plain = (kind: Kind, list: { name: string; label: string }[]): Item[] => list.map(({ name, label }) => ({ name, label: nameOf(label), kind }));
   /** 活动归在最上面一级下面的哪一类。 */
   const sortOf = (cls: string): string => { const c = classes.find((x) => x.name === cls); return c?.parent && classes.find((x) => x.name === c.parent)?.parent ? sortOf(c.parent) : cls; };
   const labelOf = (cls: string) => classes.find((c) => c.name === cls)?.label ?? cls;
   return [
-    { title: '数据表', groups: [{ title: null, items: tables.map(({ name }) => ({ name, label: name, kind: '数据表', count: null })) }] },
+    { title: '数据表', groups: [{ title: null, items: tables.map(({ name }) => ({ name, label: name, kind: '数据表' })) }] },
     { title: '类', groups: [
       ...group(null, items([SUBJECT, ...uppers, ...trees, ...others])),
       ...trees.flatMap((tree) => { const own = items(below(tree).map((b) => b.name)); return group(`${labelOf(tree)}的下级，${classes.find((c) => c.name === own[0]?.name)?.unit}`, own); }),
