@@ -19,7 +19,7 @@ import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
 const LIN = '1001'; // 名单里编的一位，林晓
-const PORTS = { fuseki: 33083, ontop: 38123, checker: 33084 };
+const PORTS = { fuseki: 33083, ontop: 38123, checker: 33084, trial: 38120 };
 const stack = stackOn('-changes-test', PORTS, join(BUILD_DIR, 'changes-test-releases'));
 /** 临时的工作目录，照仓库里的抄一份。 */
 const root = join(BUILD_DIR, 'changes-test-root');
@@ -44,7 +44,7 @@ beforeAll(async () => {
   app = appOn(stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   for (const directory of [root, stack.releases]) rmSync(directory, { recursive: true, force: true });

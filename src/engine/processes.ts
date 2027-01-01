@@ -82,19 +82,22 @@ export type Stack = {
   ontop: JavaService;
   /** 检查还没有生效的本体时临时起的 Fuseki。 */
   checker: JavaService;
+  /** 在命令行里存发布时，试跑新口径临时起的 Ontop。 */
+  trial: JavaService;
   /** 发布展开到哪个目录下。 */
   releases: string;
 };
 
-export function stackOn(suffix: string, ports: Record<'fuseki' | 'ontop' | 'checker', number>, releases: string, keepers = KEEPERS): Stack {
+export function stackOn(suffix: string, ports: Record<'fuseki' | 'ontop' | 'checker' | 'trial', number>, releases: string, keepers = KEEPERS): Stack {
   return {
     fuseki: serviceOn.fuseki(`fuseki${suffix}`, ports.fuseki, keepers.fuseki),
     ontop: serviceOn.ontop(`ontop${suffix}`, ports.ontop, keepers.ontop),
     checker: serviceOn.fuseki(`fuseki-check${suffix}`, ports.checker, keepers.fuseki),
+    trial: serviceOn.ontop(`ontop-trial${suffix}`, ports.trial, keepers.ontop),
     releases,
   };
 }
-export const devStack = stackOn('', { fuseki: FUSEKI_PORT, ontop: ONTOP_PORT, checker: CHECK_FUSEKI_PORT }, join(BUILD_DIR, 'releases'));
+export const devStack = stackOn('', { fuseki: FUSEKI_PORT, ontop: ONTOP_PORT, checker: CHECK_FUSEKI_PORT, trial: 38110 }, join(BUILD_DIR, 'releases'));
 
 const pidFile = (s: JavaService) => join(RUN_DIR, `${s.name}.pid`);
 const logFile = (s: JavaService) => join(RUN_DIR, `${s.name}.log`);
@@ -224,7 +227,8 @@ export async function startOntop(service: JavaService, ontologyDir: string, gene
   writeFileSync(constraints, 'last_answer:feedback_id\n');
   writeFileSync(properties, [
     // autosave：一条查询在数据库里报错时，只回滚这一条。不加的话，那条连接带着中止的事务回到连接池，后面轮到它的查询都会失败
-    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}?autosave=always`,
+    // ApplicationName：在 pg_stat_activity 里认得出是哪个 Ontop 的查询，试跑超时的要照它去停（src/quality/speed.ts）
+    `jdbc.url=jdbc:postgresql://${PG.host}:${PG.port}/${database}?autosave=always&ApplicationName=${service.name}`,
     'jdbc.driver=org.postgresql.Driver',
     `jdbc.user=${PG.user}`,
     `jdbc.password=${PG.password ?? ''}`,

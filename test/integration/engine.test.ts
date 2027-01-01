@@ -1,5 +1,5 @@
 // 引擎的验收：发布、批量、在线评估、证据、切换。用自己的一套进程和临时库，不碰开发用的那一套。
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -8,9 +8,10 @@ import { BUILD_DIR } from '../../src/config.ts';
 import { connect } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
 import { campaignsFor, evidence, explain } from '../../src/engine/evaluate.ts';
-import { stackOn, stopJava } from '../../src/engine/processes.ts';
+import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
 import { activate, activeRun, createRelease, currentRun, type ActiveRun } from '../../src/engine/release.ts';
 import { recommend } from '../../src/outreach/standing.ts';
+import { slowCampaigns } from '../../src/quality/speed.ts';
 import { compileRules } from '../../src/rules/compile.ts';
 import { generate as generateRules } from '../../src/rules/generate.ts';
 import { checkHealth } from '../../src/rules/health.ts';
@@ -35,7 +36,7 @@ const LAYERS = [
 const golden = goldenCustomers(AS_OF);
 const SIGNED = { createdBy: '经办人', reviewedBy: '复核人' };
 
-const stack = stackOn('-test', { fuseki: 33032, ontop: 38082, checker: 33033 }, join(BUILD_DIR, 'test-releases'));
+const stack = stackOn('-test', { fuseki: 33032, ontop: 38082, checker: 33033, trial: 38111 }, join(BUILD_DIR, 'test-releases'));
 let db: Client;
 let drop: () => Promise<void>;
 let releaseId: number;
@@ -50,7 +51,7 @@ beforeAll(async () => {
   batch = await runBatch(db, stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });
 });
@@ -209,6 +210,51 @@ test('一条查询在数据库里报错，后面的查询不受牵连', async ()
   const bad = 'SELECT ?c WHERE { ?c a :Customer ; :birthDate ?b . FILTER(?b <= "-7971-12-28"^^xsd:date) }';
   await expect(select(run.endpoint, bad)).rejects.toThrow('HTTP 500');
   for (let i = 0; i < 60; i++) expect(await campaignsFor(run, '900000111', 'contactableFor')).toHaveLength(3);
+});
+
+describe('限时试跑', () => {
+  const running = async () => (await db.query("SELECT application_name, query FROM pg_stat_activity WHERE application_name IN ('ontop-test', 'ontop-trial-test') AND state = 'active'")).rows;
+
+  test('跑不完的停掉，接着跑后面的，一次报全；数据库里的那条也停了，引擎照常答', async () => {
+    const directory = join(stack.releases, 'slow');
+    mkdirSync(directory, { recursive: true });
+    const write = (name: string, where: string) => writeFileSync(join(directory, `${name}.match.rq`), `SELECT DISTINCT ?c WHERE { ?c a :Customer . ${where} }`);
+    // 三份客户两两相乘，几个小时也跑不完
+    for (const name of ['Slow', 'Slower']) write(name, '?d a :Customer . ?e a :Customer . ?c :birthDate ?x . ?d :birthDate ?y . ?e :birthDate ?z . FILTER(?x > ?y && ?y > ?z && ?z > ?x)');
+    write('Quick', '');
+    const campaigns = ['Slow', 'Quick', 'Slower'].map((name) => ({ name, label: `${name}活动`, definedIn: `rules/campaigns/${name}.yaml` }));
+    await db.query('BEGIN'); // 存发布时也在事务里
+    const problems = await slowCampaigns(db, stack.ontop, { directory, relation: 'contactableFor' }, campaigns, 1_000);
+    await db.query('COMMIT');
+    expect(problems.map((p) => [p.file, p.message.split('。')[0]])).toEqual([
+      ['rules/campaigns/Slow.yaml', expect.stringMatching(/^Slow活动（Slow）独立查询跑了 1\.\d 秒还没有跑完，最多 1 秒$/)],
+      ['rules/campaigns/Slower.yaml', expect.stringMatching(/^Slower活动（Slower）独立查询跑了 1\.\d 秒还没有跑完，最多 1 秒$/)],
+    ]);
+    await expect.poll(running, { timeout: 2_000 }).toEqual([]);
+    expect(await campaignsFor(run, '900000111', 'contactableFor')).toHaveLength(3);
+  });
+
+  test('查询自己出错的不当成慢，照旧抛出', async () => {
+    const directory = join(stack.releases, 'wrong');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'Wrong.match.rq'), 'SELECT 写错了');
+    await expect(slowCampaigns(db, stack.ontop, { directory, relation: 'contactableFor' }, [{ name: 'Wrong', label: '写错的', definedIn: '' }], 10_000)).rejects.toThrow('SPARQL 查询失败');
+  });
+
+  test('在命令行里存也要试跑：超过时限的存不了，不留下发布、文件和进程，正在运行的不受影响；内容相同的不用再跑', async () => {
+    const { files } = (await db.query<{ files: Record<string, string> }>('SELECT files FROM app.rule_release WHERE release_id = $1', [releaseId])).rows[0]!;
+    const path = 'rules/segments/affluent.yaml';
+    const changed = { ...files, [path]: files[path]!.replace('value: 500000', 'value: 600000') };
+    const error = await createRelease(db, SIGNED, stack, changed, 1).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RuleProblems);
+    expect((error as RuleProblems).problems).toHaveLength(CAMPAIGNS.length);
+    expect((error as RuleProblems).message).toMatch(/^rules\/campaigns\/platinum_upgrade\.yaml  when  白金卡升级（PlatinumUpgrade）照规则圈人跑了 \d+\.\d 秒还没有跑完，最多 0\.001 秒/m);
+    const { rows } = await db.query<{ id: number }>('SELECT release_id AS id FROM app.rule_release');
+    expect(rows).toEqual([{ id: releaseId }]);
+    expect(readdirSync(stack.releases).filter((name) => /^\d+$/.test(name))).toEqual([String(releaseId)]);
+    expect([await running(), await isUp(stack.trial), await isUp(stack.ontop)]).toEqual([[], false, true]);
+    expect(await createRelease(db, SIGNED, stack, files, 1)).toEqual({ id: releaseId, isNew: false });
+  });
 });
 
 describe('推荐', () => {

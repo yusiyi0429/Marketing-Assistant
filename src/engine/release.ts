@@ -8,11 +8,14 @@ import { compileActions, type Action } from '../actions/compile.ts';
 import { rehearse } from '../actions/submit.ts';
 import { ROOT } from '../config.ts';
 import { assertDate } from '../dates.ts';
+import { docProblems } from '../quality/docs.ts';
 import { absentClasses } from '../quality/products.ts';
 import { lostQuotes } from '../quality/quotes.ts';
+import { looseSegments } from '../quality/segments.ts';
+import { slowCampaigns, TIME_LIMIT } from '../quality/speed.ts';
 import { Rejected } from '../rejected.ts';
 import { compileRules } from '../rules/compile.ts';
-import { generate, type ManifestCampaign } from '../rules/generate.ts';
+import { generate, relationIn, type ManifestCampaign } from '../rules/generate.ts';
 import { parseRules, RuleProblems, type RuleSet } from '../rules/load.ts';
 import { loadSemantics, type Semantics } from '../semantic/semantics.ts';
 import { datasetAsOf } from '../synth/generate.ts';
@@ -78,18 +81,28 @@ export function semanticsOf(stack: Stack, files: Files): Promise<Semantics> {
 
 export type Signatures = { createdBy: string; reviewedBy: string };
 
-/** 把工作目录存成一个发布，要有经办和复核两个人。检查全部通过才存；内容和已有的发布相同，就用已有的。 */
-export async function createRelease(client: Client, names: Signatures, stack = devStack, files = workingFiles()): Promise<{ id: number; isNew: boolean }> {
+/** 把工作目录存成一个发布，要有经办和复核两个人。检查全部通过才存；内容和已有的发布相同，就用已有的。limit 是一个活动最多试跑多少毫秒。 */
+export async function createRelease(client: Client, names: Signatures, stack = devStack, files = workingFiles(), limit = TIME_LIMIT): Promise<{ id: number; isNew: boolean }> {
   const signed = { createdBy: names.createdBy.trim(), reviewedBy: names.reviewedBy.trim() };
   if (signed.createdBy === '' || signed.reviewedBy === '') throw new Error('发布要写明经办和复核');
   if (signed.createdBy === signed.reviewedBy) throw new Error('经办和复核不能是同一个人');
-  return saveFiles(client, signed, stack, files);
+  return saveFiles(client, signed, stack, files, limit);
 }
 
-async function saveFiles(client: Client, names: Signatures | null, stack: Stack, files: Files): Promise<{ id: number; isNew: boolean }> {
+/** limit 是空的就不试跑。 */
+async function saveFiles(client: Client, names: Signatures | null, stack: Stack, files: Files, limit: number | null): Promise<{ id: number; isNew: boolean }> {
   await checkFiles(client, stack, files, workingDocs());
-  const id = await insertRelease(client, files, { createdBy: names?.createdBy ?? null, reviewedBy: names?.reviewedBy ?? null, against: null });
-  return id === null ? { id: (await releaseWith(client, files))!, isNew: false } : { id, isNew: true };
+  await client.query('BEGIN');
+  try {
+    await currentRun(client); // 试跑的时候不能换掉业务表：查询等着换完，会被当成跑得慢
+    const id = await insertRelease(client, files, { createdBy: names?.createdBy ?? null, reviewedBy: names?.reviewedBy ?? null, against: null });
+    if (id !== null && limit !== null) await trialRun(client, id, await datasetAsOf(client), { ...stack, ontop: stack.trial }, limit, async () => {});
+    await client.query('COMMIT');
+    return id === null ? { id: (await releaseWith(client, files))!, isNew: false } : { id, isNew: true };
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  }
 }
 
 /** 存发布之前的全部检查，有问题就抛出 RuleProblems。动作要照着写一遍再撤销，会自己开一个事务，所以不能放在别的事务里调用。 */
@@ -102,7 +115,9 @@ export async function checkFiles(client: Client, stack: Stack, files: Files, doc
   const { campaigns } = generate(rules, semantics.vocabulary.enumValues, asOf);
   const refused = await rehearse(client, compileActions(files, semantics), { campaigns, asOf });
   const problems = [
+    ...docProblems(semantics.campaigns, docs),
     ...lostQuotes(files, docs),
+    ...looseSegments(rules),
     ...absent,
     ...refused.map(({ action, message }) => ({ file: `actions/${action}.yaml`, line: null, at: 'effects', message: `照着写了一遍，数据库不接受：${message}` })),
   ];
@@ -202,7 +217,8 @@ export async function currentRun(client: Client): Promise<{ releaseId: number; a
 /** 起用生效的那个发布和基准日。还没有生效过的，先把工作目录存成一个发布，这个发布没有经办和复核。 */
 export async function resume(client: Client, asOf?: string, stack = devStack): Promise<void> {
   const current = await currentRun(client);
-  const releaseId = current?.releaseId ?? (await saveFiles(client, null, stack, workingFiles())).id;
+  // 第一个不试跑：内容就是仓库里的，机器慢的时候因为超时起不来，就没有办法修了
+  const releaseId = current?.releaseId ?? (await saveFiles(client, null, stack, workingFiles(), null)).id;
   await activate(client, releaseId, asOf ?? current?.asOf ?? (await datasetAsOf(client)), stack);
 }
 
@@ -247,6 +263,25 @@ export async function temporaryRun<T>(
     return await work({ releaseId, asOf, directory: generated, endpoint: stack.ontop.endpoint, campaigns, actions }, semantics);
   } finally {
     await stopJava(stack.ontop);
+  }
+}
+
+/**
+ * 刚存下、还没有提交的发布，在 stack 上临时起一个 Ontop，每个活动限时试跑一遍，有跑不完的就抛出 RuleProblems；都跑得完，接着做 work。
+ * 展开的文件用完就删。
+ */
+export async function trialRun<T>(
+  client: Client, releaseId: number, asOf: string, stack: Stack, limit: number, work: (run: ActiveRun, semantics: Semantics) => Promise<T>,
+): Promise<T> {
+  try {
+    return await temporaryRun(client, releaseId, asOf, stack, async (run, semantics) => {
+      const trial = { directory: run.directory, relation: relationIn(run.campaigns, 'contactableFor') };
+      const slow = await slowCampaigns(client, stack.ontop, trial, semantics.campaigns, limit);
+      if (slow.length > 0) throw new RuleProblems(slow);
+      return work(run, semantics);
+    });
+  } finally {
+    rmSync(join(stack.releases, String(releaseId)), { recursive: true, force: true });
   }
 }
 

@@ -5,7 +5,8 @@ import { describe, expect, test } from 'vitest';
 import { forModel } from '../../src/agents/assistant.ts';
 import { exitCheck, namesOf } from '../../src/agents/exit-check.ts';
 import { ROOT } from '../../src/config.ts';
-import { docOf, guideOf, type Sold } from '../../src/outreach/guide.ts';
+import { guideOf, notesIn, type Sold } from '../../src/outreach/guide.ts';
+import { docOf } from '../../src/quality/docs.ts';
 import { PRODUCTS } from '../../src/synth/products.ts';
 import { choicesIn, readSemantics } from '../fixtures.ts';
 
@@ -20,14 +21,24 @@ const guides = semantics.campaigns.map((campaign) => {
 const guideFor = (name: string) => guides.find((g) => g.campaign.name === name)!;
 
 test.each(guides)('$campaign.label', ({ campaign, doc, guide: { before, questions } }) => {
+  const { skipped } = notesIn({ path: docOf(campaign), text: doc });
   const notes = doc.split('## 五、注意事项')[1]!.replaceAll('坐席', '客户经理').split(/\n- |(?<=。)/).map((s) => s.trim().replace(/。$/, '')).filter((s) => s !== '');
   const list = (title: string, items: string[]) => [title, ...(items.length === 0 ? ['  （没有）'] : items.map((i) => `  ${i}`))];
-  expect(before.filter((b) => !notes.some((n) => n.startsWith(b))), '都是文档里的原话').toEqual([]);
+  expect([...before, ...skipped].filter((b) => !notes.some((n) => n.includes(b))), '都是文档里的原话').toEqual([]);
+  expect(notes.filter((n) => ![...before, ...skipped].some((b) => n.includes(b))), '一句都没有丢').toEqual([]);
   expect(`\n${[
     ...list('打之前', before),
-    ...list('注意事项里没有列的', notes.filter((n) => !before.includes(n))),
+    ...list('注意事项里没有列的', skipped),
     ...list('客户可能会问', questions.map(({ ask, say }) => `${ask} ${say}`)),
   ].join('\n')}\n`).toMatchSnapshot(campaign.name);
+});
+
+test('文档缺了一节，报得出是哪份、缺哪一节，答的不是系统出错', () => {
+  const { campaign, doc } = guideFor('PensionWeek');
+  const without = (title: string) => () => guideOf(campaign, { doc: doc.replace(`## ${title}\n`, ''), sold: [], left: undefined }, semantics);
+  for (const title of ['三、活动权益', '五、注意事项']) {
+    expect(without(title)).toThrow(expect.objectContaining({ name: 'Rejected', status: 409, message: `campaign_docs/pension_week.md 里没有“${title}”这一节` }));
+  }
 });
 
 describe('没有事实支撑的不出现', () => {

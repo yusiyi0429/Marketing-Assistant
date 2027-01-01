@@ -19,7 +19,7 @@ import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
 const LIN = '1001'; // 名单里编的一位，林晓
-const PORTS = { fuseki: 33081, ontop: 38121, checker: 33082 };
+const PORTS = { fuseki: 33081, ontop: 38121, checker: 33082, trial: 38119 };
 const stack = stackOn('-adopt-test', PORTS, join(BUILD_DIR, 'adopt-test-releases'));
 /** 临时的工作目录，照仓库里的抄一份。 */
 const root = join(BUILD_DIR, 'adopt-test-root');
@@ -59,7 +59,7 @@ beforeAll(async () => {
   app = new Hono().onError((e, c) => (e instanceof Rejected ? c.json({ error: e.message }, e.status) : c.json({ error: String(e) }, 500))).route('/api/extraction', extractionRoutes(pool, stack, root));
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   for (const directory of [root, outputs, stack.releases]) rmSync(directory, { recursive: true, force: true });

@@ -9,7 +9,7 @@
 | 命令 | 作用 |
 |---|---|
 | `pnpm stack:up`、`stack:down`、`stack:status` | 起停 PostgreSQL、Fuseki、Ontop。库是空的时先生成默认数据，再把工作目录存成第一个发布 |
-| `pnpm release:create --by <经办> --reviewed-by <复核> --use` | 检查 ontology/、rules/、functions/ 和 actions/，每个动作照着写一遍再撤销，通过了存成一个发布并切过去。不带 `--use` 只存不切。两个名字必填，不能相同 |
+| `pnpm release:create --by <经办> --reviewed-by <复核> --use` | 检查 ontology/、rules/、functions/、actions/ 和 campaign_docs/，每个动作照着写一遍再撤销，每个活动限时 10 秒试跑一遍，通过了存成一个发布并切过去。不带 `--use` 只存不切。两个名字必填，不能相同 |
 | `pnpm release:use <发布号> --as-of 2027-01-01`、`release:list` | 切换发布或基准日，回滚也用它；列出全部发布和状态。在页面上提交、还没有全部通过的，切不过去 |
 | `pnpm draft:create campaign_docs/<活动>.md` | 从活动文档起草口径，草稿在 build/drafts/，评审报告在 build/review/。要密钥，每份 1 到 3 次调用 |
 | `pnpm batch:run` | 批量圈客，结果写进 app.match，和上次的校验和比，接着打印规则体检。中间提交过动作的，校验和本来就会不同，会写明提交过几个 |
@@ -91,6 +91,7 @@
 - 客户这一层的“或”，每一支写一个子查询再 UNION，不要合成 FILTER(EXISTS … || EXISTS …)：旁边有频控这类 OPTIONAL 取的值时，Ontop 5.5.0 会圈错人，不报错（实施计划第 8.2 节）
 - “没有某款产品”不要写成 `not_exists`，圈得对，但批量会从 2 秒变成 5 分钟。写成函数，数出来等于 0（实施计划第 17 节第 34 条）
 - Ontop 的 JDBC 地址里 `autosave=always` 不能去掉。没有它，一条查询在 PostgreSQL 里报错后，那条连接带着中止的事务回到连接池，别的查询轮到它也会失败
+- 断开和 Ontop 的连接，数据库里的那条查询不会停。要停，照 `application_name`（就是那个 Ontop 的名字）用 `pg_cancel_backend`，见 src/quality/speed.ts
 - pg 的一个 Client 不能同时跑几条查询。并发时用 src/db/client.ts 的 openPool
 - 锁着业务表去等 Ontop，会和重新生成数据互相等，PostgreSQL 看不出来。先锁 app.active_run，再碰业务表（实施计划第 17 节第 31 条）
 - 提示词给模型分工时要说清剩下的归谁，不然它看见了也不写、也不报（实施计划第 17 节第 17 条）

@@ -5,6 +5,8 @@ import { ROOT } from '../config.ts';
 import type { Preview } from '../engine/preview.ts';
 import type { Status } from '../engine/evidence.ts';
 import { showCost, sumCost } from '../llm/price.ts';
+import { notesIn } from '../outreach/guide.ts';
+import { hasSection } from '../quality/docs.ts';
 import { aggregatesIn, collapse } from '../rules/functions.ts';
 import { FINDING_TEXT } from '../rules/health.ts';
 import { formatNumber } from '../rules/readback.ts';
@@ -42,6 +44,7 @@ export function reviewReport(run: DraftRun, base: Base, preview: Preview | null,
     checked ? conditions(checked, base) : null,
     draft ? facts(draft, base, run.doc) : null,
     draft ? original(run.doc, draft) : null,
+    `## “打之前”略去的注意事项\n\n${skipped(run.doc)}`,
     preview ? impact(preview) : null,
     checked && preview ? `## 规则体检\n\n${health(checked, preview, base)}` : null,
     draft && draft.missing_terms.length > 0
@@ -116,6 +119,13 @@ function original(doc: ActivityDoc, draft: Draft): string {
   let marked = '';
   for (let i = 0; i <= text.length; i++) marked += `${(quoted[i] ?? false) === (quoted[i - 1] ?? false) ? '' : '**'}${text[i] ?? ''}`;
   return `## 文档全文\n\n加粗的是草稿引用过的原句。没有加粗的要求不在草稿里，逐句看有没有漏掉的。\n\n${quoteBlock(marked)}`;
+}
+
+/** 认不认得出是照字样猜的，会猜错：客户经理看不到的要求，人要在这里看一遍。 */
+function skipped(doc: ActivityDoc): string {
+  if (!hasSection(doc, '五、注意事项')) return '文档里没有“五、注意事项”这一节，补上才存得了发布。';
+  const notes = notesIn(doc).skipped;
+  return notes.length === 0 ? '没有略去的，都会列给客户经理。' : `下面几句程序当成已经管住的，不列给客户经理。逐句看有没有不该略去的，有就改 src/outreach/guide.ts 里的筛法。\n\n${list(notes)}`;
 }
 
 function impact({ total, hits, change, overlaps, samples }: Preview): string {

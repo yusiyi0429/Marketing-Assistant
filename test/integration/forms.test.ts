@@ -361,7 +361,7 @@ function compileForms(semantics: Semantics) {
   });
 }
 
-const { ontop } = stackOn('-forms', { fuseki: 0, ontop: 38081, checker: 0 }, '');
+const { ontop } = stackOn('-forms', { fuseki: 0, ontop: 38081, checker: 0, trial: 0 }, '');
 const directory = join(BUILD_DIR, 'forms');
 let db: Client;
 let drop: () => Promise<void>;

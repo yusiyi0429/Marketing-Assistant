@@ -24,7 +24,7 @@ const OPTED_OUT = '900000002'; // 谢绝营销
 const RISK = '理财非存款，产品有风险，投资须谨慎。';
 const OPENING = `您好，我是您的客户经理林晓，您现在方便说话吗？您有一笔定期 10 天后到期。养老理财体验周正在进行，认购指定养老理财产品免收认购费。${RISK}您想了解一下吗？`;
 
-const stack = stackOn('-server-test', { fuseki: 33034, ontop: 38084, checker: 33035 }, join(BUILD_DIR, 'server-test-releases'));
+const stack = stackOn('-server-test', { fuseki: 33034, ontop: 38084, checker: 33035, trial: 38112 }, join(BUILD_DIR, 'server-test-releases'));
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -56,7 +56,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });

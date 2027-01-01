@@ -182,6 +182,16 @@ describe('带着报错重试', () => {
     expect(report).toContain('> - **60 周岁及以上的长辈客户**；\n> - **风险测评结果为 1 级，只适合存款类产品的客户**。');
   });
 
+  test('评审报告：列出“打之前”会略去哪几句；没有略去的、没有这一节的也说得出来', async () => {
+    const reportOn = async (text: string) => reviewReport(await draftRule(scripted([GOOD]).llm, 'm', { ...PENSION, text }, base), base, null, 'build/drafts/pension_week');
+    const notes = async (text: string) => /\n## “打之前”略去的注意事项\n\n([^]*?)\n\n## /.exec(await reportOn(text))![1]!;
+    const [body, own] = PENSION.text.split('## 五、注意事项\n') as [string, string];
+    expect(await notes(PENSION.text)).toMatch(/\n\n- 两个活动不同时推荐\n- 风险测评过期或没有做过测评的客户，先请客户完成测评\n- 登记过谢绝营销的客户不外呼；近 30 天已经电话联系过 2 次的，本期不再联系$/);
+    expect(await notes(`${PENSION.text}- 只介绍给白金卡的客户，坐席不要群发。\n`)).toContain('\n- 只介绍给白金卡的客户，客户经理不要群发');
+    expect(await notes(`${body}## 五、注意事项\n\n- 语速放慢。\n`)).toBe('没有略去的，都会列给客户经理。');
+    expect(await notes(`${body}${own}`)).toBe('文档里没有“五、注意事项”这一节，补上才存得了发布。');
+  });
+
   test('评审报告：汇总照口径文件里的引用写；没有函数能算的，提醒先加一个', async () => {
     const draft = exampleOf('wealth_checkup');
     const report = async () => reviewReport(await draftRule(scripted([JSON.stringify(draft)]).llm, 'm', docOf('wealth_checkup'), base), base, null, 'build/drafts/wealth_checkup');

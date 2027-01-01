@@ -23,7 +23,7 @@ import { readTree } from '../fixtures.ts';
 import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
-const stack = stackOn('-actions-test', { fuseki: 33047, ontop: 38093, checker: 33048 }, join(BUILD_DIR, 'actions-test-releases'));
+const stack = stackOn('-actions-test', { fuseki: 33047, ontop: 38093, checker: 33048, trial: 38115 }, join(BUILD_DIR, 'actions-test-releases'));
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -38,7 +38,7 @@ beforeAll(async () => {
   tools = toolbox(pool, stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });

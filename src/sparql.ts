@@ -18,11 +18,12 @@ const PREFIXES = Object.entries(NAMESPACES).map(([prefix, iri]) => `PREFIX ${pre
 export type Row = Record<string, string>;
 
 /** 手写的查询不用写前缀声明。生成的 .rq 文件自带声明，不再加一遍。 */
-async function post(endpoint: string, query: string, accept: string): Promise<Response> {
+async function post(endpoint: string, query: string, accept: string, signal?: AbortSignal): Promise<Response> {
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/sparql-query', accept },
     body: query.startsWith('PREFIX ') ? query : PREFIXES + query,
+    signal: signal ?? null,
   });
   if (!res.ok) throw new Error(`SPARQL 查询失败，HTTP ${res.status}：${await res.text()}\n${query}`);
   return res;
@@ -38,8 +39,8 @@ export async function select(endpoint: string, query: string): Promise<Row[]> {
  * 只取一列实例 IRI 的查询，边收边给，每批是一组主键。
  * Ontop 中途出错时，状态码仍是 200，异常文字直接接在已经发出的内容后面，所以每一行都要核对格式。
  */
-export async function* streamKeys(endpoint: string, query: string, iriPrefix: string, batchSize = 50_000): AsyncGenerator<string[]> {
-  const res = await post(endpoint, query, 'text/csv');
+export async function* streamKeys(endpoint: string, query: string, iriPrefix: string, batchSize = 50_000, signal?: AbortSignal): AsyncGenerator<string[]> {
+  const res = await post(endpoint, query, 'text/csv', signal);
   let batch: string[] = [];
   let rest = '';
   let headerSeen = false;
@@ -64,10 +65,10 @@ export async function* streamKeys(endpoint: string, query: string, iriPrefix: st
   if (batch.length > 0) yield batch;
 }
 
-/** 一条只取客户的查询圈出的全部客户号。 */
-export async function customersFrom(endpoint: string, query: string): Promise<string[]> {
+/** 一条只取客户的查询圈出的全部客户号。signal 到了就不再等。 */
+export async function customersFrom(endpoint: string, query: string, signal?: AbortSignal): Promise<string[]> {
   const customers: string[] = [];
-  for await (const batch of streamKeys(endpoint, query, `${DATA_NS}customer/`)) customers.push(...batch);
+  for await (const batch of streamKeys(endpoint, query, `${DATA_NS}customer/`, undefined, signal)) customers.push(...batch);
   return customers;
 }
 

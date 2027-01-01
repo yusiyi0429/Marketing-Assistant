@@ -18,7 +18,7 @@ import { contactableSql, ORACLE } from '../oracle.ts';
 import { temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
-const stack = stackOn('-outreach-test', { fuseki: 33051, ontop: 38095, checker: 33052 }, join(BUILD_DIR, 'outreach-test-releases'));
+const stack = stackOn('-outreach-test', { fuseki: 33051, ontop: 38095, checker: 33052, trial: 38117 }, join(BUILD_DIR, 'outreach-test-releases'));
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -34,7 +34,7 @@ beforeAll(async () => {
   app = createApp(pool, tools, assistant(pool, tools, scripted([]).llm), stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });
