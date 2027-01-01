@@ -54,14 +54,19 @@ export const barredBy = ({ age, risk_level: level, assessed_days_ago: ago, asses
     : ago === null ? '查不到风险测评的日期，理财和基金都不列，要先重做测评'
       : expired ? `风险测评是 ${ago} 天前做的，过期了，理财和基金都不列，要先重做测评` : null);
 
+/** 能卖什么受的限制。没有限制的是空的。65 周岁和 4 级照 src/inquiry/fit.ts。 */
+export const limitOf = (customer: Customer): string | null => barredBy(customer) ?? (customer.age >= 65 && customer.risk_level! >= 4 ? '满 65 周岁，4 级以上的走专门流程' : null);
+/** 名下活期合计。接口给的每一笔没有写是哪一类，活期的三款产品名字里都有“活期”。 */
+export const demandIn = (holdings: Customer['holdings']): number => holdings.reduce((sum, { name, amount }) => sum + (name.includes('活期') ? amount ?? 0 : 0), 0);
+
 /** 这一次照什么找的，念成一句。 */
 export function needsText({ amount, available_in: available, available_on: on, needed_in: span, fluctuation }: FoundProducts['needs']): string {
   const parts = [amount !== null && `${amountText(amount)}元`, available !== null && `${dayOf(on)}到手`, span !== null && `${spanText(span)}内要用`, fluctuation !== null && (fluctuation === 'none' ? '不能亏' : `波动${FLUCTUATIONS[fluctuation]}`)];
   return parts.filter((part) => part !== false).join('，') || '不限条件';
 }
 
-export const termText = ({ term_days: days }: FitProduct): string => (days === null ? '不固定' : `${days.toLocaleString('zh-CN')} 天`);
-export const minimumText = ({ min_amount: min }: FitProduct): string => (min === null ? '不限' : yuan(min));
+const termText = ({ term_days: days }: FitProduct): string => (days === null ? '不固定' : `${days.toLocaleString('zh-CN')} 天`);
+const minimumText = ({ min_amount: min }: FitProduct): string => (min === null ? '不限' : yuan(min));
 export const levelText = ({ risk_level: level }: FitProduct): string => (level === null ? '不分级' : `${level} 级`);
 const contentText = (product: FitProduct): string => [product.ends_on === null ? '期限不固定' : `${termText(product)}，${fullDayOf(product.ends_on)}到期`, product.min_amount === null ? '起购不限' : `${minimumText(product)}起购`, levelText(product)].join('，');
 /** 一款产品念成一句：内容，再是没有列进来的原因。不能卖给客户的，服务只给原因；只是不合这次的需要的，两样都给。 */

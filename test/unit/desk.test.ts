@@ -1,6 +1,6 @@
 // 首页、名单、签入用到的几个小函数。
 import { expect, test } from 'vitest';
-import { dayOf, weekdayOf, whenOf, withWeekday } from '../../web/src/format.ts';
+import { dayOf, nearDayOf, wan, weekdayOf, whenOf, withWeekday } from '../../web/src/format.ts';
 import { heldBy, verdictOf } from '../../web/src/held.ts';
 import { matching } from '../../web/src/operators.ts';
 import { campaignAt, following, HOME, listAt } from '../../web/src/places.ts';
@@ -35,6 +35,14 @@ test('日期写成月日和周几', () => {
   expect(whenOf({ date: '2026-12-31', time: '15:00' })).toBe('12 月 31 日 周四 15:00');
   expect([null, '', undefined].map((time) => whenOf({ date: '2027-01-05', time }))).toEqual(Array(3).fill('1 月 5 日 周二'));
   expect(['2027-01-05', '15:00', '2027-01-05 到期再谈'].map(withWeekday)).toEqual(['2027-01-05 周二', '15:00', '2027-01-05 到期再谈']);
+});
+
+test('金额写成几万，不到一万的写元', () => {
+  expect([486_000, 200_000, 75_879, 10_000, 9_999, 50].map(wan)).toEqual(['48.6 万', '20 万', '7.6 万', '1 万', '9,999 元', '50 元']);
+});
+
+test('一年以内的日子不写年份', () => {
+  expect(['2027-06-28', '2027-12-28', '2028-01-18'].map((date) => nearDayOf('2026-12-28', date))).toEqual(['6 月 28 日', '12 月 28 日', '2028 年 1 月 18 日']);
 });
 
 test('没有推的五种原因各有各的说法', () => {

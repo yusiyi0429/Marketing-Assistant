@@ -23,7 +23,7 @@ const NOTE = 'ml-auto text-right text-xs text-muted-foreground';
 
 /** 逐条件。出处是活动自己的哪条规则，或者哪条策略，文件和章节在悬停提示里。 */
 export const Evidence = ({ conditions, children }: { conditions: Condition[]; children?: ReactNode }) => (
-  <ul className="@container divide-y divide-border/70 rounded-3xl bg-muted/50 px-5 text-sm">
+  <ul className="@container divide-y border-y text-sm">
     {children}
     {conditions.map(({ id, layer, source, waived, ...rest }) => (
       <Line key={id} {...rest} waived={waived}>{waived ? <small className={`${NOTE} font-medium text-foreground`}>客户自己约的</small> : <small title={source} className={NOTE}>{layer === 'eligibility' ? `规则 ${id.replace(/\.\d+$/, '')}` : source.replace(/^\S+ /, '')}</small>}</Line>
