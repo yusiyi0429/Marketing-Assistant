@@ -114,7 +114,10 @@ function neighbor(d: Declaration, all: Statement[]): Statement {
   if (d.kind === 'class') {
     if (d.definedIn !== null) return classes.findLast((s) => s.definedIn !== null) ?? classes.at(-1)!;
     // 有上级的，跟在上级和它现有的下级后面；没有的，跟在第一节的类后面
-    if (d.parent !== null) return classes.findLast((s) => s.definedIn === null && lineage(all, s.name).includes(d.parent!))!;
+    if (d.parent !== null) {
+      const family = classes.filter((s) => lineage(all, s.name).includes(d.parent!));
+      return family.findLast((s) => s.definedIn === null) ?? family.at(-1)!; // 一家子都是客群的，也跟在后面
+    }
     return classes.findLast((s) => s.section === classes[0]!.section)!;
   }
   if (d.derived) return last((s) => s.derivedFrom !== null) ?? last(isProperty)!;

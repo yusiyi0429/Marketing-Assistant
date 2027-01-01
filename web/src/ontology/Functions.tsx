@@ -154,7 +154,7 @@ function Param({ label, min, max, value, onChange }: { label: string; min: numbe
 }
 
 function SegmentItem({ ontology, item, trial }: { ontology: Ontology; item: OntologyClass; trial: TrialProps }) {
-  const all = ontology.classes.find((c) => c.name === item.parent)!.count;
+  const all = ontology.classes.find((c) => c.name === SUBJECT)!.count; // 客群的上级可能是另一个客群
   const share = all === 0 ? 0 : (100 * item.count) / all;
   return (
     <Sheet title={item.label} action={item.definition && <Edit href={editAt(item.definition.file, item.name)} label="改口径" />} about={item.comment} aside={<><Uses ontology={ontology} usage={item.usage} stay /><Trial ontology={ontology} path={`/api/ontology/segments/${item.name}/trial`} params={{}} {...trial} /></>}>

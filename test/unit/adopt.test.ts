@@ -47,6 +47,13 @@ describe('写进 bank.ttl 和 mapping.ttl', () => {
     });
   });
 
+  test.each([['CreditCardHolder', 'HighFrequencySpender'], ['NewCustomer', 'NewCustomer'], ['AffluentCustomer', 'AffluentCustomer']])('上级是客群 %s 的，跟在 %s 后面', (parent, last) => {
+    const { files: after, problems } = compose(tree, [adopted(fromDocument({ label: '贵宾客户' }), 'VipCustomer', '贵宾客户', { parent })]);
+    const [before, added] = after[BANK]!.split(/^(?=:VipCustomer)/m) as [string, string];
+    expect([problems, [...before.matchAll(/^:(\w+)/gm)].at(-1)![1]]).toEqual([[], last]);
+    expect(added).toMatch(new RegExp(`^:VipCustomer\\s+a owl:Class ; rdfs:subClassOf :${parent} ; rdfs:label "贵宾客户"@zh \\.\n`));
+  });
+
   test('写下的出处，存发布时核对：文档里改没了的、没有这份文档的，说得出是哪一行', () => {
     const PLATINUM = 'campaign_docs/platinum_upgrade.md';
     const platinum = fromDocument({ label: '白金卡', places: [{ file: PLATINUM, line: 29, quote: '已经持有白金卡的客户，\n改为介绍现有权益。' }] });

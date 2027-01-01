@@ -1,0 +1,7 @@
+segment: NearRetirementCustomer
+version: 1
+subject: Customer
+when:
+  all:
+    - {path: age, op: ">=", value: 55}
+    - {is_a: NearMaturityTimeDepositCustomer}

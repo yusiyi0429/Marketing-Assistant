@@ -275,7 +275,7 @@
        "CreditCardHolder",
        "HighFrequencySpender"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/credit_card_holder.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -383,7 +383,7 @@
       "name": "DormantCustomer",
       "label": "睡眠客户",
       "synonyms": [],
-      "comment": "长期没有动账或交易的客户",
+      "comment": "开户满 365 天，近 180 天没有任何交易。",
       "unit": null,
       "ancestors": [
        "Customer",
@@ -392,7 +392,7 @@
       "descendants": [
        "DormantCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/dormant_customer.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -520,7 +520,7 @@
       "descendants": [
        "FundCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/fund_customer.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -552,7 +552,7 @@
       "name": "HighFrequencySpender",
       "label": "高频消费客户",
       "synonyms": [],
-      "comment": "近期信用卡消费笔数较多的持卡客户",
+      "comment": "持有信用卡，近 30 天信用卡消费不少于 5 笔。",
       "unit": null,
       "ancestors": [
        "CreditCardHolder",
@@ -562,7 +562,7 @@
       "descendants": [
        "HighFrequencySpender"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/high_frequency_spender.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -774,7 +774,7 @@
       "name": "NearRetirementCustomer",
       "label": "临近退休客户",
       "synonyms": [],
-      "comment": "年龄接近退休、手中有定期存款即将到期的客户",
+      "comment": "年满 55 周岁，持有 30 天内到期的定期存款。",
       "unit": null,
       "ancestors": [
        "Customer",
@@ -783,7 +783,7 @@
       "descendants": [
        "NearRetirementCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/near_retirement.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -815,7 +815,7 @@
       "name": "NewCustomer",
       "label": "新客户",
       "synonyms": [],
-      "comment": "开户时间较短的新开户客户",
+      "comment": "开户不满 90 天。",
       "unit": null,
       "ancestors": [
        "Customer",
@@ -824,7 +824,7 @@
       "descendants": [
        "NewCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/new_customer.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -1022,7 +1022,7 @@
       "name": "SeniorCustomer",
       "label": "长辈客户",
       "synonyms": [],
-      "comment": "年龄较高的年长客户",
+      "comment": "60 周岁及以上。",
       "unit": null,
       "ancestors": [
        "Customer",
@@ -1031,7 +1031,7 @@
       "descendants": [
        "SeniorCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/senior_customer.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -1181,7 +1181,7 @@
       "name": "WealthProductMaturityCustomer",
       "label": "理财到期客户",
       "synonyms": [],
-      "comment": "持有的理财产品即将到期的客户",
+      "comment": "持有 15 天内到期的理财产品。",
       "unit": null,
       "ancestors": [
        "Customer",
@@ -1190,7 +1190,7 @@
       "descendants": [
        "WealthProductMaturityCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/wealth_product_maturity.yaml",
       "disclosure": null,
       "dealsIn": []
      }
@@ -1210,7 +1210,7 @@
       "descendants": [
        "YoungCustomer"
       ],
-      "definedIn": null,
+      "definedIn": "rules/segments/young_customer.yaml",
       "disclosure": null,
       "dealsIn": []
      }

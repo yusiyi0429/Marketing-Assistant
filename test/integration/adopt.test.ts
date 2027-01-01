@@ -86,7 +86,7 @@ const write = <T = Refused>(token: string) => request<T>('/write', { token });
 const onDisk = () => ({ ...workingFiles(root), ...workingDocs(root) });
 /** 临时文件以点开头，workingFiles 不读，另外看有没有剩下的。 */
 const leftovers = () => readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.writing'));
-const segment = async () => (await all()).find((c) => c.kind === 'segment' && c.proposed.name === 'HoldsCreditCard')!.id;
+const segment = async () => (await all()).find((c) => c.kind === 'segment' && c.proposed.name === 'NoHoldsTimeDeposit')!.id;
 
 describe('入库', () => {
   test('表结构和口径重跑一遍，本体里已经有的不列', async () => {
@@ -144,7 +144,7 @@ describe('处置', () => {
     expect(files[0]!.hunks[0]).toMatchObject({ removed: [], added: expect.arrayContaining([expect.stringMatching(/^:PlatinumCard .*:CreditCard/)]) });
     expect(files[0]!.hunks[0]!.added.join('\n')).toContain('"信用卡白金卡"@zh');
     expect(await preview(PLATINUM, { name: 'CreditCard' })).toEqual({ refused: expect.stringContaining('已经有了'), files: [] });
-    expect((await preview(await segment())).files.map((f) => f.file)).toEqual(expect.arrayContaining(['rules/segments/holds_credit_card.yaml']));
+    expect((await preview(await segment())).files.map((f) => f.file)).toEqual(expect.arrayContaining(['rules/segments/no_holds_time_deposit.yaml']));
     expect((await all()).every((c) => c.ruling.status === 'pending')).toBe(true);
     expect((await request<Record<string, string>>('/documents')).body['campaign_docs/platinum_upgrade.md']).toContain('已经持有白金卡的客户');
   });
@@ -226,14 +226,14 @@ describe('写进文件', () => {
     expect(onDisk()).toEqual({ ...original, [BANK]: `${original[BANK]}# 别人加的一行\n` });
     writeFileSync(path, original[BANK]!);
 
-    await adopt(await segment(), { name: 'CardHolder', label: '持卡客户' });
+    await adopt(await segment(), { name: 'NoDepositCustomer', label: '未持有定期存款的客户' });
     expect((await write(token)).status).toBe(409);
     expect(onDisk()).toEqual(original);
   });
 
   test('写到一半出错，改过的换回原样，处置还算没有写', async () => {
     // 客群那个文件的位置上有一个目录，改名改不过去
-    const blocked = join(root, 'rules/segments/card_holder.yaml');
+    const blocked = join(root, 'rules/segments/no_deposit_customer.yaml');
     mkdirSync(blocked);
     expect((await write((await plan()).token)).status).toBe(500);
     rmSync(blocked, { recursive: true });
@@ -246,14 +246,14 @@ describe('写进文件', () => {
     const { ids, files, problems, after, token } = await plan();
     expect(problems).toEqual([]);
     expect(ids.toSorted()).toEqual([INVERSE, DERIVED, PLATINUM, HOLDING, await segment()].sort());
-    expect(files.map((f) => f.file).sort()).toEqual([BANK, 'rules/segments/card_holder.yaml']);
+    expect(files.map((f) => f.file).sort()).toEqual([BANK, 'rules/segments/no_deposit_customer.yaml']);
     expect(after).toEqual([expect.stringContaining('pnpm exec vitest run -u --project integration semantic'), expect.stringContaining('pnpm eval:draft')]);
     expect(onDisk()).toEqual(original);
 
     // 同时点两次，只写一次
     const [first, second] = await Promise.all([write<WrittenFiles>(token), write<WrittenFiles>(token)]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
-    expect([first, second].find((r) => r.status === 200)!.body.files.toSorted()).toEqual([BANK, 'rules/segments/card_holder.yaml']);
+    expect([first, second].find((r) => r.status === 200)!.body.files.toSorted()).toEqual([BANK, 'rules/segments/no_deposit_customer.yaml']);
     expect(leftovers()).toEqual([]);
 
     // 写下的就是计划里看到的：去掉加的几行，换回同义词那一行，和原来一样
@@ -264,10 +264,10 @@ describe('写进文件', () => {
       if (removed.length > 0) expect([removed, added]).toEqual([[expect.stringMatching(/^:Holding /)], [expect.stringContaining('skos:altLabel "持仓"@zh')]]);
     }
     expect(lines.join('\n')).toBe(original[BANK]);
-    const { [BANK]: _, 'rules/segments/card_holder.yaml': added, ...rest } = written;
+    const { [BANK]: _, 'rules/segments/no_deposit_customer.yaml': added, ...rest } = written;
     const { [BANK]: __, ...untouched } = original;
     expect(rest).toEqual(untouched);
-    expect(added).toContain('segment: CardHolder');
+    expect(added).toContain('segment: NoDepositCustomer');
     expect(written[BANK]).toContain('# campaign_docs/platinum_upgrade.md：“已经持有白金卡的客户，改为介绍现有权益”\n:PlatinumCard ');
 
     const queriesIn = async () => {

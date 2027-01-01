@@ -20,7 +20,7 @@ import { loadSemantics } from '../../src/semantic/semantics.ts';
 import { generate as generateData } from '../../src/synth/generate.ts';
 import { goldenCustomers } from '../../src/synth/golden.ts';
 import { select } from '../../src/sparql.ts';
-import { contactableSql, ORACLE, suitableSql } from '../oracle.ts';
+import { contactableSql, ORACLE, SEGMENTS, suitableSql } from '../oracle.ts';
 import { customersFrom, expectSameCustomers, inParallel, temporaryDatabase } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
@@ -65,7 +65,10 @@ async function matches(runId: number): Promise<Map<string, string[]>> {
 }
 /** 手写 SQL 圈出的人。有的活动适不适合用不到基准日，参数也要出现一次。 */
 async function expected(campaign: string, asOf: string, sql = contactableSql): Promise<string[]> {
-  const { rows } = await db.query<{ customer_id: string }>(`SELECT customer_id FROM customer c WHERE $1::date IS NOT NULL AND ${sql(campaign)}`, [asOf]);
+  return meeting(sql(campaign), asOf);
+}
+async function meeting(condition: string, asOf = AS_OF): Promise<string[]> {
+  const { rows } = await db.query<{ customer_id: string }>(`SELECT customer_id FROM customer c WHERE $1::date IS NOT NULL AND ${condition}`, [asOf]);
   return rows.map((r) => r.customer_id);
 }
 const inferred = (relation: string, campaign: string) => customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c :${relation} :${campaign} }`);
@@ -84,6 +87,12 @@ describe('圈客结果', () => {
     task.meta.customers = contactable.length;
     expect(batch.counts[campaign]).toBe(contactable.length);
     expectSameCustomers((await matches(batch.runId)).get(campaign) ?? [], contactable, '批量');
+  });
+
+  test.each(Object.entries(SEGMENTS))('%s：规则推出的客群和手写 SQL 圈出的人相同', async (segment, sql) => {
+    const bySql = await meeting(sql);
+    expect(bySql.length).toBeGreaterThan(0);
+    expectSameCustomers(await customersFrom(run.endpoint, `SELECT DISTINCT ?c WHERE { ?c a :${segment} }`), bySql);
   });
 
   test('风险等级为空的客户不出现在任何理财类活动里，别的活动里有', async () => {
