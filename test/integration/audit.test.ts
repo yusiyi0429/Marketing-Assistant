@@ -32,8 +32,8 @@ const DATASET = { customers: 2_000, seed: 5, asOf: AS_OF };
 const CALLER = '900000111'; // 60 周岁，有一笔 10 天后到期的定期：推两个，另有一个被同组的挡住
 const OPTED_OUT = '900000002'; // 谢绝营销，什么都不推
 
-const stack = stackOn('-audit-test', { fuseki: 33037, ontop: 38087, checker: 33038 }, join(BUILD_DIR, 'audit-test-releases'));
-const spare = stackOn('-audit-test-replay', { fuseki: 0, ontop: 38088, checker: 33039 }, join(BUILD_DIR, 'audit-test-replay'));
+const stack = stackOn('-audit-test', { fuseki: 33037, ontop: 38087, checker: 33038, trial: 38113 }, join(BUILD_DIR, 'audit-test-releases'));
+const spare = stackOn('-audit-test-replay', { fuseki: 0, ontop: 38088, checker: 33039, trial: 0 }, join(BUILD_DIR, 'audit-test-replay'));
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -48,7 +48,7 @@ beforeAll(async () => {
   tools = toolbox(pool, stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker, spare.ontop, spare.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial, spare.ontop, spare.checker].map(stopJava));
   await pool.end();
   await drop();
   for (const s of [stack, spare]) rmSync(s.releases, { recursive: true, force: true });

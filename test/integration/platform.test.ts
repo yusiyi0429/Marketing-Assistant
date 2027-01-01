@@ -23,7 +23,7 @@ import { inParallel, temporaryDatabase, NAMED_ONLY } from './helpers.ts';
 
 const AS_OF = '2026-12-28';
 const D = `DATE '${AS_OF}'`;
-const stack = stackOn('-platform-test', { fuseki: 33049, ontop: 38094, checker: 33050 }, join(BUILD_DIR, 'platform-test-releases'));
+const stack = stackOn('-platform-test', { fuseki: 33049, ontop: 38094, checker: 33050, trial: 38116 }, join(BUILD_DIR, 'platform-test-releases'));
 let db: Client;
 let drop: () => Promise<void>;
 let pool: Pool;
@@ -88,7 +88,7 @@ beforeAll(async () => {
   app = createApp(pool, {} as Parameters<typeof createApp>[1], {} as Parameters<typeof createApp>[2], stack); // 这几个接口用不到工具和助手
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await pool.end();
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });

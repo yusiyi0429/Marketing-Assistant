@@ -12,7 +12,7 @@ import { cardOf, type Card } from '../tools/tools.ts';
 import { copyPast, type Moment } from './past.ts';
 
 /** 另起的进程用这几个端口，不碰正在运行的。 */
-const spareStack = stackOn('-replay', { fuseki: 0, ontop: 38086, checker: 33036 }, join(BUILD_DIR, 'replay'));
+const spareStack = stackOn('-replay', { fuseki: 0, ontop: 38086, checker: 33036, trial: 0 }, join(BUILD_DIR, 'replay'));
 
 type Recorded = Card & Moment & {
   session: string;

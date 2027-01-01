@@ -21,9 +21,9 @@ const CALLER = '900000111'; // 60 周岁，有一笔 10 天后到期的定期
 
 const KEEPERS = { fuseki: 'http://127.0.0.1:33044', ontop: 'http://127.0.0.1:33045' };
 const releases = join(BUILD_DIR, 'keeper-test-releases');
-const STACK = ['-keeper-test', { fuseki: 33042, ontop: 38091, checker: 33043 }, releases, KEEPERS] as const;
+const STACK = ['-keeper-test', { fuseki: 33042, ontop: 38091, checker: 33043, trial: 38114 }, releases, KEEPERS] as const;
 const stack = stackOn(...STACK);
-const spare = stackOn('-keeper-spare', { fuseki: 0, ontop: 38092, checker: 33046 }, releases, KEEPERS);
+const spare = stackOn('-keeper-spare', { fuseki: 0, ontop: 38092, checker: 33046, trial: 0 }, releases, KEEPERS);
 
 let db: Client;
 let drop: () => Promise<void>;
@@ -45,7 +45,7 @@ beforeAll(async () => {
   await activate(db, releaseId, AS_OF, stack);
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker, spare.ontop, spare.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial, spare.ontop, spare.checker].map(stopJava));
   for (const server of Object.values(keepers)) server.close();
   await drop();
   for (const path of [releases, record('fuseki'), record('ontop')]) rmSync(path, { recursive: true, force: true });

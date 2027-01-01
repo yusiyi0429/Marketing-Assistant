@@ -30,7 +30,7 @@ const chosen = CASES.filter((c) => !only || only.split(',').includes(c.name));
 if (chosen.length === 0) throw new Error(`没有叫“${only}”的用例，可以写 ${CASES.map((c) => c.name).join('、')}`);
 
 const at = new Date();
-const stack = stackOn('-eval-chat', { fuseki: 33040, ontop: 38090, checker: 33041 }, join(BUILD_DIR, 'evals', 'chat-stack'));
+const stack = stackOn('-eval-chat', { fuseki: 33040, ontop: 38090, checker: 33041, trial: 38122 }, join(BUILD_DIR, 'evals', 'chat-stack'));
 const [main, records] = [await connect(), openPool()];
 const { db, drop } = await temporaryDatabase(DATABASE, { customers: 2_000, seed: 5, asOf: AS_OF });
 const pool = openPool(DATABASE);
@@ -84,7 +84,7 @@ try {
   console.log(`${answers.flatMap((a) => a.turns).length} 条回复，调用 ${calls.length} 次，${showCost(costUsd)}，用了 ${seconds.toFixed(0)} 秒。报告  ${path}`);
   if (failures.length > 0) process.exitCode = 1;
 } finally {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial].map(stopJava));
   await Promise.all([pool.end(), records.end(), main.end()]);
   await drop();
   rmSync(stack.releases, { recursive: true, force: true });

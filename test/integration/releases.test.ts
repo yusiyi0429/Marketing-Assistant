@@ -8,7 +8,7 @@ import type { RefusedFiles, ReleaseDetail, Releases } from '../../src/api.ts';
 import { BUILD_DIR, ROOT } from '../../src/config.ts';
 import { openPool } from '../../src/db/client.ts';
 import { runBatch, type BatchRun } from '../../src/engine/batch.ts';
-import { isUp, stackOn, stopJava } from '../../src/engine/processes.ts';
+import { isUp, stackOn, stopJava, type JavaService } from '../../src/engine/processes.ts';
 import { activate, createRelease, currentRun } from '../../src/engine/release.ts';
 import { platform } from '../../src/platform/platform.ts';
 import { releaseRoutes } from '../../src/server/releases.ts';
@@ -18,8 +18,8 @@ import { temporaryDatabase } from './helpers.ts';
 const AS_OF = '2026-12-28';
 const CAMPAIGNS = Object.keys(ORACLE);
 const [LIN, ZHOU, CHEN] = ['1001', '1002', '1003']; // 名单里编的三位：林晓经办，周宁复核，陈默也能复核
-const stack = stackOn('-releases-test', { fuseki: 33061, ontop: 38101, checker: 33062 }, join(BUILD_DIR, 'releases-test-releases'));
-const spare = stackOn('-releases-test-submit', { fuseki: 0, ontop: 38102, checker: 33063 }, join(BUILD_DIR, 'releases-test-submit'));
+const stack = stackOn('-releases-test', { fuseki: 33061, ontop: 38101, checker: 33062, trial: 38118 }, join(BUILD_DIR, 'releases-test-releases'));
+const spare = stackOn('-releases-test-submit', { fuseki: 0, ontop: 38102, checker: 33063, trial: 0 }, join(BUILD_DIR, 'releases-test-submit'));
 /** 临时的工作目录，照仓库里的抄一份。 */
 const root = join(BUILD_DIR, 'releases-test-root');
 let db: Client;
@@ -42,7 +42,7 @@ beforeAll(async () => {
   app = new Hono().route('/api/releases', releaseRoutes(pool, stack, { spare, root }));
 });
 afterAll(async () => {
-  await Promise.all([stack.fuseki, stack.ontop, stack.checker, spare.ontop, spare.checker].map(stopJava));
+  await Promise.all([stack.fuseki, stack.ontop, stack.checker, stack.trial, spare.ontop, spare.checker].map(stopJava));
   await pool.end();
   await drop();
   for (const directory of [root, stack.releases, spare.releases]) rmSync(directory, { recursive: true, force: true });
@@ -69,6 +69,8 @@ function change(file: string, from: string, to: string): () => void {
 const saved = async () => (await db.query<{ id: number }>('SELECT release_id AS id FROM app.rule_release ORDER BY 1')).rows.map((r) => r.id);
 /** 提交时展开的文件，做完应当都删了。 */
 const leftovers = () => (existsSync(spare.releases) ? readdirSync(spare.releases) : []);
+/** 这个 Ontop 在数据库里还在跑的查询。 */
+const running = async ({ name }: JavaService) => (await db.query("SELECT query FROM pg_stat_activity WHERE application_name = $1 AND state = 'active'", [name])).rows;
 
 // ---------- 改过以后的口径，照 test/oracle.ts 的写法 ----------
 
@@ -139,6 +141,40 @@ describe('从提交到回滚', () => {
     expect(status).toBe(409);
     expect(body.problems).toEqual([{ file: 'ontology/bank.ttl', line: expect.any(Number), at: '出处', message: 'campaign_docs/platinum_upgrade.md 里找不到这一句：升级后送一头牛。' }]);
     undo();
+  });
+
+  test('活动文档缺一节、权益对不上的，存不了，说得出是哪份文档、缺什么', async () => {
+    const undo = [
+      change('campaign_docs/pension_week.md', '## 五、注意事项\n', ''),
+      change('ontology/campaigns.ttl', '每满 1 万元赠送 500 积分', '每满 1 万元赠送 800 积分'),
+    ];
+    const { status, body } = await submit<RefusedFiles>();
+    expect(status).toBe(409);
+    expect(body.problems.map((p) => [p.file, p.message])).toEqual([
+      ['campaign_docs/pension_week.md', '缺“五、注意事项”这一节'],
+      ['campaign_docs/time_deposit_renewal.md', expect.stringMatching(/^找不到本体里写的权益：.*800 积分/)],
+    ]);
+    expect(await saved()).toEqual([first]);
+    undo.reverse().forEach((back) => back());
+  });
+
+  test('下级客群的定义没有引用上级，存不了', async () => {
+    const undo = change('ontology/bank.ttl', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :Customer', ':PayrollCustomer a owl:Class ; rdfs:subClassOf :AffluentCustomer');
+    const { status, body } = await submit<RefusedFiles>();
+    expect(status).toBe(409);
+    expect(body.problems).toEqual([{ file: 'rules/segments/payroll.yaml', line: null, at: 'when', message: expect.stringContaining('加一条 {is_a: AffluentCustomer}') }]);
+    expect(await saved()).toEqual([first]);
+    undo();
+  });
+
+  test('试跑超过时限的，存不了，说得出是哪个活动、跑了几秒；不留下半个发布，数据库里也没有还在跑的', async () => {
+    const hurried = new Hono().route('/api/releases', releaseRoutes(pool, stack, { spare, root, limit: 1 }));
+    const res = await hurried.request('/api/releases', { method: 'POST', body: JSON.stringify({ operator_id: LIN }), headers: { 'Content-Type': 'application/json' } });
+    const { problems } = await res.json() as RefusedFiles;
+    expect(res.status).toBe(409);
+    expect(problems.map((p) => p.file).sort()).toEqual(readdirSync(join(root, 'rules/campaigns')).map((name) => `rules/campaigns/${name}`).sort());
+    expect(problems.find((p) => p.file === 'rules/campaigns/platinum_upgrade.yaml')!.message).toMatch(/^白金卡升级（PlatinumUpgrade）照规则圈人跑了 \d+\.\d 秒还没有跑完，最多 0\.001 秒/);
+    expect([await saved(), leftovers(), await running(spare.ontop), await isUp(spare.ontop)]).toEqual([[first], [], [], false]);
   });
 
   test('检查都过、引擎却起不来的，也不留下半个发布，说得出原因', async () => {

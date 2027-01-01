@@ -1,6 +1,5 @@
 // 发布页：提交、逐处复核、启用、回滚。约定见实施计划第 16 节 M7 的“发布怎么走”。
 // 前一半把两份文件的差别拆成一处一处，说成中文；后一半接在一个库和一套进程上。
-import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { parse } from 'yaml';
@@ -9,10 +8,11 @@ import { BUILD_DIR, ROOT } from '../config.ts';
 import { evidence } from '../engine/evaluate.ts';
 import { devStack, stackOn } from '../engine/processes.ts';
 import {
-  activate, activeRun, checkFiles, currentRun, insertRelease, releasedFiles, releaseWith, semanticsOf, temporaryRun, workingDocs, workingFiles, type ActiveRun, type Files,
+  activate, activeRun, checkFiles, currentRun, insertRelease, releasedFiles, releaseWith, semanticsOf, trialRun, workingDocs, workingFiles, type ActiveRun, type Files,
 } from '../engine/release.ts';
 import { MAPPING, SHAPES } from '../extract/ontology-text.ts';
 import { aligned, type Mark } from '../line-diff.ts';
+import { TIME_LIMIT } from '../quality/speed.ts';
 import { Rejected } from '../rejected.ts';
 import { compileRules, TYPES } from '../rules/compile.ts';
 import { withoutQuotes } from '../rules/functions.ts';
@@ -408,9 +408,9 @@ export async function summaries(client: Client): Promise<ReleaseSummary[]> {
 }
 
 /** 提交时另起的进程用这几个端口，不碰正在运行的。 */
-const spareStack = stackOn('-submit', { fuseki: 0, ontop: 38100, checker: 33060 }, join(BUILD_DIR, 'submit'));
-/** spare 是提交时另起的进程，root 是工作目录。测试换成自己的。 */
-export type ReleaseOptions = { spare?: typeof spareStack; root?: string };
+const spareStack = stackOn('-submit', { fuseki: 0, ontop: 38100, checker: 33060, trial: 0 }, join(BUILD_DIR, 'submit'));
+/** spare 是提交时另起的进程，root 是工作目录，limit 是一个活动最多试跑多少毫秒。测试换成自己的。 */
+export type ReleaseOptions = { spare?: typeof spareStack; root?: string; limit?: number };
 
 type Stored = { id: number; files: Files; against: number | null; counts: Counted | CountChange[] | null; base: Files | null };
 
@@ -421,7 +421,7 @@ const explained = (what: string) => (e: unknown): never => {
   throw new Rejected(409, `${what}：${(e as Error).message}`);
 };
 
-export function releases(pool: Pool, stack = devStack, { spare = spareStack, root = ROOT }: ReleaseOptions = {}) {
+export function releases(pool: Pool, stack = devStack, { spare = spareStack, root = ROOT, limit = TIME_LIMIT }: ReleaseOptions = {}) {
   let submitting = false;
 
   async function connected<T>(work: (client: Client) => Promise<T>): Promise<T> {
@@ -541,7 +541,7 @@ export function releases(pool: Pool, stack = devStack, { spare = spareStack, roo
   return {
     list, detail,
 
-    /** 检查，存成一个发布，再算每个客群、每个活动的人数会怎么变。有一步不成就都不算，不留下半个。 */
+    /** 检查，存成一个发布，限时试跑，再算每个客群、每个活动的人数会怎么变。有一步不成就都不算，不留下半个。 */
     async submit(operatorId: string): Promise<ReleaseDetail> {
       if (submitting) throw new Rejected(409, '有一份正在检查，等它做完再提交'); // 临时起的进程只有一套端口
       submitting = true;
@@ -559,15 +559,11 @@ export function releases(pool: Pool, stack = devStack, { spare = spareStack, roo
               await refuseSaved(client, files);
               throw new Error('存不进去，却找不到内容相同的发布');
             }
-            try {
-              const old = await releasedFiles(client);
-              const before = readingOf(old, await semanticsOf(spare, old), run.asOf);
-              const counted = await temporaryRun(client, saved, run.asOf, spare, async (after, semantics): Promise<Counted> =>
-                ({ campaigns: await countChanges(run, after), ...await segmentChanges(run, after, { before, after: readingOf(files, semantics, run.asOf) }) }));
-              await client.query('UPDATE app.rule_release SET counts = $2 WHERE release_id = $1', [saved, JSON.stringify(counted)]);
-            } finally {
-              rmSync(join(spare.releases, String(saved)), { recursive: true, force: true });
-            }
+            const old = await releasedFiles(client);
+            const before = readingOf(old, await semanticsOf(spare, old), run.asOf);
+            const counted = await trialRun(client, saved, run.asOf, spare, limit, async (after, semantics): Promise<Counted> =>
+              ({ campaigns: await countChanges(run, after), ...await segmentChanges(run, after, { before, after: readingOf(files, semantics, run.asOf) }) }));
+            await client.query('UPDATE app.rule_release SET counts = $2 WHERE release_id = $1', [saved, JSON.stringify(counted)]);
             return saved;
           });
         }).catch(explained('没有存成发布'));
