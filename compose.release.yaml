@@ -1,0 +1,15 @@
+# 用发布好的镜像，不在本机打。叠在别的 compose 文件后面，.env.local 里加一行 VERSION=v1.1.0，写要用的版本。
+# 镜像只有 linux/amd64 的。步骤见实施计划第 3.6 节。
+#   docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml -f compose.release.yaml up --wait
+services:
+  app:
+    build: !reset null
+    image: ghcr.io/yusiyi0429/marketing-assistant:${VERSION:?.env.local 里要有 VERSION，例如 v1.1.0}
+
+  fuseki:
+    build: !reset null
+    image: ghcr.io/yusiyi0429/marketing-assistant-fuseki:${VERSION}
+
+  ontop:
+    build: !reset null
+    image: ghcr.io/yusiyi0429/marketing-assistant-ontop:${VERSION}

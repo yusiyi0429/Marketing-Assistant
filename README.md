@@ -38,7 +38,7 @@ pnpm dev
 
 打开 <http://127.0.0.1:5173>，本体平台在 <http://127.0.0.1:5173/ontology>。两边都是选一个名字签入，没有口令。
 
-也可以用容器，见 [compose.yaml](compose.yaml) 开头的说明。应用自己没有登录口令，不要直接对外开放；要放到服务器上，用 [compose.server.yaml](compose.server.yaml) 在前面加 HTTPS 和整站口令。
+也可以用容器，见 [compose.yaml](compose.yaml) 开头的说明。应用自己没有登录口令，不要直接对外开放；要放到服务器上，用 [compose.server.yaml](compose.server.yaml) 在前面加 HTTPS 和整站口令。发布好的镜像在 `ghcr.io/yusiyi0429/`，只有 linux/amd64，用法见 [compose.release.yaml](compose.release.yaml) 开头的说明。
 
 ## 怎么组成的
 

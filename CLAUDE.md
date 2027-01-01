@@ -16,7 +16,7 @@
 | `pnpm customer:evaluate <客户号>` | 一位客户该推荐什么，逐条件的证据。加 `--campaign PensionWeek` 看某个活动哪一条没过 |
 | `pnpm dev` | 起接口（8787）和两个页面：客户经理工作台 http://127.0.0.1:5173 ，本体平台 http://127.0.0.1:5173/ontology 。要先 `pnpm stack:up`，要密钥。按 Ctrl+C 停 |
 | `docker compose --env-file .env.local up --build --wait` | 打镜像，起四个容器（应用、Fuseki、Ontop、数据库），页面在 http://127.0.0.1:8787 。先在 .env.local 里写 DEEPSEEK_API_KEY 和 DB_PASSWORD。停：`docker compose --env-file .env.local down`，数据还在；后面加 `--volumes` 会连数据一起删。和 `pnpm dev` 用同一个端口，不能同时起 |
-| `docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml up --build --wait` | 放到服务器上用的：加 Caddy 管 HTTPS 和整站口令，容器有上限，模型每天有费用上限。要多写哪几行 .env.local、步骤，见实施计划第 3.6 节 |
+| `docker compose --env-file .env.local -f compose.yaml -f compose.server.yaml up --build --wait` | 放到服务器上用的：加 Caddy 管 HTTPS 和整站口令，容器有上限，模型每天有费用上限。要多写哪几行 .env.local、步骤，见实施计划第 3.6 节。后面再叠 `-f compose.release.yaml`、去掉 `--build`，就用发布好的镜像，不在服务器上打 |
 | `docker compose --env-file .env.local exec app node scripts/release.ts list` | 在容器里执行脚本，别的脚本同理 |
 | `pnpm build:web` | 打包页面到 build/web/，有它时 8787 端口也提供页面。容器用，开发不用 |
 | `pnpm chat <客户号> [工号]` | 在命令行里模拟一次客户来问：先列能卖的产品和适合的活动，再追问，也可以从管道进问题。助手提议了动作的，输入 `确认` 才写。真的调用模型，一问 1 到 4 次 |
@@ -102,3 +102,4 @@
 - 在页面上提交动作会改开发库里的客户。读开发库的测试两边都要现查，不要和写死的数比（实施计划第 17 节第 28 条）
 - 在仓库的副本里核对东西，node_modules 要复制一份（`cp -Rc`），不能用符号链接指回来。在副本里跑 pnpm 会自动重装，把仓库自己的 node_modules 改成指向副本，副本一删就坏
 - app.match 刚写完时没有统计信息，自连接会选到很慢的执行计划（2 万行跑了 22 秒）。先按客户归拢再配对
+- 连 GCP 的主机不要用 `gcloud compute ssh`：本机没有它专用的密钥时，它会自己生成一对，把公钥加进整个项目的元数据。用已有的密钥，`ProxyCommand` 走 `gcloud compute start-iap-tunnel`
